@@ -10547,7 +10547,14 @@ export class Session {
           );
         }
       };
-      if (msg.sourceAgentId || requested === "queue") {
+      // fork(local): a person's message while a card is open and a run is in flight queues,
+      // so the card stays answerable. An idle agent with a stale card keeps the stock path.
+      if (
+        msg.sourceAgentId ||
+        requested === "queue" ||
+        (this.agentManager.hasPendingPermissions(agentId) &&
+          this.agentManager.hasInFlightRun(agentId))
+      ) {
         // The queue owns the message until it is delivered, so a retry is answered at once.
         if (msg.messageId)
           await this.messageReceipts.accept({

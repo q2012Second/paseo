@@ -6976,6 +6976,73 @@ describe("non-agent activeTurnBehavior queue in Session", () => {
       rmSync(receiptDir, { recursive: true, force: true });
     }
   });
+
+  test("fork(local): a person's interrupt send while a card is open queues and keeps the card", async () => {
+    const receiptDir = mkdtempSync(join(tmpdir(), "paseo-session-keep-card-"));
+    const dispatched: Array<{ clearPendingPermissions: boolean }> = [];
+    const agentMessages = createAgentMessageDelivery({
+      store: createMemoryAgentMessageQueueStore(),
+      paseoHome: receiptDir,
+      isRunning: () => true,
+      canSteer: () => true,
+      subscribe: () => () => undefined,
+      dispatch: async (request) => {
+        dispatched.push({ clearPendingPermissions: request.clearPendingPermissions });
+        return "turn_started";
+      },
+      onError: (error) => {
+        throw error;
+      },
+    });
+    const messages: SessionOutboundMessage[] = [];
+    const session = createSessionForTest({
+      messages,
+      agentMessages,
+      messageReceipts: new MessageReceipts(receiptDir),
+      paseoHome: receiptDir,
+      agentManager: {
+        waitForAgentClose: async () => undefined,
+        getAgent: (id: string) =>
+          id === "agent-1"
+            ? ({ id: "agent-1", status: "running", config: { title: "t" } } as never)
+            : undefined,
+        hasPendingPermissions: () => true,
+        hasInFlightRun: () => true,
+        setTitle: async () => undefined,
+      },
+      agentStorage: {
+        get: async (id: string) =>
+          id === "agent-1"
+            ? ({ id: "agent-1", title: "t", lastUserMessageAt: null } as never)
+            : null,
+      },
+    });
+
+    try {
+      await session.handleMessage({
+        type: "send_agent_message_request",
+        requestId: "req-1",
+        agentId: "agent-1",
+        text: "a question while the card waits",
+        messageId: "msg-1",
+        activeTurnBehavior: "interrupt",
+      });
+
+      expect(findByType(messages, "send_agent_message_response")).toMatchObject({
+        payload: {
+          requestId: "req-1",
+          accepted: true,
+          deliveryStatus: "queued",
+          activeTurnBehavior: "queue",
+          error: null,
+        },
+      });
+      expect(dispatched).toEqual([]);
+    } finally {
+      await agentMessages.close();
+      rmSync(receiptDir, { recursive: true, force: true });
+    }
+  });
 });
 
 describe("agent.queue RPCs and live updates in Session", () => {
