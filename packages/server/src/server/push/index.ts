@@ -36,6 +36,7 @@ export interface PushNotifications {
   renew(token: string, preferences?: NotificationPreferencesInput): void;
   revoke(token: string): void;
   send(payload: PushPayload, kind?: NotificationKind): Promise<void>;
+  close(): void;
 }
 
 export type PushNotificationSender = Pick<PushNotifications, "send">;
@@ -51,6 +52,7 @@ export function createPushNotifications(options: {
   const service = new PushService({
     logger: options.logger,
     revokeToken: (token) => store.revokeToken(token),
+    getActiveTokens: () => store.getActiveTokens(),
   });
   const deliver =
     options.deliver ??
@@ -80,6 +82,9 @@ export function createPushNotifications(options: {
       );
       if (tokens.length === 0) return;
       await deliver(tokens, payload);
+    },
+    close() {
+      service.close();
     },
   };
 }
