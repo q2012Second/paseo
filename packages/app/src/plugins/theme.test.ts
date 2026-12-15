@@ -67,6 +67,8 @@ function installed(serverId: string, themes: PluginThemeContribution[]): Install
     sidebarItems: { header: [], footer: [] },
     legacySidebarItems: [],
     workspaceRowBadgeItems: [],
+    projectHeaderItems: [],
+    workspaceRowFilters: [],
     filePanels: [],
     composerItems: [],
     composerPillItems: [],

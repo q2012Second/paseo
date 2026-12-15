@@ -1458,6 +1458,8 @@ export const ko: TranslationResources = {
         openSettings: "프로젝트 설정 열기",
         openNewWindow: "새 창에서 열기",
         openNewWindowFailed: "새 창을 열 수 없습니다",
+        collapse: "{{projectName}} 접기",
+        expand: "{{projectName}} 펼치기",
         openFolder: "파일 관리자에서 열기",
         openFolderFailed: "폴더를 열 수 없습니다.",
         remove: "프로젝트 제거",

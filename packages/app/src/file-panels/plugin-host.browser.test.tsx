@@ -115,6 +115,8 @@ function createPluginFilePanel(
     sidebarItems: { header: [], footer: [] },
     legacySidebarItems: [],
     workspaceRowBadgeItems: [],
+    projectHeaderItems: [],
+    workspaceRowFilters: [],
     filePanels: [contribution],
     composerItems: [],
     composerPillItems: [],

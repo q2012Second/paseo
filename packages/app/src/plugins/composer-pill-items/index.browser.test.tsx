@@ -101,6 +101,8 @@ function makePlugin(
     sidebarItems: { header: [], footer: [] },
     legacySidebarItems: [],
     workspaceRowBadgeItems: [],
+    projectHeaderItems: [],
+    workspaceRowFilters: [],
     filePanels: [],
     composerItems: [],
     composerPillItems,

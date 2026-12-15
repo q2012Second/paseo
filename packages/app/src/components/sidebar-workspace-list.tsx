@@ -4,6 +4,7 @@ import {
   SIDEBAR_ROW_PADDING,
   SIDEBAR_TRAILING_CONTROL_GAP,
   TRAILING_GLYPH_INSET,
+  trailingRailMargin,
 } from "@/components/sidebar/sidebar-metrics";
 import { SidebarToastStage } from "@/components/sidebar/sidebar-toast-region";
 import { PressHighlight as Pressable } from "@/components/ui/press-highlight";
@@ -11,6 +12,7 @@ import { LoadingSpinner } from "@/components/ui/loading-spinner";
 import {
   View,
   Text,
+  type AccessibilityActionEvent,
   type GestureResponderEvent,
   type PointerEvent,
   type PressableStateCallbackType,
@@ -88,7 +90,14 @@ import {
   SidebarGroupChevron,
   SidebarInlineChevron,
   sidebarGroupStyles,
+  type SidebarFoldPress,
 } from "@/components/sidebar/sidebar-group-header";
+import {
+  PluginProjectHeaderItems,
+  useProjectHeaderItems,
+  type ClaimItem,
+  type ProjectHeaderItemTarget,
+} from "@/plugins/project-header-items";
 import { useToast } from "@/contexts/toast-context";
 import {
   SidebarListScroll,
@@ -173,7 +182,12 @@ import type { HostBadgeModel } from "@/hosts/appearance";
 import { useHostBadges } from "@/hosts/use-host-badges";
 import { useSidebarRowItems } from "@/components/sidebar/display-preferences/model";
 import { PullRequestStateIcon } from "@/git/pull-request-state-icon";
-import { bySizing, controlSizingForLayout, TOUCH_TARGET } from "@/components/ui/control-geometry";
+import {
+  bySizing,
+  controlSizingForLayout,
+  iconSizeFor,
+  TOUCH_TARGET,
+} from "@/components/ui/control-geometry";
 
 const workspaceKeyExtractor = (workspace: SidebarWorkspacePlacement) => workspace.workspaceKey;
 
@@ -421,6 +435,9 @@ function ProjectRowTrailingActions({
   isHovered,
   isTouchSizing,
   chevron,
+  fold,
+  headerItems,
+  claimHeaderItem,
   onBeginWorkspaceSetup,
 }: {
   projectViewKey: string;
@@ -429,15 +446,26 @@ function ProjectRowTrailingActions({
   isHovered: boolean;
   isTouchSizing: boolean;
   chevron: "expand" | "collapse" | null;
+  fold: SidebarFoldPress | undefined;
+  headerItems: readonly ProjectHeaderItemTarget[];
+  claimHeaderItem: ClaimItem;
   onBeginWorkspaceSetup: () => void;
 }) {
   const revealsWithoutHover = useRevealsWithoutHover();
   const actionsVisible = isHovered || revealsWithoutHover;
-  if (isTouchSizing && !worktreeTarget) {
+  if (isTouchSizing && !worktreeTarget && headerItems.length === 0) {
     return null;
   }
+  const glyphOnRail = isTouchSizing && !worktreeTarget;
   return (
-    <View style={styles.projectTrailingActions}>
+    <View
+      style={[styles.projectTrailingActions, glyphOnRail && styles.projectTrailingActionsOnRail]}
+    >
+      <PluginProjectHeaderItems
+        targets={headerItems}
+        displayName={displayName}
+        claimItem={claimHeaderItem}
+      />
       {worktreeTarget ? (
         <NewWorktreeButton
           displayName={displayName}
@@ -449,7 +477,11 @@ function ProjectRowTrailingActions({
       {/* Touch puts the fold chevron inline after the title; pointer keeps it on the right rail
           (and reserves its slot when hidden so '+' keeps its column). */}
       {!isTouchSizing ? (
-        <SidebarGroupChevron collapsed={chevron === "expand"} hidden={chevron === null} />
+        <SidebarGroupChevron
+          collapsed={chevron === "expand"}
+          hidden={chevron === null}
+          fold={fold}
+        />
       ) : null}
     </View>
   );
@@ -767,6 +799,73 @@ function NewWorkspaceGhostRow({
   );
 }
 
+/**
+ * What plugin items add to a project header: their items, the name press one of them may have
+ * taken over, and the chevron's own fold target that keeps folding either way.
+ */
+function useProjectHeaderActions({
+  project,
+  displayName,
+  chevron,
+  onPress,
+  onWorkspacePress,
+}: {
+  project: SidebarProjectEntry;
+  displayName: string;
+  chevron: "expand" | "collapse" | null;
+  onPress: () => void;
+  onWorkspacePress?: () => void;
+}) {
+  const { t } = useTranslation();
+  const { targets, nameClaim, claimItem } = useProjectHeaderItems(project.hosts);
+  // A project that opens its only workspace has no fold to report.
+  const expanded = chevron === null ? undefined : chevron === "collapse";
+  const fold = useMemo<SidebarFoldPress | undefined>(() => {
+    if (expanded === undefined) return undefined;
+    const label = expanded ? "sidebar.project.actions.collapse" : "sidebar.project.actions.expand";
+    return {
+      expanded,
+      accessibilityLabel: t(label, { projectName: displayName }),
+      onPress,
+      testID: `sidebar-project-fold-${project.viewKey}`,
+    };
+  }, [expanded, t, displayName, onPress, project.viewKey]);
+  const claimOnPress = nameClaim?.onPress;
+  const onNamePress = useCallback(() => {
+    if (!claimOnPress) {
+      onPress();
+      return;
+    }
+    // A claim opens something, like the "+" does, so a compact sidebar overlay closes first.
+    onWorkspacePress?.();
+    claimOnPress();
+  }, [claimOnPress, onPress, onWorkspacePress]);
+  // A screen reader on the row reaches only the row's actions, not the fold target inside it.
+  const foldOnPress = fold?.onPress;
+  const accessibilityActions = useMemo(() => {
+    if (!claimOnPress || !fold) return undefined;
+    return [{ name: "activate" }, { name: "fold", label: fold.accessibilityLabel }];
+  }, [claimOnPress, fold]);
+  const onAccessibilityAction = useCallback(
+    (event: AccessibilityActionEvent) => {
+      if (event.nativeEvent.actionName === "activate") onNamePress();
+      if (event.nativeEvent.actionName === "fold") foldOnPress?.();
+    },
+    [onNamePress, foldOnPress],
+  );
+  return {
+    headerItems: targets,
+    claimHeaderItem: claimItem,
+    fold,
+    // With a claim the row's press is the plugin's, so it no longer reports the fold.
+    rowExpanded: nameClaim ? undefined : expanded,
+    rowLabel: nameClaim?.label,
+    accessibilityActions,
+    onAccessibilityAction: accessibilityActions ? onAccessibilityAction : undefined,
+    onNamePress,
+  };
+}
+
 function ProjectHeaderRow({
   project,
   displayName,
@@ -820,13 +919,30 @@ function ProjectHeaderRow({
     ...dragAttributes
   } = dragHandleProps?.attributes ?? {};
 
+  const headerActions = useProjectHeaderActions({
+    project,
+    displayName,
+    chevron,
+    onPress,
+    onWorkspacePress,
+  });
+  const {
+    headerItems,
+    claimHeaderItem,
+    fold,
+    rowExpanded,
+    rowLabel,
+    accessibilityActions,
+    onAccessibilityAction,
+    onNamePress,
+  } = headerActions;
   const handlePress = useCallback(() => {
     if (interaction.didLongPressRef.current) {
       interaction.didLongPressRef.current = false;
       return;
     }
-    onPress();
-  }, [interaction.didLongPressRef, onPress]);
+    onNamePress();
+  }, [interaction.didLongPressRef, onNamePress]);
 
   const handlePointerEnter = useCallback(
     (event: PointerEvent) => {
@@ -855,8 +971,6 @@ function ProjectHeaderRow({
     [isDragging, selected, isHovered],
   );
 
-  // A project that opens its only workspace has no fold to report.
-  const expanded = chevron === null ? undefined : chevron === "collapse";
   const rowChildren = (
     <>
       <View style={styles.projectRowLeft}>
@@ -877,6 +991,7 @@ function ProjectHeaderRow({
             <SidebarInlineChevron
               collapsed={chevron === "expand"}
               testID={`sidebar-project-chevron-${project.viewKey}`}
+              fold={fold}
             />
           ) : null}
         </View>
@@ -888,6 +1003,9 @@ function ProjectHeaderRow({
         isHovered={isHovered}
         isTouchSizing={isTouchSizing}
         chevron={chevron}
+        fold={fold}
+        headerItems={headerItems}
+        claimHeaderItem={claimHeaderItem}
         onBeginWorkspaceSetup={handleBeginWorkspaceSetup}
       />
       {showShortcutBadge && shortcutNumber !== null ? (
@@ -909,7 +1027,10 @@ function ProjectHeaderRow({
       >
         <PressHighlight
           accessibilityRole="button"
-          aria-expanded={expanded}
+          aria-expanded={rowExpanded}
+          accessibilityLabel={rowLabel}
+          accessibilityActions={accessibilityActions}
+          onAccessibilityAction={onAccessibilityAction}
           style={projectRowStyle}
           highlightStyle={sidebarGroupStyles.headerPressed}
           onHighlightChange={setIsHighlighted}
@@ -937,7 +1058,10 @@ function ProjectHeaderRow({
         <ContextMenuTrigger
           enabledOnMobile={false}
           accessibilityRole="button"
-          aria-expanded={expanded}
+          aria-expanded={rowExpanded}
+          accessibilityLabel={rowLabel}
+          accessibilityActions={accessibilityActions}
+          onAccessibilityAction={onAccessibilityAction}
           style={projectRowStyle}
           highlightStyle={sidebarGroupStyles.headerPressed}
           onHighlightChange={setIsHighlighted}
@@ -2762,6 +2886,10 @@ const styles = StyleSheet.create((theme) => ({
     alignItems: "center",
     gap: SIDEBAR_TRAILING_CONTROL_GAP,
     flexShrink: 0,
+  },
+  // Touch has no trailing chevron, so with no '+' a plugin's glyph is the last control and takes the rail.
+  projectTrailingActionsOnRail: {
+    marginRight: trailingRailMargin(iconSizeFor("md")),
   },
   projectTrailingControlSlot: {
     width: bySizing({ touch: TOUCH_TARGET, pointer: 24 }),

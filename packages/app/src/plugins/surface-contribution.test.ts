@@ -52,6 +52,8 @@ function installation(
     sidebarViews: [],
     sidebarItems: { header: [], footer: [] },
     workspaceRowBadgeItems: [],
+    projectHeaderItems: [],
+    workspaceRowFilters: [],
     legacySidebarItems: sidebarItems.map((item) => ({
       ...item,
       title: item.id,

@@ -1133,6 +1133,67 @@ client.addWorkspaceRowBadgeItem({
 
 参见[工作区行徽章示例](https://github.com/getpaseo/paseo/tree/main/plugin-examples/workspace-row-badges)。
 
+### 项目标题栏项 {#project-header-items}
+
+`addProjectHeaderItem({ id, title, Component })` 在侧边栏每个项目的标题栏中添加一项，位于 `+` 按钮和折叠箭头之前。`title` 为该项命名。
+
+`Component` 为插件所在主机上的每个项目位置渲染一次，并接收 `PluginProjectHeaderItemProps`：`theme`、`host`、`layout`、`navigation`、`project` 和 `claimNamePress`。项目没有需要显示的内容时返回 `null`：标题栏不会留下空隙。
+
+| 属性             | 含义                                                                  |
+| ---------------- | --------------------------------------------------------------------- |
+| `navigation`     | 客户端的导航操作。在较旧的主机上为 undefined：请隐藏依赖它的内容。    |
+| `project`        | `ref`、`id`、`rootPath`（项目在该主机上的目录）和 `displayName`。     |
+| `claimNamePress` | 接管对项目名称的点按。传入 `{ label, onPress }`，传入 `null` 则交还。 |
+
+默认情况下，点按项目名称会折叠项目。接管后，点按改为执行 `onPress`，`label` 成为名称的无障碍标签。标题栏的箭头本身是独立的折叠按钮，因此被接管的名称不会让项目一直保持展开。多个项同时接管时，标题栏中排在最前的项生效。跨插件时，顺序为安装顺序。项卸载或抛出错误时，接管随之结束。
+
+`claimNamePress` 和 `navigation` 在该项的整个生命周期内保持同一个引用。请把它们放进 effect 的依赖中，并在清理函数里交还接管：
+
+```tsx
+import type { PluginProjectHeaderItemProps } from "@getpaseo/plugin/client";
+import { SidebarStatusIndicator } from "@getpaseo/plugin/client/ui";
+import { useEffect } from "react";
+
+function ReviewChat({ project, navigation, claimNamePress }: PluginProjectHeaderItemProps) {
+  const agentId = useReviewAgentId(project.ref);
+
+  useEffect(() => {
+    if (!agentId || !navigation) return;
+    claimNamePress({
+      label: "Open review chat",
+      onPress: () => navigation.openAgent({ agentId, serverId: project.ref.hostId }),
+    });
+    return () => claimNamePress(null);
+  }, [agentId, navigation, claimNamePress, project.ref.hostId]);
+
+  return agentId ? <SidebarStatusIndicator status="running" /> : null;
+}
+
+client.addProjectHeaderItem({ id: "review-chat", title: "Review chat", Component: ReviewChat });
+```
+
+`@getpaseo/plugin/client/ui` 中的 `SidebarStatusIndicator` 会按 `status` 绘制会话行所显示的图标：`"needs_input"`、`"failed"`、`"running"`、`"waiting"`、`"attention"` 或 `"done"`。它的无障碍名称是该项的 `title`。图标是屏幕阅读器获得状态的唯一来源，所以请传入带有状态的 `accessibilityLabel`，例如 `"Review chat, needs input"`。
+
+早于此 API 的应用没有 `addProjectHeaderItem` 或 `SidebarStatusIndicator`；调用前请先检查它们是否存在。
+
+### 工作区行过滤器 {#workspace-row-filters}
+
+`addWorkspaceRowFilter({ id, hide })` 从侧边栏列表中隐藏工作区行。`hide` 会为插件所在主机上的每个工作区接收 `{ workspace, agents }`，返回 `true` 即隐藏该行。`workspace` 是 `PluginWorkspaceSnapshot`。`agents` 是该工作区在同一主机上的 Agent，包含后台 Agent，不含已归档的 Agent。主机仍在加载时，`agents` 可能不完整。如果误判会让某一行闪现，不要把空列表当作“没有 Agent”。
+
+被隐藏的工作区会从项目的行、未归属列表、“显示更多”计数和快捷键编号中消失。某个项目的所有行都被隐藏时，该项目仍保留标题。该工作区仍可通过链接、搜索和命令中心打开。选中一个被隐藏的工作区时，不会有任何行高亮。
+
+`hide` 会在该主机的工作区或 Agent 每次变化时运行，所以请保持它是纯函数且足够快。抛出异常的过滤器不会隐藏任何内容，Paseo 会为每个过滤器记录一条警告。多个过滤器会合并：只要其中任何一个隐藏某一行，该行就被隐藏。
+
+```tsx
+client.addWorkspaceRowFilter({
+  id: "helpers",
+  hide: ({ workspace, agents }) =>
+    workspace.metadata.kind === "helper" && agents.every((agent) => agent.background),
+});
+```
+
+早于此 API 的应用没有 `addWorkspaceRowFilter`；调用前请先检查它是否存在。
+
 ## 宿主 UI {#host-ui}
 
 在客户端代码中从 `@getpaseo/plugin/client/ui` 导入由 Paseo 提供的 UI。下面的示例会打开一个受控的弹窗、渲染一个宿主图标，并用 toast 确认操作：

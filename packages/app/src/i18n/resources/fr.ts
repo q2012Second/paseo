@@ -1480,6 +1480,8 @@ export const fr: TranslationResources = {
         openSettings: "Ouvrir les paramètres du projet",
         openNewWindow: "Ouvrir dans une nouvelle fenêtre",
         openNewWindowFailed: "Impossible d’ouvrir une nouvelle fenêtre",
+        collapse: "Replier {{projectName}}",
+        expand: "Déplier {{projectName}}",
         openFolder: "Ouvrir dans le gestionnaire de fichiers",
         openFolderFailed: "Impossible d’ouvrir le dossier",
         remove: "Retirer le projet",

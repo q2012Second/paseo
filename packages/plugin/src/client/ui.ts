@@ -212,6 +212,24 @@ export interface WorkspaceRowBadgeProps {
 /** One item on a sidebar workspace row's meta line. Render it from a workspace row badge item's `Component`. */
 export declare const WorkspaceRowBadge: ComponentType<WorkspaceRowBadgeProps>;
 
+export type SidebarStatusIndicatorStatus =
+  | "needs_input"
+  | "failed"
+  | "running"
+  | "waiting"
+  | "attention"
+  | "done";
+export interface SidebarStatusIndicatorProps {
+  status: SidebarStatusIndicatorStatus;
+  /**
+   * Accessible name of the glyph. Defaults to the item's `title`. Put the state in it, e.g.
+   * "Coordinator, needs input": the glyph is all the status a screen reader gets.
+   */
+  accessibilityLabel?: string;
+}
+/** The status glyph that a session row shows in the sidebar. Render it from a project header item's `Component`. */
+export declare const SidebarStatusIndicator: ComponentType<SidebarStatusIndicatorProps>;
+
 export interface ComposerPillProps {
   /** A Lucide icon name, inline SVG, or a component. */
   icon: PluginIcon;

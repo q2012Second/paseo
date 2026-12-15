@@ -1457,6 +1457,89 @@ Apps older than this API have no `addWorkspaceRowBadgeItem`; check for it before
 
 See the [workspace row badges example](https://github.com/getpaseo/paseo/tree/main/plugin-examples/workspace-row-badges).
 
+### Project header items
+
+`addProjectHeaderItem({ id, title, Component })` adds an item to each project's header in the
+sidebar, before the `+` button and the fold chevron. `title` names the item.
+
+`Component` renders once per project placement on the plugin's host and receives
+`PluginProjectHeaderItemProps`: `theme`, `host`, `layout`, `navigation`, `project`, and
+`claimNamePress`. Return `null` when there is nothing to show for the project: the header leaves no
+gap.
+
+| Prop             | Meaning                                                                                         |
+| ---------------- | ----------------------------------------------------------------------------------------------- |
+| `navigation`     | The client's navigation actions. Undefined on older hosts: hide what depends on it.             |
+| `project`        | `ref`, `id`, `rootPath` (the project's directory on this host), and `displayName`.              |
+| `claimNamePress` | Takes over a press on the project's name. Pass `{ label, onPress }`, or `null` to give it back. |
+
+By default a press on the project name folds the project. A claim replaces that press with
+`onPress`, and `label` becomes the name's accessible label. The header's chevron is its own fold
+button, so a claimed name never leaves the project stuck open. When several items claim at once, the
+first item in header order wins. Across plugins, the order is the install order. A claim ends
+when the item unmounts or throws.
+
+`claimNamePress` and `navigation` keep one identity for the item's lifetime. Keep them in an effect's
+dependencies and release the claim in its cleanup:
+
+```tsx
+import type { PluginProjectHeaderItemProps } from "@getpaseo/plugin/client";
+import { SidebarStatusIndicator } from "@getpaseo/plugin/client/ui";
+import { useEffect } from "react";
+
+function ReviewChat({ project, navigation, claimNamePress }: PluginProjectHeaderItemProps) {
+  const agentId = useReviewAgentId(project.ref);
+
+  useEffect(() => {
+    if (!agentId || !navigation) return;
+    claimNamePress({
+      label: "Open review chat",
+      onPress: () => navigation.openAgent({ agentId, serverId: project.ref.hostId }),
+    });
+    return () => claimNamePress(null);
+  }, [agentId, navigation, claimNamePress, project.ref.hostId]);
+
+  return agentId ? <SidebarStatusIndicator status="running" /> : null;
+}
+
+client.addProjectHeaderItem({ id: "review-chat", title: "Review chat", Component: ReviewChat });
+```
+
+`SidebarStatusIndicator` from `@getpaseo/plugin/client/ui` draws the glyph a session row shows for a
+`status`: `"needs_input"`, `"failed"`, `"running"`, `"waiting"`, `"attention"`, or `"done"`. Its
+accessible name is the item's `title`. The glyph is the only status a screen reader gets, so pass
+`accessibilityLabel` with the state in it, such as `"Review chat, needs input"`.
+
+Apps older than this API have no `addProjectHeaderItem` or `SidebarStatusIndicator`; check for them
+before using them.
+
+### Workspace row filters
+
+`addWorkspaceRowFilter({ id, hide })` hides workspace rows from the sidebar list. `hide` receives
+`{ workspace, agents }` for each workspace on the plugin's host and returns `true` to hide its row.
+`workspace` is a `PluginWorkspaceSnapshot`. `agents` holds that workspace's agents on the same host,
+background agents included and archived agents not. `agents` can be incomplete while the host is
+still loading. Do not read an empty list as "no agents" when a wrong answer would flash a row.
+
+A hidden workspace leaves the project's rows, the unowned list, the show-more counts and the
+shortcut numbers. A project keeps its header when all of its rows are hidden. The workspace stays
+open by link, search and the Command Center. When you select a hidden workspace, no row is
+highlighted.
+
+`hide` runs on every change to the host's workspaces and agents, so keep it pure and fast. A filter
+that throws hides nothing, and Paseo logs one warning per filter. Several filters combine: a row is
+hidden when any of them hides it.
+
+```tsx
+client.addWorkspaceRowFilter({
+  id: "helpers",
+  hide: ({ workspace, agents }) =>
+    workspace.metadata.kind === "helper" && agents.every((agent) => agent.background),
+});
+```
+
+Apps older than this API have no `addWorkspaceRowFilter`; check for it before calling.
+
 ## Host UI
 
 Import Paseo-owned UI from `@getpaseo/plugin/client/ui` in client code. This example
