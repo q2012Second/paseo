@@ -261,6 +261,7 @@ function createServer(options?: {
   logger?: ReturnType<typeof createLogger>;
   startPaused?: boolean;
   auth?: { password: string };
+  pushNotifications?: RecordingPushNotifications;
 }) {
   const speechReadiness = options?.speechReadiness ?? null;
   const daemonConfigStore = {
@@ -354,7 +355,7 @@ function createServer(options?: {
     undefined,
     undefined,
     undefined,
-    new RecordingPushNotifications(),
+    options?.pushNotifications ?? new RecordingPushNotifications(),
   );
 }
 
@@ -520,6 +521,15 @@ function holdSessionCleanup(session: (typeof sessionMock.instances)[number]): {
 }
 
 describe("relay external socket reconnect behavior", () => {
+  test("stops pending push retries when the server closes", async () => {
+    const pushNotifications = new RecordingPushNotifications();
+    const server = createServer({ pushNotifications });
+
+    await server.close();
+
+    expect(pushNotifications.closeCalls).toEqual(1);
+  });
+
   test("closes only a hello socket when post-admission setup throws", async () => {
     const server = createServer();
     class ThrowOnceSocket extends MockSocket {

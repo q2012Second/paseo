@@ -130,6 +130,11 @@ export class Notifications {
     };
   }
 
+  /** Drops the pushes that wait for a retry. */
+  close(): void {
+    this.push.close();
+  }
+
   /** Forgets which of an agent's finishes were heard of. */
   forgetAgent(agentId: string): void {
     this.unreadFinishes.forget(agentId);

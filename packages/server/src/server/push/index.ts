@@ -69,13 +69,15 @@ export interface PushNotifications {
     payload: PushPayload,
     kind?: NotificationKind,
   ): Promise<void>;
+  /** Drops the pushes that wait for a retry. */
+  close(): void;
 }
 
 export function createPushNotifications(options: {
   logger: pino.Logger;
   filePath: string;
   now?: () => number;
-  deliver?: (tokens: string[], payload: PushPayload) => Promise<void>;
+  deliver?: PushService["sendPush"];
 }): PushNotifications {
   const now = options.now ?? Date.now;
   const store = new PushTokenStore(options.logger, options.filePath, now, PUSH_TOKEN_LEASE_MS);
@@ -83,9 +85,8 @@ export function createPushNotifications(options: {
     logger: options.logger,
     revokeToken: (token) => store.revokeToken(token),
   });
-  const deliver =
-    options.deliver ??
-    ((tokens: string[], payload: PushPayload) => service.sendPush(tokens, payload));
+  const deliver: PushService["sendPush"] =
+    options.deliver ?? ((...args) => service.sendPush(...args));
 
   return {
     renew(renewal) {
@@ -110,24 +111,31 @@ export function createPushNotifications(options: {
     async send(recipients, payload, kind) {
       const revisions = new Map(recipients.map(({ token, revision }) => [token, revision]));
       const active = store.getActiveSubscriptions();
-      const subscriptions = active.filter(
-        ({ token, revision }) => revisions.get(token) === revision,
-      );
-      const fullTokens: string[] = [];
-      const redactedTokens: string[] = [];
-      for (const entry of subscriptions) {
-        const preferences =
-          entry.preferences !== undefined
-            ? normalizeNotificationPreferences(entry.preferences)
-            : LEGACY_PUSH_NOTIFICATION_PREFERENCES;
-        const eligible = kind ? shouldDeliverNotification(preferences, kind) : preferences.enabled;
-        if (!eligible) continue;
-        if (preferences.hidePreviews) {
-          redactedTokens.push(entry.token);
-        } else {
-          fullTokens.push(entry.token);
+      const isStillMeant = ({ token, revision }: { token: string; revision: number }) =>
+        revisions.get(token) === revision;
+      // Read again before each retry: a phone can hide previews or turn a kind off meanwhile.
+      const readEligible = () => {
+        const eligibleEntries: { token: string; hidePreviews: boolean }[] = [];
+        for (const entry of store.getActiveSubscriptions()) {
+          if (!isStillMeant(entry)) continue;
+          const preferences =
+            entry.preferences !== undefined
+              ? normalizeNotificationPreferences(entry.preferences)
+              : LEGACY_PUSH_NOTIFICATION_PREFERENCES;
+          const eligible = kind
+            ? shouldDeliverNotification(preferences, kind)
+            : preferences.enabled;
+          if (!eligible) continue;
+          eligibleEntries.push({ token: entry.token, hidePreviews: preferences.hidePreviews });
         }
-      }
+        return eligibleEntries;
+      };
+      const readTokens = (hidePreviews: boolean) =>
+        readEligible().flatMap((entry) =>
+          entry.hidePreviews === hidePreviews ? [entry.token] : [],
+        );
+      const fullTokens = readTokens(false);
+      const redactedTokens = readTokens(true);
       options.logger.info(
         {
           tokenCount: fullTokens.length + redactedTokens.length,
@@ -141,12 +149,20 @@ export function createPushNotifications(options: {
       );
       const deliveries: Promise<void>[] = [];
       if (fullTokens.length > 0) {
-        deliveries.push(deliver(fullTokens, payload));
+        deliveries.push(deliver(fullTokens, payload, () => readTokens(false)));
       }
       if (redactedTokens.length > 0) {
-        deliveries.push(deliver(redactedTokens, redactPushPayload(payload, kind)));
+        deliveries.push(
+          // A redacted push stays right for a phone that shows previews again.
+          deliver(redactedTokens, redactPushPayload(payload, kind), () =>
+            readEligible().map(({ token }) => token),
+          ),
+        );
       }
       await Promise.all(deliveries);
+    },
+    close() {
+      service.close();
     },
   };
 }

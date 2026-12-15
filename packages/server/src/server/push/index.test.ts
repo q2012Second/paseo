@@ -114,6 +114,68 @@ describe("push notifications", () => {
     expect(await sendTo(pushNotifications.registrations())).toEqual([[token]]);
   });
 
+  test("a push that waits for a retry skips a phone whose login changed meanwhile", async () => {
+    const home = mkdtempSync(path.join(tmpdir(), "paseo-push-notifications-"));
+    homes.push(home);
+    const token = "ExponentPushToken[phone]";
+    const currentTokens: string[][] = [];
+    const pushNotifications = createPushNotifications({
+      logger: createLogger(),
+      filePath: path.join(home, "push-tokens.json"),
+      deliver: async (_tokens, _payload, getCurrentTokens) => {
+        currentTokens.push(getCurrentTokens());
+        pushNotifications.updateAuth((auth) => ({ ...auth, accountId: "someone-else" }));
+        currentTokens.push(getCurrentTokens());
+      },
+    });
+
+    pushNotifications.renew({ token, auth: OWNER_PUSH_AUTH });
+    await pushNotifications.send(pushNotifications.registrations(), {
+      title: "Agent finished",
+      body: "Done",
+    });
+
+    expect(currentTokens).toEqual([[token], []]);
+  });
+
+  test.each([
+    ["skips a phone that hides previews", false, { hidePreviews: true }, false],
+    ["skips a phone that turns notifications off", false, { enabled: false }, false],
+    [
+      "keeps its redacted text for a phone that shows previews",
+      true,
+      { hidePreviews: false },
+      true,
+    ],
+  ])("a push that waits for a retry %s meanwhile", async (_result, hidden, change, kept) => {
+    const home = mkdtempSync(path.join(tmpdir(), "paseo-push-notifications-"));
+    homes.push(home);
+    const token = "ExponentPushToken[phone]";
+    const preferences = { ...DEFAULT_NOTIFICATION_PREFERENCES, hidePreviews: hidden };
+    const currentTokens: string[][] = [];
+    const pushNotifications = createPushNotifications({
+      logger: createLogger(),
+      filePath: path.join(home, "push-tokens.json"),
+      deliver: async (_tokens, _payload, getCurrentTokens) => {
+        currentTokens.push(getCurrentTokens());
+        pushNotifications.renew({
+          token,
+          auth: OWNER_PUSH_AUTH,
+          preferences: { ...preferences, ...change },
+        });
+        currentTokens.push(getCurrentTokens());
+      },
+    });
+
+    pushNotifications.renew({ token, auth: OWNER_PUSH_AUTH, preferences });
+    await pushNotifications.send(pushNotifications.registrations(), {
+      title: "Agent finished",
+      body: "Done",
+    });
+
+    expect(currentTokens).toEqual([[token], kept ? [token] : []]);
+  });
+
   test("tokens registered without preferences retain legacy push filtering while explicit defaults apply new defaults", async () => {
     const home = mkdtempSync(path.join(tmpdir(), "paseo-push-notifications-"));
     homes.push(home);

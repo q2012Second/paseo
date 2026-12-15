@@ -28,6 +28,7 @@ export const OWNER_PUSH_AUTH: PushSubscriptionAuth = {
 export class RecordingPushNotifications implements PushNotifications {
   readonly sent: PushPayload[] = [];
   readonly sentWithKind: Array<{ payload: PushPayload; kind?: NotificationKind }> = [];
+  closeCalls = 0;
   private phones: PushRegistration[] = [
     { token: "ExponentPushToken[owner-phone]", auth: OWNER_PUSH_AUTH, revision: 0 },
   ];
@@ -65,5 +66,9 @@ export class RecordingPushNotifications implements PushNotifications {
   ): Promise<void> {
     this.sent.push(payload);
     this.sentWithKind.push({ payload, kind });
+  }
+
+  close(): void {
+    this.closeCalls += 1;
   }
 }
