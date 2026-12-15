@@ -9,6 +9,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { createMemoryRouteLocationStore, RouteLocationProvider } from "@/navigation/route-location";
 import { resolveSidebarGroupVisibility } from "@/components/sidebar/sidebar-group-visibility";
 import { defaultHostAppearance } from "@/hosts/appearance";
+import { pluginRegistry } from "@/plugins/registry";
+import type { InstalledPlugin } from "@/plugins/types";
 import { getHostRuntimeStore } from "@/runtime/host-runtime";
 import { useKeyboardShortcutsStore } from "@/stores/keyboard-shortcuts-store";
 import { useSessionStore, type WorkspaceDescriptor } from "@/stores/session-store";
@@ -27,6 +29,7 @@ import {
   useSidebarWorkspaceEntry,
 } from "./model-provider";
 import { collectVisibleKeys } from "./projection";
+import type { SidebarSection } from "./types";
 
 const SERVER_ID = "srv-model-test";
 const SERVER_ID_B = "srv-model-test-b";
@@ -67,6 +70,45 @@ function setHostProfiles(hosts: HostProfile[], options?: { loaded?: boolean }): 
   }
 }
 
+function setInstalledPlugins(plugins: InstalledPlugin[]) {
+  vi.spyOn(pluginRegistry, "getSnapshot").mockReturnValue(plugins);
+  vi.spyOn(pluginRegistry, "subscribe").mockImplementation(() => () => {});
+}
+
+function rowFilterPlugin(hide: (workspaceId: string) => boolean): InstalledPlugin {
+  const workspaceRowFilters: InstalledPlugin["workspaceRowFilters"] = [
+    { id: "hide", hide: ({ workspace }) => hide(workspace.id) },
+  ];
+  return {
+    id: "row-filter",
+    serverId: SERVER_ID,
+    workspaceRowFilters,
+  } as unknown as InstalledPlugin;
+}
+
+function seedWorkspaces(...workspaces: WorkspaceDescriptor[]) {
+  const now = "2026-12-10T00:00:00.000Z";
+  setHostProfiles([
+    {
+      serverId: SERVER_ID,
+      label: "Model Test Host",
+      appearance: defaultHostAppearance(),
+      lifecycle: {},
+      connections: [],
+      preferredConnectionId: null,
+      createdAt: now,
+      updatedAt: now,
+    },
+  ]);
+  useSessionStore.getState().initializeSession(SERVER_ID, null as unknown as DaemonClient);
+  seedSessionWorkspaces(
+    SERVER_ID,
+    new Map(workspaces.map((workspace) => [workspace.id, workspace])),
+  );
+  useSessionStore.getState().setHasHydratedWorkspaces(SERVER_ID, true);
+  useSessionStore.getState().setHasWorkspaceDirectorySnapshot(SERVER_ID, true);
+}
+
 function seedTwoProjects() {
   const now = "2026-12-10T00:00:00.000Z";
   setHostProfiles([
@@ -92,6 +134,178 @@ function seedTwoProjects() {
   useSessionStore.getState().setHasHydratedWorkspaces(SERVER_ID, true);
   useSessionStore.getState().setHasWorkspaceDirectorySnapshot(SERVER_ID, true);
 }
+
+const hideWs2 = rowFilterPlugin((workspaceId) => workspaceId === "ws-2");
+
+function seedProjectWithThreeWorkspaces() {
+  seedWorkspaces(
+    makeWorkspace({ id: "ws-1", name: "ws-1" }),
+    makeWorkspace({ id: "ws-2", name: "ws-2" }),
+    makeWorkspace({ id: "ws-3", name: "ws-3" }),
+  );
+}
+
+function renderSidebarModel() {
+  return renderHook(
+    () => ({
+      meta: useSidebarListMeta(),
+      shortcuts: useSidebarModel().shortcutModel.shortcutIndexByWorkspaceKey,
+      sections: useSidebarVisualSnapshot().projection.sections,
+    }),
+    {
+      wrapper: ({ children }: { children: ReactNode }) => (
+        <SidebarModelProvider active>{children}</SidebarModelProvider>
+      ),
+    },
+  );
+}
+
+function flattenSections(sections: readonly SidebarSection[]): SidebarSection[] {
+  return sections.flatMap((section) => [
+    section,
+    ...section.body.flatMap((block) =>
+      block.kind === "sections" ? flattenSections(block.items) : [],
+    ),
+  ]);
+}
+
+function rowKeysOf(sections: readonly SidebarSection[], sectionKey: string): string[] {
+  const section = flattenSections(sections).find((candidate) => candidate.key === sectionKey);
+  return resolveSidebarGroupVisibility(section?.rows ?? null, null).items.map((row) => row.key);
+}
+
+function emptyViewsOf(sections: readonly SidebarSection[]) {
+  return flattenSections(sections).flatMap((section) =>
+    section.body.flatMap((block) => (block.kind === "empty" ? [block.view] : [])),
+  );
+}
+
+describe("sidebar model plugin row filters", () => {
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+    act(() => {
+      useSidebarViewStore.getState().setGroupMode("project");
+      useSidebarViewStore.setState({ showBackground: false });
+      setHostProfiles([]);
+      useSessionStore.getState().clearSession(SERVER_ID);
+    });
+  });
+
+  it("drops hidden rows from the sections, the entries map and the shortcut numbers", () => {
+    act(() => {
+      useSidebarViewStore.getState().setGroupMode("status");
+      seedProjectWithThreeWorkspaces();
+    });
+    setInstalledPlugins([]);
+    const { result: before } = renderSidebarModel();
+    const shortcutKeysBefore = [...before.current.shortcuts.keys()];
+    expect(shortcutKeysBefore).toContain(`${SERVER_ID}:ws-2`);
+
+    setInstalledPlugins([hideWs2]);
+    const { result } = renderSidebarModel();
+
+    const shown = collectVisibleKeys(result.current.sections, null);
+    expect([...shown].sort()).toEqual([`${SERVER_ID}:ws-1`, `${SERVER_ID}:ws-3`]);
+    const entries = result.current.meta.entriesStore.getSnapshot();
+    expect(entries.has(`${SERVER_ID}:ws-2`)).toBe(false);
+    expect(entries.has(`${SERVER_ID}:ws-1`)).toBe(true);
+    expect([...result.current.shortcuts.keys()]).toEqual(
+      shortcutKeysBefore.filter((key) => key !== `${SERVER_ID}:ws-2`),
+    );
+  });
+
+  it("drops hidden rows while background workspaces are shown", () => {
+    act(() => {
+      useSidebarViewStore.setState({ showBackground: true });
+      seedProjectWithThreeWorkspaces();
+    });
+    setInstalledPlugins([hideWs2]);
+
+    const { result } = renderSidebarModel();
+
+    const rows = rowKeysOf(result.current.sections, "project:prj-1");
+    expect([...rows].sort()).toEqual([`${SERVER_ID}:ws-1`, `${SERVER_ID}:ws-3`]);
+    expect(result.current.meta.entriesStore.getEntry(`${SERVER_ID}:ws-2`)).toBeUndefined();
+  });
+
+  it("drops hidden workspaces that belong to no project", () => {
+    act(() => {
+      seedWorkspaces(
+        makeWorkspace({ id: "ws-1", projectId: null as never }),
+        makeWorkspace({ id: "ws-2", projectId: null as never }),
+      );
+    });
+    setInstalledPlugins([]);
+    const { result: before } = renderSidebarModel();
+    const unownedBefore = collectVisibleKeys(before.current.sections, null);
+    expect(unownedBefore).toContain(`${SERVER_ID}:ws-2`);
+
+    setInstalledPlugins([hideWs2]);
+    const { result } = renderSidebarModel();
+
+    expect(collectVisibleKeys(result.current.sections, null)).toEqual(
+      unownedBefore.filter((key) => key !== `${SERVER_ID}:ws-2`),
+    );
+  });
+
+  it("keeps a project's header when every one of its rows is hidden", () => {
+    act(() => {
+      seedTwoProjects();
+    });
+    setInstalledPlugins([hideWs2]);
+
+    const { result } = renderSidebarModel();
+
+    const emptied = flattenSections(result.current.sections).find(
+      (section) => section.key === "project:prj-2",
+    );
+    expect(emptied?.header?.title).toBe("Project 2");
+    expect(collectVisibleKeys(result.current.sections, null)).toEqual([`${SERVER_ID}:ws-1`]);
+  });
+
+  it("skips a hidden row when it numbers the shortcuts in project mode", () => {
+    act(() => {
+      seedProjectWithThreeWorkspaces();
+    });
+    setInstalledPlugins([hideWs2]);
+
+    const { result } = renderSidebarModel();
+
+    const numbers = result.current.shortcuts;
+    expect(numbers.has(`${SERVER_ID}:ws-2`)).toBe(false);
+    expect([...numbers.values()].sort()).toEqual([1, 2]);
+  });
+
+  it("takes a pinned workspace out of the pinned section when the filter hides it", () => {
+    act(() => {
+      seedWorkspaces(
+        makeWorkspace({ id: "ws-1", name: "ws-1" }),
+        makeWorkspace({ id: "ws-2", name: "ws-2", pinnedAt: "2026-12-10T10:00:00.000Z" }),
+      );
+    });
+    setInstalledPlugins([]);
+    const { result: before } = renderSidebarModel();
+    expect(rowKeysOf(before.current.sections, "section:pinned")).toEqual([`${SERVER_ID}:ws-2`]);
+
+    setInstalledPlugins([hideWs2]);
+    const { result } = renderSidebarModel();
+
+    expect(rowKeysOf(result.current.sections, "section:pinned")).toEqual([]);
+  });
+
+  it("does not report a filtered-empty sidebar when the plugin hid every unowned row", () => {
+    act(() => {
+      seedWorkspaces(makeWorkspace({ id: "ws-2", projectId: null as never }));
+    });
+    setInstalledPlugins([hideWs2]);
+
+    const { result } = renderSidebarModel();
+
+    expect(collectVisibleKeys(result.current.sections, null)).toEqual([]);
+    expect(emptyViewsOf(result.current.sections)).not.toContain("clearFilters");
+  });
+});
 
 describe("sidebar model provider (Phase 2 demand and isolation)", () => {
   afterEach(() => {

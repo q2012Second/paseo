@@ -32,6 +32,14 @@ When an author-facing import changes, update the public reference, migration gui
 - Never await a notification inside an agent mutation. The handler can prompt that agent or answer its permission, which deadlocks.
 - The same applies inside an agent's lifecycle lane. An `agent.open.before` hook that awaits a write to the agent being opened waits on itself.
 
+## Sidebar contributions
+
+- Render project header items with no wrapper view. The trailing actions space their own children with one `gap`, so an empty wrapper leaves a gap on projects the plugin has nothing to say about.
+- Release a name press claim when the item unmounts and when its error boundary trips. The fallback replaces the item, and the item's own cleanup may not run.
+- While a claim holds the row, keep the chevron a fold target and offer a `fold` accessibility action. A screen reader on native reaches only the row's actions, not the chevron inside it.
+- Keep row-only imports out of `components/sidebar/status-glyph.tsx`. The plugin evaluation tests run in the node environment.
+- Filter workspace rows once, in the sidebar model provider. Consumers read the filtered lists and never filter again.
+
 ## Built-in plugins
 
 A built-in can import only host modules and Node built-ins. It ships outside the desktop app archive, where no npm dependency resolves. The dist build test cannot catch this, because it resolves through the repository's `node_modules`.

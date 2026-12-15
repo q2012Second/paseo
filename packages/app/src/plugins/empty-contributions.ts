@@ -9,6 +9,8 @@ export function emptyPluginContributions(): Omit<EvaluatedPlugin, "id" | "cleanu
     sidebarItems: { header: [], footer: [] },
     legacySidebarItems: [],
     workspaceRowBadgeItems: [],
+    projectHeaderItems: [],
+    workspaceRowFilters: [],
     filePanels: [],
     composerItems: [],
     composerPillItems: [],
