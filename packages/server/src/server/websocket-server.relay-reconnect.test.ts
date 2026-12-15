@@ -120,11 +120,16 @@ vi.mock("./session.js", () => ({
   Session: sessionMock.MockSession,
 }));
 
+const pushNotificationsMock = vi.hoisted(() => ({ closeCalls: 0 }));
+
 vi.mock("./push/index.js", () => ({
   createPushNotifications: () => ({
     renew: () => undefined,
     revoke: () => undefined,
     send: async () => undefined,
+    close: () => {
+      pushNotificationsMock.closeCalls += 1;
+    },
   }),
 }));
 
@@ -498,6 +503,15 @@ function holdSessionCleanup(session: (typeof sessionMock.instances)[number]): {
 }
 
 describe("relay external socket reconnect behavior", () => {
+  test("stops pending push retries when the server closes", async () => {
+    pushNotificationsMock.closeCalls = 0;
+    const server = createServer();
+
+    await server.close();
+
+    expect(pushNotificationsMock.closeCalls).toEqual(1);
+  });
+
   test("closes only a hello socket when post-admission setup throws", async () => {
     const server = createServer();
     class ThrowOnceSocket extends MockSocket {

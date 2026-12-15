@@ -1503,6 +1503,7 @@ export class VoiceAssistantWebSocketServer {
 
   public async close(): Promise<void> {
     this.prepareForShutdown();
+    this.pushNotifications.close();
     this.networkTunnel.close();
     this.agentQueue.close();
     this.archiveHeads.close();
