@@ -42,6 +42,7 @@ import type {
   PluginSidebarItemContribution,
   PluginWorkspacePanelContribution,
   PluginWorkspaceRowBadgeItemContribution,
+  PluginWorkspaceRowFilterContribution,
   PluginComposerPillItemContribution,
 } from "./types";
 import type { ComponentType } from "react";
@@ -200,6 +201,7 @@ export function runPluginClientBundle(
     sidebarItems: { header: [], footer: [] },
     legacySidebarItems: [],
     workspaceRowBadgeItems: [],
+    workspaceRowFilters: [],
     filePanels: [],
     composerItems: [],
     composerPillItems: [],
@@ -224,6 +226,7 @@ export function runPluginClientBundle(
     footer: new Set(),
   };
   const workspaceRowItemIds = new Set<string>();
+  const workspaceRowFilterIds = new Set<string>();
   const filePanelIds = new Set<string>();
   const composerItemIds = new Set<string>();
   const composerPillItemIds = new Set<string>();
@@ -532,6 +535,20 @@ export function runPluginClientBundle(
         collector.workspaceRowBadgeItems,
         { id: itemId, title, icon, Component: contribution.Component },
         () => workspaceRowItemIds.delete(itemId),
+      );
+    },
+    addWorkspaceRowFilter(contribution: PluginWorkspaceRowFilterContribution) {
+      const filterId = requireId(contribution.id, "workspace row filter id");
+      if (workspaceRowFilterIds.has(filterId))
+        throw new Error(`Duplicate workspace row filter: ${filterId}`);
+      if (typeof contribution.hide !== "function") {
+        throw new Error(`Workspace row filter ${filterId} has no hide function`);
+      }
+      workspaceRowFilterIds.add(filterId);
+      return register(
+        collector.workspaceRowFilters,
+        { id: filterId, hide: contribution.hide },
+        () => workspaceRowFilterIds.delete(filterId),
       );
     },
     // COMPAT(pluginSidebarAliases): added in v0.11.0, remove after 2027-03-29
@@ -1043,6 +1060,7 @@ export function runPluginClientBundle(
     sidebarItems: collector.sidebarItems,
     legacySidebarItems: collector.legacySidebarItems,
     workspaceRowBadgeItems: collector.workspaceRowBadgeItems,
+    workspaceRowFilters: collector.workspaceRowFilters,
     filePanels: collector.filePanels,
     composerItems: collector.composerItems,
     composerPillItems: collector.composerPillItems,

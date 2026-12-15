@@ -1133,6 +1133,24 @@ client.addWorkspaceRowBadgeItem({
 
 参见[工作区行徽章示例](https://github.com/getpaseo/paseo/tree/main/plugin-examples/workspace-row-badges)。
 
+### 工作区行过滤器 {#workspace-row-filters}
+
+`addWorkspaceRowFilter({ id, hide })` 从侧边栏列表中隐藏工作区行。`hide` 会为插件所在主机上的每个工作区接收 `{ workspace, agents }`，返回 `true` 即隐藏该行。`workspace` 是 `PluginWorkspaceSnapshot`。`agents` 是该工作区在同一主机上的 Agent，包含后台 Agent，不含已归档的 Agent。主机仍在加载时，`agents` 可能不完整。如果误判会让某一行闪现，不要把空列表当作“没有 Agent”。
+
+被隐藏的工作区会从项目的行、未归属列表、“显示更多”计数和快捷键编号中消失。某个项目的所有行都被隐藏时，该项目仍保留标题。该工作区仍可通过链接、搜索和命令中心打开。选中一个被隐藏的工作区时，不会有任何行高亮。
+
+`hide` 会在该主机的工作区或 Agent 每次变化时运行，所以请保持它是纯函数且足够快。抛出异常的过滤器不会隐藏任何内容，Paseo 会为每个过滤器记录一条警告。多个过滤器会合并：只要其中任何一个隐藏某一行，该行就被隐藏。
+
+```tsx
+client.addWorkspaceRowFilter({
+  id: "helpers",
+  hide: ({ workspace, agents }) =>
+    workspace.metadata.kind === "helper" && agents.every((agent) => agent.background),
+});
+```
+
+早于此 API 的应用没有 `addWorkspaceRowFilter`；调用前请先检查它是否存在。
+
 ## 宿主 UI {#host-ui}
 
 在客户端代码中从 `@getpaseo/plugin/client/ui` 导入由 Paseo 提供的 UI。下面的示例会打开一个受控的弹窗、渲染一个宿主图标，并用 toast 确认操作：

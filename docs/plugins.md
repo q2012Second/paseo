@@ -814,6 +814,20 @@ items after its own.
 - Previews (Settings > Host appearance) pass no `workspace` to `WorkspaceMetaRow`, so plugin items
   stay off them.
 
+## Filter workspace rows
+
+The [public reference](../public-docs/plugins/reference.md#workspace-row-filters) owns the author API.
+The host lives in `packages/app/src/plugins/workspace-row-filters/`. `SidebarModelProvider` calls
+`usePluginHiddenWorkspaceKeys` and drops the hidden keys from the lists it builds.
+
+- A key is `<hostId>:<workspaceId>`, the same string as the sidebar's `workspaceKey`. A filter only
+  sees workspaces of its own plugin's host.
+- Consumers read the filtered lists: the project rows, the unowned list, pins, the show-more counts, the
+  shortcut numbers and the project's collapsed status. Do not filter again in a consumer.
+- A hidden workspace stays reachable by link, search and the Command Center, which read the session
+  store and not the sidebar model.
+- The hook subscribes only while a filter is installed and the sidebar model is active.
+
 ## Contribute file panels
 
 Client `addFilePanel` registrations become the body of a file tab. The tab stats the file, picks a

@@ -90,6 +90,7 @@ function makePlugin(
     sidebarItems: { header: [], footer: [] },
     legacySidebarItems: [],
     workspaceRowBadgeItems: [],
+    workspaceRowFilters: [],
     filePanels: [],
     composerItems: [],
     composerPillItems: [],

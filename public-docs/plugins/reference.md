@@ -1457,6 +1457,33 @@ Apps older than this API have no `addWorkspaceRowBadgeItem`; check for it before
 
 See the [workspace row badges example](https://github.com/getpaseo/paseo/tree/main/plugin-examples/workspace-row-badges).
 
+### Workspace row filters
+
+`addWorkspaceRowFilter({ id, hide })` hides workspace rows from the sidebar list. `hide` receives
+`{ workspace, agents }` for each workspace on the plugin's host and returns `true` to hide its row.
+`workspace` is a `PluginWorkspaceSnapshot`. `agents` holds that workspace's agents on the same host,
+background agents included and archived agents not. `agents` can be incomplete while the host is
+still loading. Do not read an empty list as "no agents" when a wrong answer would flash a row.
+
+A hidden workspace leaves the project's rows, the unowned list, the show-more counts and the
+shortcut numbers. A project keeps its header when all of its rows are hidden. The workspace stays
+open by link, search and the Command Center. When you select a hidden workspace, no row is
+highlighted.
+
+`hide` runs on every change to the host's workspaces and agents, so keep it pure and fast. A filter
+that throws hides nothing, and Paseo logs one warning per filter. Several filters combine: a row is
+hidden when any of them hides it.
+
+```tsx
+client.addWorkspaceRowFilter({
+  id: "helpers",
+  hide: ({ workspace, agents }) =>
+    workspace.metadata.kind === "helper" && agents.every((agent) => agent.background),
+});
+```
+
+Apps older than this API have no `addWorkspaceRowFilter`; check for it before calling.
+
 ## Host UI
 
 Import Paseo-owned UI from `@getpaseo/plugin/client/ui` in client code. This example

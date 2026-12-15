@@ -25,6 +25,8 @@ import {
   type SidebarGroupMode,
 } from "@/stores/sidebar-view-store";
 import { useSidebarOrderStore } from "@/stores/sidebar-order-store";
+import { usePluginHiddenWorkspaceKeys } from "@/plugins/workspace-row-filters";
+import { areStringSetsEqual } from "@/utils/string-set-equality";
 import type { SidebarShortcutModel } from "@/utils/sidebar-shortcuts";
 import {
   buildSidebarShortcutModel,
@@ -114,12 +116,13 @@ class SidebarEntriesStoreController implements SidebarEntriesStore {
   }
 }
 
-function areStringSetsEqual(left: ReadonlySet<string>, right: ReadonlySet<string>): boolean {
-  if (left.size !== right.size) return false;
-  for (const key of left) {
-    if (!right.has(key)) return false;
-  }
-  return true;
+function withoutHiddenPlacements(
+  placements: SidebarWorkspacePlacement[],
+  hiddenKeys: ReadonlySet<string>,
+): SidebarWorkspacePlacement[] {
+  if (hiddenKeys.size === 0) return placements;
+  const shown = placements.filter((placement) => !hiddenKeys.has(placement.workspaceKey));
+  return shown.length === placements.length ? placements : shown;
 }
 
 export interface SidebarDisplayModel {
@@ -170,6 +173,7 @@ export function SidebarModelProvider({
   const { t } = useTranslation();
   const modelActive = active !== false || keyboardNavigationActive;
   const list = useSidebarWorkspacesList({ enabled: modelActive });
+  const hiddenWorkspaceKeys = usePluginHiddenWorkspaceKeys({ enabled: modelActive });
   const showBackground = useSidebarViewStore((state) => state.showBackground);
   const groupMode = useSidebarViewStore((state) => state.groupMode);
   const workspaceSort = useSidebarViewStore((state) => state.workspaceSort);
@@ -227,11 +231,21 @@ export function SidebarModelProvider({
       projectFilters: resolvedProjectFilters,
     });
     const filtered = filterWorkspacesByLabels({
-      workspaces: byProject.filter((workspace) => showBackground || !workspace.background),
+      workspaces: byProject.filter(
+        (workspace) =>
+          (showBackground || !workspace.background) &&
+          !hiddenWorkspaceKeys.has(workspace.workspaceKey),
+      ),
       ...labelFilter,
     });
     return new Map(filtered.map((workspace) => [workspace.workspaceKey, workspace]));
-  }, [showBackground, labelFilter, resolvedProjectFilters, workspaceEntriesByKey]);
+  }, [
+    showBackground,
+    labelFilter,
+    resolvedProjectFilters,
+    workspaceEntriesByKey,
+    hiddenWorkspaceKeys,
+  ]);
   const visibleWorkspaceKeysRef = useRef<Set<string>>(new Set());
   const visibleWorkspaceKeys = useMemo(() => {
     const next = new Set(filteredWorkspaceEntriesByKey.keys());
@@ -241,12 +255,20 @@ export function SidebarModelProvider({
     visibleWorkspaceKeysRef.current = next;
     return next;
   }, [filteredWorkspaceEntriesByKey]);
+  // A plugin filter hides rows only. A project whose rows are all hidden keeps its header.
+  const projectsWithoutHiddenRows = useMemo(() => {
+    if (hiddenWorkspaceKeys.size === 0) return list.projects;
+    return list.projects.map((project) => {
+      const workspaces = withoutHiddenPlacements(project.workspaces, hiddenWorkspaceKeys);
+      return workspaces === project.workspaces ? project : { ...project, workspaces };
+    });
+  }, [list.projects, hiddenWorkspaceKeys]);
   // The two filters prune differently on purpose. The project filter is a membership test on the
   // project itself, so a project you filtered TO survives even with no workspaces — it still owns
   // a header row you can create your first workspace under. The label filter can only ask about
   // workspaces, so a project it empties has nothing left to show.
   const filteredProjects = useMemo(() => {
-    let projects = list.projects;
+    let projects = projectsWithoutHiddenRows;
     if (hasActiveProjectFilter) {
       const included = new Set(resolvedProjectFilters);
       projects = projects.filter((project) => included.has(project.viewKey));
@@ -267,30 +289,36 @@ export function SidebarModelProvider({
     hasActiveLabelFilter,
     hasActiveProjectFilter,
     resolvedProjectFilters,
-    list.projects,
+    projectsWithoutHiddenRows,
     visibleWorkspaceKeys,
   ]);
+  const unownedWithoutHiddenRows = useMemo(
+    () => withoutHiddenPlacements(list.unownedWorkspaces, hiddenWorkspaceKeys),
+    [list.unownedWorkspaces, hiddenWorkspaceKeys],
+  );
   // A project filter names projects, and a workspace with no project is in none of them.
   const filteredUnownedWorkspaces = useMemo(() => {
     if (hasActiveProjectFilter) {
       return EMPTY_PLACEMENTS;
     }
+    const unowned = unownedWithoutHiddenRows;
     if (!hasActiveLabelFilter && showBackground) {
-      return list.unownedWorkspaces;
+      return unowned;
     }
-    const workspaces = list.unownedWorkspaces.filter((workspace) =>
+    const workspaces = unowned.filter((workspace) =>
       visibleWorkspaceKeys.has(workspace.workspaceKey),
     );
-    return workspaces.length === list.unownedWorkspaces.length
-      ? list.unownedWorkspaces
-      : workspaces;
+    return workspaces.length === unowned.length ? unowned : workspaces;
   }, [
     hasActiveLabelFilter,
     hasActiveProjectFilter,
-    list.unownedWorkspaces,
     showBackground,
+    unownedWithoutHiddenRows,
     visibleWorkspaceKeys,
   ]);
+  // Rows a plugin filter hid are not a user filter: they must not raise the filter-empty state.
+  const hasProjectsBeforeFilter =
+    projectsWithoutHiddenRows.length > 0 || unownedWithoutHiddenRows.length > 0;
   const pinnable = useMemo(
     () => ({ projects: filteredProjects, unownedWorkspaces: filteredUnownedWorkspaces }),
     [filteredProjects, filteredUnownedWorkspaces],
@@ -377,7 +405,7 @@ export function SidebarModelProvider({
       unownedWorkspaces: filteredUnownedWorkspaces,
       allProjects: list.projects,
       resolvedProjectFilters,
-      hasProjectsBeforeFilter: list.projects.length > 0 || list.unownedWorkspaces.length > 0,
+      hasProjectsBeforeFilter,
       groupMode,
       workspaceGroups,
       projectIconTargets: structuralProjection.projectIconTargets,
@@ -393,6 +421,7 @@ export function SidebarModelProvider({
       filteredProjects,
       filteredUnownedWorkspaces,
       groupMode,
+      hasProjectsBeforeFilter,
       list,
       resolvedProjectFilters,
       shortcutModel,

@@ -269,6 +269,7 @@ export class PluginRegistry {
         sidebarItems: { header: [], footer: [] },
         legacySidebarItems: [],
         workspaceRowBadgeItems: [],
+        workspaceRowFilters: [],
         filePanels: [],
         composerItems: [],
         composerPillItems: [],

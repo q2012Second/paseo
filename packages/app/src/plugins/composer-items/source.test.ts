@@ -49,6 +49,7 @@ function plugin(): InstalledPlugin {
     composerPillItems: [],
     newWorkspaceItems: [],
     workspaceRowBadgeItems: [],
+    workspaceRowFilters: [],
     workspacePanels: [],
     actions: [],
     keybindings: [],

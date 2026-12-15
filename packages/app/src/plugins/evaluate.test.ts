@@ -117,6 +117,7 @@ describe("evaluatePluginClientBundle", () => {
           plugin.addSidebarHeaderItem({ id: "main", title: "Main", Component }),
           plugin.addSidebarFooterItem({ id: "status", title: "Status", Component }),
           plugin.addWorkspaceRowBadgeItem({ id: "status", title: "Status", icon: "Blocks", Component }),
+          plugin.addWorkspaceRowFilter({ id: "hidden", hide() { return false; } }),
           plugin.addComposerPillItem({ id: "pill-item", title: "Pill", Component }),
           plugin.addWorkspacePanel({ id: "panel", title: "Panel", icon: "Blocks", context: "workspace", Component }),
           plugin.addCommandCenterItem({ id: "command", title: "Command", icon: "Blocks", context: "global", onSelect() {} }),
@@ -154,6 +155,7 @@ describe("evaluatePluginClientBundle", () => {
         plugin.sidebarItems.header,
         plugin.sidebarItems.footer,
         plugin.workspaceRowBadgeItems,
+        plugin.workspaceRowFilters,
         plugin.composerPillItems,
         plugin.workspacePanels,
         plugin.commandCenterItems,
@@ -179,6 +181,7 @@ describe("evaluatePluginClientBundle", () => {
         plugin.sidebarItems.header,
         plugin.sidebarItems.footer,
         plugin.workspaceRowBadgeItems,
+        plugin.workspaceRowFilters,
         plugin.composerPillItems,
         plugin.workspacePanels,
         plugin.commandCenterItems,
@@ -361,6 +364,36 @@ describe("evaluatePluginClientBundle", () => {
         row(`id: "status", title: "Status", icon: "Blocks", Component: "Item"`),
       ),
     ).toThrow("Workspace row badge item status is not a component");
+  });
+
+  it("collects workspace row filters, removes them on cleanup, and rejects malformed ones", () => {
+    const plugin = runPluginClientBundle(
+      { serverId: "test-host", pluginId: "filters" },
+      bundle(`
+        globalThis.__filterRemoval = plugin.addWorkspaceRowFilter({ id: "coordinators", hide() { return true; } });
+      `),
+      runtime,
+    );
+    expect(plugin.workspaceRowFilters.map(({ id }) => id)).toEqual(["coordinators"]);
+    expect(plugin.workspaceRowFilters[0]?.hide({} as never)).toBe(true);
+    (Reflect.get(globalThis, "__filterRemoval") as () => void)();
+    expect(plugin.workspaceRowFilters).toEqual([]);
+
+    expect(() =>
+      evaluatePluginClientBundle(
+        "example",
+        bundle(`
+          plugin.addWorkspaceRowFilter({ id: "one", hide() { return false; } });
+          plugin.addWorkspaceRowFilter({ id: "one", hide() { return false; } });
+        `),
+      ),
+    ).toThrow("Duplicate workspace row filter: one");
+    expect(() =>
+      evaluatePluginClientBundle(
+        "example",
+        bundle(`plugin.addWorkspaceRowFilter({ id: "one", hide: "yes" });`),
+      ),
+    ).toThrow("Workspace row filter one has no hide function");
   });
 
   it("collects composer pill items, releases ids on removal, and rejects invalid or duplicate ones", () => {

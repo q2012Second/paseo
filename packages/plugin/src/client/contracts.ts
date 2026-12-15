@@ -190,6 +190,26 @@ export interface PluginWorkspaceRowBadgeItemContribution<Text extends PluginText
   Component: ComponentType<PluginWorkspaceRowBadgeItemProps>;
 }
 
+export interface PluginWorkspaceRowFilterInput {
+  readonly workspace: PluginWorkspaceSnapshot;
+  /**
+   * The workspace's agents on this host, background ones included, archived ones not. The list can
+   * be incomplete while the host is still loading, so an empty list does not prove the workspace
+   * has no agents.
+   */
+  readonly agents: readonly PluginAgentSnapshot[];
+}
+
+/**
+ * Hides workspace rows from the sidebar list, on every workspace of the plugin's host. A hidden
+ * workspace stays open by link, search and the Command Center.
+ */
+export interface PluginWorkspaceRowFilterContribution {
+  id: string;
+  /** Pure and fast: it runs on every change to the host's workspaces and agents. true hides the row. */
+  hide: (input: PluginWorkspaceRowFilterInput) => boolean;
+}
+
 /**
  * A Lucide icon name, inline SVG markup, or a component. Components receive the surface's size
  * and color; buttons widen the props with their host and target context.
@@ -362,6 +382,7 @@ export interface PluginClientContext extends PluginCommandCapabilities, PluginCl
   addWorkspaceRowBadgeItem(
     contribution: PluginWorkspaceRowBadgeItemContribution<PluginText>,
   ): PluginCleanup;
+  addWorkspaceRowFilter(contribution: PluginWorkspaceRowFilterContribution): PluginCleanup;
   /**
    * Registers a workspace-scoped panel.
    *
