@@ -190,6 +190,41 @@ export interface PluginWorkspaceRowBadgeItemContribution<Text extends PluginText
   Component: ComponentType<PluginWorkspaceRowBadgeItemProps>;
 }
 
+/** Takes over a press on the project's name in the sidebar. */
+export interface PluginProjectHeaderNamePress {
+  /** Accessible name of the new action, e.g. "Open coordinator chat". */
+  readonly label: string;
+  readonly onPress: () => void;
+}
+
+export interface PluginProjectHeaderItemProps extends PluginHostProps {
+  /** Client-owned navigation. Undefined on older hosts; hide dependent affordances when absent. */
+  readonly navigation?: PluginNavigableHostProps["navigation"];
+  /** The project on this plugin's host. */
+  readonly project: {
+    readonly ref: ProjectRef;
+    readonly id: string;
+    readonly rootPath: string;
+    readonly displayName: string;
+  };
+  /**
+   * Takes over a press on the project's name. `null` gives it back, and the name folds the project
+   * again. When several items claim at once, the first item in the header wins. The host passes the
+   * same function for the item's lifetime, so it is safe in an effect's dependencies.
+   */
+  readonly claimNamePress: (claim: PluginProjectHeaderNamePress | null) => void;
+}
+
+/**
+ * Part of a project's sidebar header, before its "+" button, on every project that has a
+ * placement on the plugin's host.
+ */
+export interface PluginProjectHeaderItemContribution<Text extends PluginText = string> {
+  id: string;
+  title: Text;
+  Component: ComponentType<PluginProjectHeaderItemProps>;
+}
+
 /**
  * A Lucide icon name, inline SVG markup, or a component. Components receive the surface's size
  * and color; buttons widen the props with their host and target context.
@@ -361,6 +396,9 @@ export interface PluginClientContext extends PluginCommandCapabilities, PluginCl
   addAgentPanel(contribution: PluginAgentPanelContribution<PluginText>): PluginCleanup;
   addWorkspaceRowBadgeItem(
     contribution: PluginWorkspaceRowBadgeItemContribution<PluginText>,
+  ): PluginCleanup;
+  addProjectHeaderItem(
+    contribution: PluginProjectHeaderItemContribution<PluginText>,
   ): PluginCleanup;
   /**
    * Registers a workspace-scoped panel.

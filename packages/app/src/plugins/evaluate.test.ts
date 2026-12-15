@@ -117,6 +117,7 @@ describe("evaluatePluginClientBundle", () => {
           plugin.addSidebarHeaderItem({ id: "main", title: "Main", Component }),
           plugin.addSidebarFooterItem({ id: "status", title: "Status", Component }),
           plugin.addWorkspaceRowBadgeItem({ id: "status", title: "Status", icon: "Blocks", Component }),
+          plugin.addProjectHeaderItem({ id: "header", title: "Header", Component }),
           plugin.addComposerPillItem({ id: "pill-item", title: "Pill", Component }),
           plugin.addWorkspacePanel({ id: "panel", title: "Panel", icon: "Blocks", context: "workspace", Component }),
           plugin.addCommandCenterItem({ id: "command", title: "Command", icon: "Blocks", context: "global", onSelect() {} }),
@@ -154,6 +155,7 @@ describe("evaluatePluginClientBundle", () => {
         plugin.sidebarItems.header,
         plugin.sidebarItems.footer,
         plugin.workspaceRowBadgeItems,
+        plugin.projectHeaderItems,
         plugin.composerPillItems,
         plugin.workspacePanels,
         plugin.commandCenterItems,
@@ -179,6 +181,7 @@ describe("evaluatePluginClientBundle", () => {
         plugin.sidebarItems.header,
         plugin.sidebarItems.footer,
         plugin.workspaceRowBadgeItems,
+        plugin.projectHeaderItems,
         plugin.composerPillItems,
         plugin.workspacePanels,
         plugin.commandCenterItems,
@@ -361,6 +364,43 @@ describe("evaluatePluginClientBundle", () => {
         row(`id: "status", title: "Status", icon: "Blocks", Component: "Item"`),
       ),
     ).toThrow("Workspace row badge item status is not a component");
+  });
+
+  it("collects project header items and rejects duplicate and malformed ones", () => {
+    const plugin = evaluatePluginClientBundle(
+      "example",
+      bundle(`
+        function Item() { return null; }
+        plugin.addProjectHeaderItem({ id: "coordinator", title: " Coordinator ", Component: Item });
+        plugin.addProjectHeaderItem({ id: "tagged", title: "Tagged", Component: Item });
+      `),
+    );
+    expect(plugin.projectHeaderItems.map(({ id, title }) => ({ id, title }))).toEqual([
+      { id: "coordinator", title: "Coordinator" },
+      { id: "tagged", title: "Tagged" },
+    ]);
+
+    const header = (fields: string) =>
+      bundle(`function Item() { return null; } plugin.addProjectHeaderItem({ ${fields} });`);
+    expect(() =>
+      evaluatePluginClientBundle(
+        "example",
+        bundle(`
+          function Item() { return null; }
+          plugin.addProjectHeaderItem({ id: "status", title: "One", Component: Item });
+          plugin.addProjectHeaderItem({ id: "status", title: "Two", Component: Item });
+        `),
+      ),
+    ).toThrow("Duplicate project header item: status");
+    expect(() =>
+      evaluatePluginClientBundle("example", header(`id: "status", title: " ", Component: Item`)),
+    ).toThrow("Project header item status has no title");
+    expect(() =>
+      evaluatePluginClientBundle(
+        "example",
+        header(`id: "status", title: "Status", Component: "Item"`),
+      ),
+    ).toThrow("Project header item status is not a component");
   });
 
   it("collects composer pill items, releases ids on removal, and rejects invalid or duplicate ones", () => {

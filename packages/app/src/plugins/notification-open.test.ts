@@ -87,6 +87,7 @@ function makeInstalledPlugin(input: {
     sidebarItems: { header: [], footer: [] },
     legacySidebarItems: [],
     workspaceRowBadgeItems: [],
+    projectHeaderItems: [],
     filePanels: [],
     composerItems: [],
     composerPillItems: [],

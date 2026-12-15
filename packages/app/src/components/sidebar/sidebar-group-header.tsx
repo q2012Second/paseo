@@ -1,5 +1,11 @@
-import { useCallback } from "react";
-import { Text, View, type GestureResponderEvent } from "react-native";
+import { useCallback, type ReactNode } from "react";
+import {
+  Text,
+  View,
+  type GestureResponderEvent,
+  type StyleProp,
+  type ViewStyle,
+} from "react-native";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import { useTranslation } from "react-i18next";
 import Plus from "lucide-react-native/icons/plus";
@@ -78,10 +84,25 @@ export const sidebarGroupStyles = StyleSheet.create((theme) => ({
     gap: SIDEBAR_TRAILING_CONTROL_GAP,
     flexShrink: 0,
   },
+  // Touch has no trailing chevron, so with no '+' a plugin's glyph is the last control and takes the rail.
+  trailingActionsOnRail: {
+    marginRight: trailingRailMargin(iconSizeFor("md")),
+  },
   // Optical: nudge the inline chevron down 1pt so its ink midline aligns with the title's x-height.
   inlineChevron: {
     flexShrink: 0,
     transform: [{ translateY: 1 }],
+  },
+  // A press box around the inline chevron. The negative margin gives back the padding, so the glyph
+  // keeps its place and the box grows into the gap before it, not into the title.
+  inlineFoldTarget: {
+    minWidth: TOUCH_TARGET / 2,
+    minHeight: TOUCH_TARGET,
+    paddingHorizontal: theme.spacing[1],
+    marginLeft: -theme.spacing[1],
+    alignItems: "center",
+    justifyContent: "center",
+    flexShrink: 0,
   },
 }));
 
@@ -92,15 +113,24 @@ export function SidebarInlineChevron({
   collapsed,
   opens = "down",
   testID,
+  fold,
 }: {
   collapsed: boolean;
   opens?: "down" | "up";
   testID?: string;
+  /** Makes the glyph a press target of its own that folds the group. */
+  fold?: SidebarFoldPress;
 }) {
-  return (
+  const glyph = (
     <View style={sidebarGroupStyles.inlineChevron} aria-hidden testID={testID}>
       <DensityIcon icon={chevronIcon(collapsed, opens)} size="xs" color="foregroundExtraMuted" />
     </View>
+  );
+  if (!fold) return glyph;
+  return (
+    <SidebarFoldTarget fold={fold} style={sidebarGroupStyles.inlineFoldTarget}>
+      {glyph}
+    </SidebarFoldTarget>
   );
 }
 
@@ -114,6 +144,7 @@ export function SidebarGroupChevron({
   opens = "down",
   color = "foregroundMuted",
   testID = "sidebar-group-chevron",
+  fold,
 }: {
   collapsed: boolean;
   /** Where the group's rows appear when it opens: open, the chevron points at them. */
@@ -122,12 +153,67 @@ export function SidebarGroupChevron({
   hidden?: boolean;
   color?: "foregroundMuted" | "foreground";
   testID?: string;
+  /** Makes the slot a press target of its own that folds the group. */
+  fold?: SidebarFoldPress;
 }) {
   if (hidden) return <View style={sidebarGroupStyles.chevron} />;
+  const glyph = <DensityIcon icon={chevronIcon(collapsed, opens)} size="sm" color={color} />;
+  if (fold) {
+    return (
+      <SidebarFoldTarget fold={fold} style={sidebarGroupStyles.chevron}>
+        <View pointerEvents="none" aria-hidden testID={testID}>
+          {glyph}
+        </View>
+      </SidebarFoldTarget>
+    );
+  }
   return (
     <View style={sidebarGroupStyles.chevron} pointerEvents="none" aria-hidden testID={testID}>
-      <DensityIcon icon={chevronIcon(collapsed, opens)} size="sm" color={color} />
+      {glyph}
     </View>
+  );
+}
+
+export interface SidebarFoldPress {
+  expanded: boolean;
+  accessibilityLabel: string;
+  onPress: () => void;
+  testID: string;
+}
+
+/**
+ * A header's own fold press, around its chevron. It keeps folding when the rest of the header does
+ * something else, such as a plugin's claim on the title.
+ */
+function SidebarFoldTarget({
+  fold,
+  style,
+  children,
+}: {
+  fold: SidebarFoldPress;
+  style?: StyleProp<ViewStyle>;
+  children: ReactNode;
+}) {
+  const { expanded, accessibilityLabel, onPress, testID } = fold;
+  const handlePress = useCallback(
+    (event: GestureResponderEvent) => {
+      // The header behind it presses on its own.
+      event.stopPropagation();
+      onPress();
+    },
+    [onPress],
+  );
+  return (
+    <PressHighlight
+      style={style}
+      accessibilityRole={isWeb ? undefined : "button"}
+      accessibilityLabel={accessibilityLabel}
+      aria-expanded={expanded}
+      onPress={handlePress}
+      testID={testID}
+    >
+      {children}
+    </PressHighlight>
   );
 }
 

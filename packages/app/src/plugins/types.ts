@@ -22,6 +22,7 @@ import type {
   PluginSidebarViewContribution,
   PluginSidebarItemContribution as SDKPluginSidebarItemContribution,
   PluginWorkspaceRowBadgeItemContribution as SDKPluginWorkspaceRowBadgeItemContribution,
+  PluginProjectHeaderItemContribution as SDKPluginProjectHeaderItemContribution,
   PluginScreenContribution as SDKPluginScreenContribution,
   PluginSettingsScreenContribution as SDKPluginSettingsScreenContribution,
   PluginChatFooterItemContribution,
@@ -50,6 +51,7 @@ type PluginSidebarContribution = SDKPluginSidebarContribution<PluginText>;
 type PluginSidebarItemContribution = SDKPluginSidebarItemContribution<PluginText>;
 type PluginWorkspaceRowBadgeItemContribution =
   SDKPluginWorkspaceRowBadgeItemContribution<PluginText>;
+type PluginProjectHeaderItemContribution = SDKPluginProjectHeaderItemContribution<PluginText>;
 type PluginScreenContribution = SDKPluginScreenContribution<PluginText>;
 type PluginSettingsScreenContribution = SDKPluginSettingsScreenContribution<PluginText>;
 export type PluginWorkspacePanelContribution =
@@ -105,6 +107,7 @@ export interface EvaluatedPlugin {
   /** `addSidebarItem` registrations, so `/plugin/<id>/sidebar/<item>` routes keep resolving. */
   legacySidebarItems: PluginSidebarContribution[];
   workspaceRowBadgeItems: PluginWorkspaceRowBadgeItemContribution[];
+  projectHeaderItems: PluginProjectHeaderItemContribution[];
   filePanels: PluginFilePanelContribution[];
   composerItems: PluginComposerItemContribution[];
   composerPillItems: PluginComposerPillItemContribution[];
@@ -151,6 +154,7 @@ export type {
   PluginSidebarContribution,
   PluginSidebarItemContribution,
   PluginWorkspaceRowBadgeItemContribution,
+  PluginProjectHeaderItemContribution,
   PluginScreenContribution,
   PluginSettingsScreenContribution,
   PluginThemeContribution,

@@ -1457,6 +1457,62 @@ Apps older than this API have no `addWorkspaceRowBadgeItem`; check for it before
 
 See the [workspace row badges example](https://github.com/getpaseo/paseo/tree/main/plugin-examples/workspace-row-badges).
 
+### Project header items
+
+`addProjectHeaderItem({ id, title, Component })` adds an item to each project's header in the
+sidebar, before the `+` button and the fold chevron. `title` names the item.
+
+`Component` renders once per project placement on the plugin's host and receives
+`PluginProjectHeaderItemProps`: `theme`, `host`, `layout`, `navigation`, `project`, and
+`claimNamePress`. Return `null` when there is nothing to show for the project: the header leaves no
+gap.
+
+| Prop             | Meaning                                                                                         |
+| ---------------- | ----------------------------------------------------------------------------------------------- |
+| `navigation`     | The client's navigation actions. Undefined on older hosts: hide what depends on it.             |
+| `project`        | `ref`, `id`, `rootPath` (the project's directory on this host), and `displayName`.              |
+| `claimNamePress` | Takes over a press on the project's name. Pass `{ label, onPress }`, or `null` to give it back. |
+
+By default a press on the project name folds the project. A claim replaces that press with
+`onPress`, and `label` becomes the name's accessible label. The header's chevron is its own fold
+button, so a claimed name never leaves the project stuck open. When several items claim at once, the
+first item in header order wins. Across plugins, the order is the install order. A claim ends
+when the item unmounts or throws.
+
+`claimNamePress` and `navigation` keep one identity for the item's lifetime. Keep them in an effect's
+dependencies and release the claim in its cleanup:
+
+```tsx
+import type { PluginProjectHeaderItemProps } from "@getpaseo/plugin/client";
+import { SidebarStatusIndicator } from "@getpaseo/plugin/client/ui";
+import { useEffect } from "react";
+
+function ReviewChat({ project, navigation, claimNamePress }: PluginProjectHeaderItemProps) {
+  const agentId = useReviewAgentId(project.ref);
+
+  useEffect(() => {
+    if (!agentId || !navigation) return;
+    claimNamePress({
+      label: "Open review chat",
+      onPress: () => navigation.openAgent({ agentId, serverId: project.ref.hostId }),
+    });
+    return () => claimNamePress(null);
+  }, [agentId, navigation, claimNamePress, project.ref.hostId]);
+
+  return agentId ? <SidebarStatusIndicator status="running" /> : null;
+}
+
+client.addProjectHeaderItem({ id: "review-chat", title: "Review chat", Component: ReviewChat });
+```
+
+`SidebarStatusIndicator` from `@getpaseo/plugin/client/ui` draws the glyph a session row shows for a
+`status`: `"needs_input"`, `"failed"`, `"running"`, `"waiting"`, `"attention"`, or `"done"`. Its
+accessible name is the item's `title`. The glyph is the only status a screen reader gets, so pass
+`accessibilityLabel` with the state in it, such as `"Review chat, needs input"`.
+
+Apps older than this API have no `addProjectHeaderItem` or `SidebarStatusIndicator`; check for them
+before using them.
+
 ## Host UI
 
 Import Paseo-owned UI from `@getpaseo/plugin/client/ui` in client code. This example

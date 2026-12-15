@@ -76,6 +76,7 @@ function makePlugin(serverId: string): InstalledPlugin {
     sidebarItems: { header: [], footer: [] },
     legacySidebarItems: [],
     workspaceRowBadgeItems: [],
+    projectHeaderItems: [],
     filePanels: [],
     composerItems: [],
     composerPillItems: [],

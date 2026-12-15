@@ -3,7 +3,6 @@ import { Text, View, type PointerEvent, type ViewStyle } from "react-native";
 import { useTranslation } from "react-i18next";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import Check from "lucide-react-native/icons/check";
-import CircleAlert from "lucide-react-native/icons/circle-alert";
 import Folder from "lucide-react-native/icons/folder";
 import FolderGit2 from "lucide-react-native/icons/folder-git-2";
 import Monitor from "lucide-react-native/icons/monitor";
@@ -34,15 +33,16 @@ import { useSidebarRowItems } from "@/components/sidebar/display-preferences/mod
 import { WorkspaceHeartbeatCount } from "@/components/sidebar/workspace-heartbeat-count";
 import { WorkspaceWaitingCount } from "@/components/sidebar/workspace-waiting-count";
 import { SIDEBAR_ROW_TITLE_LINE } from "@/components/sidebar/sidebar-metrics";
-import { densityIconBox } from "@/styles/density";
+import {
+  AttentionDot,
+  IdleDot,
+  NeedsInputGlyph,
+  statusGlyphStyles,
+} from "@/components/sidebar/status-glyph";
 import type { Theme } from "@/styles/theme";
 import type { SidebarStateBucket } from "@/utils/sidebar-agent-state";
 import { getStatusDotColor } from "@/utils/status-dot-color";
-import {
-  STATUS_INDICATOR_ALERT_SIZE,
-  STATUS_INDICATOR_DOT_SIZE,
-  STATUS_INDICATOR_FILLED_DOT_SIZE,
-} from "@/utils/status-indicator-geometry";
+import { STATUS_INDICATOR_DOT_SIZE } from "@/utils/status-indicator-geometry";
 import { shouldRenderSyncedStatusLoader } from "@/utils/status-loader";
 import { StatusRing } from "@/components/status-ring";
 import { StatusWaitingRing } from "@/components/status-ring/waiting";
@@ -55,10 +55,6 @@ import {
 } from "@/components/sidebar/sidebar-workspace-menu";
 import { useWorkspaceLabelDefinitions } from "@/workspace-labels";
 
-const needsInputColorMapping = (theme: Theme) => ({
-  color: theme.colors.surface0,
-  fill: getStatusDotColor({ theme, bucket: "needs_input" }) ?? undefined,
-});
 const checkedIconMapping = (theme: Theme) => ({
   color: theme.colors.accentForeground,
 });
@@ -67,7 +63,6 @@ const foregroundMutedColorMapping = (theme: Theme) => ({
 });
 
 const ThemedCheck = withUnistyles(Check);
-const ThemedCircleAlert = withUnistyles(CircleAlert);
 const ThemedLoadingSpinner = withUnistyles(LoadingSpinner);
 
 export function SidebarWorkspaceRowFrame({
@@ -410,7 +405,7 @@ function WorkspaceSelectionCheckbox({
   workspaceKey: string;
 }) {
   return (
-    <View style={styles.workspaceStatusDot} testID={`sidebar-workspace-checkbox-${workspaceKey}`}>
+    <View style={statusGlyphStyles.slot} testID={`sidebar-workspace-checkbox-${workspaceKey}`}>
       <View style={checked ? styles.selectionCheckboxChecked : styles.selectionCheckbox}>
         {checked ? <ThemedCheck size={11} strokeWidth={2.5} uniProps={checkedIconMapping} /> : null}
       </View>
@@ -435,7 +430,7 @@ function WorkspaceStatusIndicator({
   // busy, so they share the ring and differ only in testID.
   if (loading) {
     return (
-      <View style={styles.workspaceStatusDot} testID="workspace-status-indicator-loading">
+      <View style={statusGlyphStyles.slot} testID="workspace-status-indicator-loading">
         <StatusRing />
       </View>
     );
@@ -443,7 +438,7 @@ function WorkspaceStatusIndicator({
 
   if (shouldRenderSyncedStatusLoader({ bucket })) {
     return (
-      <View style={styles.workspaceStatusDot} testID="workspace-status-indicator-running">
+      <View style={statusGlyphStyles.slot} testID="workspace-status-indicator-running">
         <StatusRing />
       </View>
     );
@@ -451,7 +446,7 @@ function WorkspaceStatusIndicator({
 
   if (bucket === "waiting") {
     return (
-      <View style={styles.workspaceStatusDot} testID="workspace-status-indicator-waiting">
+      <View style={statusGlyphStyles.slot} testID="workspace-status-indicator-waiting">
         <StatusWaitingRing />
       </View>
     );
@@ -459,16 +454,16 @@ function WorkspaceStatusIndicator({
 
   if (bucket === "needs_input") {
     return (
-      <View style={styles.workspaceStatusDot} testID="workspace-status-indicator-needs_input">
-        <ThemedCircleAlert size={STATUS_INDICATOR_ALERT_SIZE} uniProps={needsInputColorMapping} />
+      <View style={statusGlyphStyles.slot} testID="workspace-status-indicator-needs_input">
+        <NeedsInputGlyph />
       </View>
     );
   }
 
   if (bucket === "attention") {
     return (
-      <View style={styles.workspaceStatusDot} testID="workspace-status-indicator-attention">
-        <View style={styles.standaloneStatusDot} />
+      <View style={statusGlyphStyles.slot} testID="workspace-status-indicator-attention">
+        <AttentionDot />
       </View>
     );
   }
@@ -479,8 +474,8 @@ function WorkspaceStatusIndicator({
     // edge to read against — a workspace carrying its own glyph starts looking like a project
     // header. The dot is muted to half opacity so it holds the rail without reporting status.
     return reserveIdleSpace ? (
-      <View style={styles.workspaceStatusDot} testID="workspace-status-indicator-done">
-        <View style={styles.idleStatusDot} />
+      <View style={statusGlyphStyles.slot} testID="workspace-status-indicator-done">
+        <IdleDot />
       </View>
     ) : null;
   }
@@ -492,7 +487,7 @@ function WorkspaceStatusIndicator({
 
   const dotColorStyle = getStatusDotColorStyle(bucket);
   return (
-    <View style={styles.workspaceStatusDot} testID={`workspace-status-indicator-${bucket}`}>
+    <View style={statusGlyphStyles.slot} testID={`workspace-status-indicator-${bucket}`}>
       <DensityIcon icon={KindIcon} size="sm" color="foregroundMuted" />
       {dotColorStyle ? <StatusDotOverlay dotColorStyle={dotColorStyle} /> : null}
     </View>
@@ -832,15 +827,6 @@ const styles = StyleSheet.create((theme) => ({
     top: 1,
     right: 0,
   },
-  workspaceStatusDot: {
-    position: "relative",
-    width: densityIconBox("md"),
-    height: TITLE_LINE_HEIGHT,
-    borderRadius: theme.borderRadius.full,
-    flexShrink: 0,
-    alignItems: "center",
-    justifyContent: "center",
-  },
   selectionCheckbox: {
     width: bySizing({ touch: 18, pointer: 15 }),
     height: bySizing({ touch: 18, pointer: 15 }),
@@ -868,19 +854,6 @@ const styles = StyleSheet.create((theme) => ({
     height: STATUS_INDICATOR_DOT_SIZE,
     borderRadius: theme.borderRadius.full,
     borderWidth: 1,
-  },
-  standaloneStatusDot: {
-    width: STATUS_INDICATOR_FILLED_DOT_SIZE,
-    height: STATUS_INDICATOR_FILLED_DOT_SIZE,
-    borderRadius: theme.borderRadius.full,
-    backgroundColor: getStatusDotColor({ theme, bucket: "attention" }) ?? undefined,
-  },
-  idleStatusDot: {
-    width: STATUS_INDICATOR_FILLED_DOT_SIZE,
-    height: STATUS_INDICATOR_FILLED_DOT_SIZE,
-    borderRadius: theme.borderRadius.full,
-    backgroundColor: theme.colors.foregroundExtraMuted,
-    opacity: 0.3,
   },
   // The title owns the first line outright now that the host, change request and CI moved
   // to the meta row, so it takes the full width the trailing slot leaves behind.

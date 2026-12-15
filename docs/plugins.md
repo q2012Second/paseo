@@ -814,6 +814,26 @@ items after its own.
 - Previews (Settings > Host appearance) pass no `workspace` to `WorkspaceMetaRow`, so plugin items
   stay off them.
 
+## Contribute project header items
+
+The [public reference](../public-docs/plugins/reference.md#project-header-items) owns the author API.
+The host lives in `packages/app/src/plugins/project-header-items/`; `ProjectRowTrailingActions` in
+`sidebar-workspace-list.tsx` draws a project's items before its `+` button.
+
+- Plugin items render with no wrapper view. The trailing actions space their own children with one
+  `gap`, so an empty wrapper would leave a gap on projects the plugin has nothing to say about.
+- An item renders once per placement of the project on the plugin's own host. A project with no
+  placement there gets none.
+- A name press claim lives in the header's state, keyed by item and placement. The host releases it
+  when the item unmounts and when the item's error boundary trips, because the fallback replaces the
+  item and its own cleanup may not run. With several claims, the first target in header order wins.
+  Plugins come in install order, then each plugin's registration order.
+- The chevron stays a fold target of its own while a claim holds the row. While a claim is held, the
+  row also offers a `fold` accessibility action, because a screen reader on native reaches only the
+  row's actions, not the chevron inside it.
+- The status glyph pieces are shared with session rows through `components/sidebar/status-glyph.tsx`.
+  Keep row-only imports out of it: the plugin evaluation tests run in the node environment.
+
 ## Contribute file panels
 
 Client `addFilePanel` registrations become the body of a file tab. The tab stats the file, picks a

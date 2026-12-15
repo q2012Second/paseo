@@ -39,6 +39,7 @@ function installed(): InstalledPlugin {
     composerPillItems: [],
     newWorkspaceItems: [],
     workspaceRowBadgeItems: [],
+    projectHeaderItems: [],
     workspacePanels: [],
     actions: [],
     keybindings: [],

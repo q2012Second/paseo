@@ -61,6 +61,7 @@ function installation(invoked: string[]): InstalledPlugin {
     sidebarItems: { header: [], footer: [] },
     legacySidebarItems: [],
     workspaceRowBadgeItems: [],
+    projectHeaderItems: [],
     filePanels: [],
     composerItems: [],
     composerPillItems: [],
