@@ -3,6 +3,7 @@ import { validateWorktreePath } from "../../utils/worktree-path.js";
 import type { DaemonPermission } from "@getpaseo/protocol/daemon-permissions";
 import type {
   PluginAccount,
+  PluginCaller,
   PluginCallOrigin,
   PluginHookPayload,
   PluginServerHost,
@@ -155,6 +156,8 @@ export interface PluginScopedSessionIdentity {
 export interface PluginRpcCaller {
   readonly account: PluginAccount;
   readonly origin: PluginCallOrigin;
+  /** The connection the request came in on; absent when the daemon itself calls. */
+  readonly source?: PluginCaller;
   readonly scopedSession: Omit<PluginScopedSessionIdentity, "permissions">;
 }
 
@@ -1074,7 +1077,9 @@ export class PluginRuntime {
         method,
         input,
         ...(callScopeId !== undefined ? { callScopeId } : {}),
-        ...(caller ? { account: caller.account, origin: caller.origin } : {}),
+        ...(caller
+          ? { account: caller.account, origin: caller.origin, caller: caller.source }
+          : {}),
       });
       return { output, requiredPermissions };
     } finally {
@@ -1121,7 +1126,7 @@ export class PluginRuntime {
       method,
       input,
       ...(callScopeId !== undefined ? { callScopeId } : {}),
-      ...(caller ? { account: caller.account, origin: caller.origin } : {}),
+      ...(caller ? { account: caller.account, origin: caller.origin, caller: caller.source } : {}),
     }).then(
       () => undefined,
       (error: unknown) => {

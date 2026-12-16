@@ -28,6 +28,7 @@ export type {
   SessionScope,
 } from "./access.js";
 export type {
+  PluginCaller,
   PluginHandlerContext,
   PluginServerContext,
   PluginServerContribution,

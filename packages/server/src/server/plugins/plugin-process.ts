@@ -6,6 +6,7 @@ import { safeParseSkippingUnknownVariants } from "@getpaseo/protocol/validation/
 import {
   buildContractPermissionsCatalog,
   PluginProcessRequestSchema,
+  UNKNOWN_PLUGIN_CALLER,
   TunnelEventSchema,
   TunnelProviderStatusSchema,
   type PluginProcessMessage,
@@ -1266,16 +1267,22 @@ export function createPluginWorker(options: {
       return;
     }
     const { account, origin } = toDaemonCaller(message);
+    const caller = message.caller ?? UNKNOWN_PLUGIN_CALLER;
     void registered.contract.input
       .parseAsync(message.input)
       .then(async (input) => {
         if (!paseo) throw new Error("Plugin Paseo API is unavailable");
         if (!message.callScopeId) {
-          return await registered.handler(input, { paseo, account, origin });
+          return await registered.handler(input, { paseo, account, origin, caller });
         }
         const scoped = await openScopedPaseo(message.callScopeId);
         try {
-          return await registered.handler(input, { paseo: scoped.paseo, account, origin });
+          return await registered.handler(input, {
+            paseo: scoped.paseo,
+            account,
+            origin,
+            caller,
+          });
         } finally {
           await scoped.dispose();
         }

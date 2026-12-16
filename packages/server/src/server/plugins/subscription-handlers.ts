@@ -6,6 +6,7 @@ import { assertPluginWireValue } from "@getpaseo/protocol/binary-frames/index";
 import { EMPTY_PLUGIN_ORIGIN, SYSTEM_PLUGIN_ACCOUNT } from "../authorization/index.js";
 import {
   buildContractPermissionsCatalog,
+  UNKNOWN_PLUGIN_CALLER,
   type PluginProcessMessage,
   type PluginProcessRequest,
 } from "./plugin-process-protocol.js";
@@ -155,6 +156,7 @@ export class PluginSubscriptionHandlers {
         paseo,
         account: message.account ?? SYSTEM_PLUGIN_ACCOUNT,
         origin: message.origin ?? EMPTY_PLUGIN_ORIGIN,
+        caller: message.caller ?? UNKNOWN_PLUGIN_CALLER,
         push,
         signal,
       });

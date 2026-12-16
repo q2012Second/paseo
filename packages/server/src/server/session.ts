@@ -220,6 +220,8 @@ import {
   assertPluginTimelineKind,
 } from "./agent/agent-timeline-content.js";
 import { parsePluginClientId } from "./plugins/plugin-session-identity.js";
+import { UNKNOWN_PLUGIN_CALLER } from "./plugins/plugin-process-protocol.js";
+import type { PluginCaller } from "@getpaseo/plugin/server";
 import { buildAgentForkContextAttachment } from "./agent/activity-curator.js";
 import {
   buildAgentPrompt,
@@ -811,6 +813,7 @@ export interface SessionOptions {
   getSourceLocalEndpoint?: (source: object) => string | undefined;
   isSourceLocalClient?: (source?: object) => boolean;
   isSourceOnRelay?: (source: object | undefined) => boolean;
+  getSourcePluginCaller?: (source: object) => PluginCaller;
   getWebSocketRuntimeMetrics?: () => DaemonWebSocketRuntimeDiagnosticSnapshot | null;
   listConnectedClients?: (options?: {
     includeInternal?: boolean;
@@ -1121,6 +1124,7 @@ export class Session {
   private readonly daemonSession: DaemonSession;
   private readonly getSourceLocalEndpoint?: (source: object) => string | undefined;
   private readonly isSourceOnRelay?: (source: object | undefined) => boolean;
+  private readonly getSourcePluginCaller?: (source: object) => PluginCaller;
   private readonly hubExecutionController: HubExecutionController | null;
   private readonly workspaceScripts: WorkspaceScriptsService;
   private readonly messageReceipts: Pick<MessageReceipts, "send" | "accept">;
@@ -1576,6 +1580,7 @@ export class Session {
     });
     this.getSourceLocalEndpoint = options.getSourceLocalEndpoint;
     this.isSourceOnRelay = options.isSourceOnRelay;
+    this.getSourcePluginCaller = options.getSourcePluginCaller;
     this.daemonSession = new DaemonSession({
       host: {
         emit: (msg) => this.emit(msg),
@@ -3832,13 +3837,23 @@ export class Session {
       const caller = this.getPluginRpcCaller?.();
       if (!caller) throw new Error("Missing plugin RPC caller identity");
       return this.pluginRuntime
-        .invokePluginRpc(msg.pluginId, msg.method, msg.input, caller)
+        .invokePluginRpc(msg.pluginId, msg.method, msg.input, {
+          ...caller,
+          source: this.currentPluginCaller(),
+        })
         .then(({ output, requiredPermissions }) =>
           this.replyPluginRpc(msg, output, requiredPermissions),
         );
     }
     if (msg.type === "plugin.rpc.subscribe.request") return this.subscribePluginRpc(msg);
     return undefined;
+  }
+
+  /** Read before any await: the request's source lives in async context. */
+  private currentPluginCaller(): PluginCaller {
+    const source = this.delivery.currentSource;
+    if (!source || !this.getSourcePluginCaller) return UNKNOWN_PLUGIN_CALLER;
+    return this.getSourcePluginCaller(source);
   }
 
   /** A `Uint8Array` output is the binary form of `plugin.rpc.invoke.response`. */
@@ -3882,7 +3897,7 @@ export class Session {
       request.pluginId,
       request.method,
       request.input,
-      caller,
+      { ...caller, source: this.currentPluginCaller() },
     );
     const allow = () => this.authorization.allows(subscription.requiredPermissions);
     const owner = this.delivery.begin(

@@ -21,7 +21,8 @@ import {
   writeKilledOwnerHistory,
   writeTranscript,
 } from "../../../../../plugins/antigravity-provider/server/test/transcript-fixtures.js";
-import { PluginRuntime, spawnPluginChild } from "./runtime.js";
+import { PluginRuntime, spawnPluginChild, type PluginRpcCaller } from "./runtime.js";
+import { EMPTY_PLUGIN_ORIGIN, SYSTEM_PLUGIN_ACCOUNT } from "../authorization/index.js";
 import { resolveDaemonVersion } from "../daemon-version.js";
 import { createTempDirSync } from "../../test-utils/temp-dir.js";
 import { isPlatform } from "../../test-utils/platform.js";
@@ -551,6 +552,58 @@ export default function contribute(server) {
       expect(await failure).toMatchObject({ message: "Worktree creation manager budget expired" });
     } finally {
       vi.useRealTimers();
+      await runtime.stopAll();
+    }
+  });
+
+  it("hands handlers the daemon's caller unchanged and an unknown caller when none is given", async () => {
+    const directory = await createPlugin(
+      "caller-facts",
+      `import { defineRpc, defineSubscription } from "@getpaseo/plugin";
+import { z } from "zod";
+const caller = defineRpc({ name: "caller", input: z.object({}), output: z.unknown() });
+const callerWatch = defineSubscription({ name: "caller.watch", input: z.object({}), event: z.unknown() });
+export default function contribute(server) {
+  server.handle(caller, (_input, context) => context.caller ?? null);
+  server.handle(callerWatch, (_input, { caller, push }) => { void push(caller ?? null); });
+  return () => {};
+}`,
+    );
+    const relay = { transport: "relay", peer: "external", host: null } as const;
+    const unknown = { transport: "unknown", peer: "unknown", host: null };
+    const relayCaller: PluginRpcCaller = {
+      account: { ...SYSTEM_PLUGIN_ACCOUNT, permissions: ["daemon.manage"] },
+      origin: EMPTY_PLUGIN_ORIGIN,
+      source: relay,
+      scopedSession: { principalId: "owner", authMethod: "local_credential" },
+    };
+    const sessionHost = createTestSessionHost("0.4.0");
+    const runtime = createTestRuntime({
+      sessionHost: {
+        ...sessionHost,
+        attachPluginScopedSocket: (pluginId, _caller, socket) =>
+          sessionHost.attachPluginSocket(pluginId, socket),
+      },
+    });
+    try {
+      await runtime.startPlugin("caller-facts", directory);
+      await expect(runtime.invoke("caller-facts", "caller", {})).resolves.toEqual(unknown);
+      await expect(runtime.invoke("caller-facts", "caller", {}, relayCaller)).resolves.toEqual(
+        relay,
+      );
+
+      const events: unknown[] = [];
+      const subscription = runtime.startSubscription(
+        "caller-facts",
+        "caller.watch",
+        {},
+        relayCaller,
+      );
+      subscription.attach({ event: (event) => events.push(event), closed: () => undefined });
+      await subscription.ready;
+      await expect.poll(() => events).toEqual([relay]);
+      subscription.release();
+    } finally {
       await runtime.stopAll();
     }
   });
