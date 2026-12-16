@@ -349,6 +349,44 @@ describe("loadAppSettingsFromStorage", () => {
     ]);
   });
 
+  it("defaults workspace header items to an empty preference list", async () => {
+    const result = await loadAppSettingsFromStorage(makeDeps());
+
+    expect(result.workspaceHeaderItems).toEqual([]);
+  });
+
+  it("loads stored workspace header items, unknown keys included", async () => {
+    const deps = makeDeps({
+      storage: createInMemoryKeyValueStorage({
+        [APP_SETTINGS_KEY]: JSON.stringify({
+          workspaceHeaderItems: [
+            { key: "gitActions", visible: false },
+            { key: "futureItem", visible: true },
+          ],
+        }),
+      }),
+    });
+
+    const result = await loadAppSettingsFromStorage(deps);
+
+    expect(result.workspaceHeaderItems).toEqual([
+      { key: "gitActions", visible: false },
+      { key: "futureItem", visible: true },
+    ]);
+  });
+
+  it("falls back to no workspace header preferences when the stored list is malformed", async () => {
+    const deps = makeDeps({
+      storage: createInMemoryKeyValueStorage({
+        [APP_SETTINGS_KEY]: JSON.stringify({ workspaceHeaderItems: [{ key: 3 }] }),
+      }),
+    });
+
+    const result = await loadAppSettingsFromStorage(deps);
+
+    expect(result.workspaceHeaderItems).toEqual([]);
+  });
+
   it("loads legacy usage pins in order and defaults a fresh device to source defaults", async () => {
     expect((await loadAppSettingsFromStorage(makeDeps())).usage).toEqual({
       displayAs: "used",

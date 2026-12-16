@@ -3258,6 +3258,13 @@ export const es: TranslationResources = {
         contentWidthFull: "Completo",
         contentWidthCustom: "Ancho personalizado · {{width}} px",
       },
+      workspaceHeader: {
+        title: "Encabezado del workspace",
+        description:
+          "Elige qué controles muestra el encabezado del workspace. Las acciones de Git ocultas siguen en el centro de comando.",
+        openInEditor: "Abrir en el editor",
+        gitActions: "Acciones de Git",
+      },
       syntax: {
         title: "Sintaxis",
         highlightTheme: "Tema destacado",

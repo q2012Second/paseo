@@ -3260,6 +3260,13 @@ export const fr: TranslationResources = {
         contentWidthFull: "Pleine largeur",
         contentWidthCustom: "Largeur personnalisée · {{width}} px",
       },
+      workspaceHeader: {
+        title: "En-tête de l’espace de travail",
+        description:
+          "Choisissez les contrôles affichés dans l’en-tête de l’espace de travail. Les actions Git masquées restent dans la palette de commandes.",
+        openInEditor: "Ouvrir dans l’éditeur",
+        gitActions: "Actions Git",
+      },
       syntax: {
         title: "Syntaxe",
         highlightTheme: "Thème de coloration",

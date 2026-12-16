@@ -3217,6 +3217,13 @@ export const ja: TranslationResources = {
         contentWidthFull: "全幅",
         contentWidthCustom: "カスタム幅 · {{width}} px",
       },
+      workspaceHeader: {
+        title: "ワークスペースヘッダー",
+        description:
+          "ワークスペースヘッダーに表示するコントロールを選択します。非表示にした Git アクションはコマンドセンターに残ります。",
+        openInEditor: "エディタで開く",
+        gitActions: "Git アクション",
+      },
       syntax: {
         title: "構文ハイライト",
         highlightTheme: "ハイライトテーマ",

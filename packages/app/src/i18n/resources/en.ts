@@ -3350,6 +3350,13 @@ export const en = {
         contentWidthFull: "Full",
         contentWidthCustom: "Custom width · {{width}} px",
       },
+      workspaceHeader: {
+        title: "Workspace header",
+        description:
+          "Choose which controls the workspace header shows. Hidden git actions stay in the Command Center.",
+        openInEditor: "Open in editor",
+        gitActions: "Git actions",
+      },
       syntax: {
         title: "Syntax",
         highlightTheme: "Highlight theme",

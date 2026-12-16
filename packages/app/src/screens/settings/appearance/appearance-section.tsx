@@ -30,9 +30,10 @@ import {
   type ContentWidthPreset,
 } from "@/hooks/use-settings";
 import { DEFAULT_MONO_FONT_STACK, DEFAULT_UI_FONT_STACK } from "@/styles/theme";
-import { isNative } from "@/constants/platform";
+import { isNative, isWeb } from "@/constants/platform";
 import { settingsStyles } from "@/styles/settings";
 import { AppearancePreview } from "./appearance-preview";
+import { WorkspaceHeaderSection } from "./workspace-header-section";
 
 // Platform default stacks can be the bare native tokens ("normal"/"monospace");
 // those read as a bug, so show a human label in the placeholder instead.
@@ -451,6 +452,7 @@ export function AppearanceSection() {
           <ContentWidthRow value={settings.contentWidth} onChange={handleContentWidthChange} />
         </SettingsCard>
       </SettingsSection>
+      {isWeb ? <WorkspaceHeaderSection /> : null}
       <SettingsSection title={t("settings.appearance.syntax.title")}>
         <SettingsCard>
           <SyntaxRow value={settings.syntaxTheme} onChange={handleSyntaxThemeChange} />

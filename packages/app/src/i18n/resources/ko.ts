@@ -3269,6 +3269,13 @@ export const ko: TranslationResources = {
         contentWidthFull: "전체",
         contentWidthCustom: "사용자 지정 너비 · {{width}} px",
       },
+      workspaceHeader: {
+        title: "워크스페이스 헤더",
+        description:
+          "워크스페이스 헤더에 표시할 컨트롤을 선택합니다. 숨긴 Git 작업은 명령 센터에 남습니다.",
+        openInEditor: "편집기에서 열기",
+        gitActions: "Git 작업",
+      },
       syntax: {
         title: "구문",
         highlightTheme: "강조 테마",

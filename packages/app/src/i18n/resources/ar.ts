@@ -3241,6 +3241,13 @@ export const ar: TranslationResources = {
         contentWidthFull: "كامل",
         contentWidthCustom: "عرض مخصص · {{width}} بكسل",
       },
+      workspaceHeader: {
+        title: "رأس مساحة العمل",
+        description:
+          "اختر عناصر التحكم التي يعرضها رأس مساحة العمل. تبقى إجراءات Git المخفية في مركز القيادة.",
+        openInEditor: "فتح في المحرر",
+        gitActions: "إجراءات Git",
+      },
       syntax: {
         title: "بناء الجملة",
         highlightTheme: "تسليط الضوء على الموضوع",

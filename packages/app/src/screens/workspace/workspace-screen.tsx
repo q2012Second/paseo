@@ -69,6 +69,7 @@ import { SplitContainer } from "@/components/split-container";
 import { RetainedPanel } from "@/components/retained-panel";
 import { WorkspaceActions } from "@/git/workspace-actions";
 import { WorkspaceOpenInEditorButton } from "@/workspace/open-in-editor/button";
+import { isWorkspaceHeaderItemVisible } from "@/workspace/header-items";
 import { WorkspaceScriptsButton, useWorkspaceScriptActions } from "@/screens/workspace/scripts";
 import { ImportSessionSheet } from "@/components/import-session-sheet";
 import { useNavigateToImportedAgent } from "@/hooks/use-import-session";
@@ -1453,6 +1454,7 @@ function WorkspaceScreenContent({
   );
   const openInSidePane = useSettings((settings) => settings.openInSidePane);
   const pullRequestOpenLocation = useSettings((settings) => settings.pullRequestOpenLocation);
+  const workspaceHeaderItems = useSettings((settings) => settings.workspaceHeaderItems);
   const selectWorkspaceTabInPane = useWorkspaceLayoutStore((state) => state.selectTabInPane);
   const sheets = useWorkspaceLayoutStore((state) =>
     persistenceKey ? (state.sheetsByWorkspace[persistenceKey] ?? NO_SHEETS) : NO_SHEETS,
@@ -2960,6 +2962,8 @@ function WorkspaceScreenContent({
     expanded: isExplorerSidebarShowing,
     onToggle: handleToggleExplorerSidebar,
   });
+  const showOpenInEditor = isWorkspaceHeaderItemVisible(workspaceHeaderItems, "openInEditor");
+  const showGitActions = isWorkspaceHeaderItemVisible(workspaceHeaderItems, "gitActions");
   const headerRight = useMemo(
     () => (
       <View
@@ -2977,7 +2981,7 @@ function WorkspaceScreenContent({
             hideLabels
           />
         ) : null}
-        {workspaceDirectory ? (
+        {workspaceDirectory && showOpenInEditor ? (
           <WorkspaceOpenInEditorButton
             serverId={normalizedServerId}
             cwd={workspaceDirectory}
@@ -2988,11 +2992,13 @@ function WorkspaceScreenContent({
         ) : null}
         {workspaceDirectory ? (
           <>
-            <WorkspaceActions
-              serverId={normalizedServerId}
-              workspaceId={normalizedWorkspaceId}
-              cwd={workspaceDirectory}
-            />
+            {showGitActions ? (
+              <WorkspaceActions
+                serverId={normalizedServerId}
+                workspaceId={normalizedWorkspaceId}
+                cwd={workspaceDirectory}
+              />
+            ) : null}
             {workspaceActionsInBar ? null : explorerControls.headerAction}
           </>
         ) : null}
@@ -3010,6 +3016,8 @@ function WorkspaceScreenContent({
       handleOpenUrlInBrowserTab,
       explorerControls.headerAction,
       workspaceActionsInBar,
+      showOpenInEditor,
+      showGitActions,
       isMobile,
     ],
   );

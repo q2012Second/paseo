@@ -3251,6 +3251,13 @@ export const ru: TranslationResources = {
         contentWidthFull: "На всю ширину",
         contentWidthCustom: "Своя ширина · {{width}} пкс",
       },
+      workspaceHeader: {
+        title: "Заголовок рабочего пространства",
+        description:
+          "Выберите, какие элементы показывает заголовок рабочего пространства. Скрытые действия Git остаются в командном центре.",
+        openInEditor: "Открыть в редакторе",
+        gitActions: "Действия Git",
+      },
       syntax: {
         title: "Синтаксис",
         highlightTheme: "Тема подсветки",

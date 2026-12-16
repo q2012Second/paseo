@@ -3151,6 +3151,12 @@ export const zhCN: TranslationResources = {
         contentWidthFull: "全宽",
         contentWidthCustom: "自定义宽度 · {{width}} px",
       },
+      workspaceHeader: {
+        title: "Workspace 标题栏",
+        description: "选择 workspace 标题栏显示哪些控件。隐藏的 Git 操作仍可在命令中心使用。",
+        openInEditor: "在编辑器中打开",
+        gitActions: "Git 操作",
+      },
       syntax: {
         title: "语法",
         highlightTheme: "高亮主题",

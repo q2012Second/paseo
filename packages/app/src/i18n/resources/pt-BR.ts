@@ -3238,6 +3238,13 @@ export const ptBR: TranslationResources = {
         contentWidthFull: "Total",
         contentWidthCustom: "Largura personalizada · {{width}} px",
       },
+      workspaceHeader: {
+        title: "Cabeçalho do workspace",
+        description:
+          "Escolha quais controles o cabeçalho do workspace mostra. As ações do Git ocultas continuam na central de comandos.",
+        openInEditor: "Abrir no editor",
+        gitActions: "Ações do Git",
+      },
       syntax: {
         title: "Sintaxe",
         highlightTheme: "Tema de destaque",
