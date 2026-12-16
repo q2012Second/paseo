@@ -9,6 +9,7 @@ import { ToolbarCapsule, useToolbarStyle } from "@/components/ui/toolbar-chrome"
 import { useIsCompactFormFactor } from "@/constants/layout";
 import { isWeb } from "@/constants/platform";
 import { WorkspaceActions as WorkspaceGitActions } from "@/git/workspace-actions";
+import { useSettings } from "@/hooks/use-settings";
 import { useHostRefusalHeaderAction } from "@/hosts/host-refusal-sheet";
 import { PluginHeaderButtons, useWidePluginHeaderButtonsMaxWidth } from "@/plugins";
 import { WorkspaceScriptsButton } from "@/screens/workspace/scripts";
@@ -25,6 +26,7 @@ import { useOwnedTopBandTrailingObstructionWidth } from "@/utils/desktop-window"
 import { useVerticalBarUse } from "@/window-layout";
 import { useWorkspaceRef } from "@/workspace/context";
 import type { WorkspaceFileLocation } from "@/workspace/file-open";
+import { isWorkspaceHeaderItemVisible } from "@/workspace/header-items";
 import { WorkspaceOpenInEditorButton } from "@/workspace/open-in-editor/button";
 import type { WorkspaceHeaderFields } from "./header-fields";
 import { useHeaderMenuActions, useHeaderProjectRow, useHeaderScripts } from "./use-header-bindings";
@@ -75,6 +77,9 @@ export const WorkspaceHeader = memo(function WorkspaceHeader({
   });
   const scripts = useHeaderScripts(liveTerminalIds);
   const subtitle = useHeaderProjectRow(fields);
+  const headerItems = useSettings((settings) => settings.workspaceHeaderItems);
+  const showOpenInEditor = isWorkspaceHeaderItemVisible(headerItems, "openInEditor");
+  const showGitActions = isWorkspaceHeaderItemVisible(headerItems, "gitActions");
 
   const collapseAccessories = shouldCollapseWideWorkspaceAccessories({
     toolbarStyle: isWideTouchPill ? "pill" : "bare-icon",
@@ -84,7 +89,7 @@ export const WorkspaceHeader = memo(function WorkspaceHeader({
     actionsInVerticalBar: actionsInBar,
     pluginButtonsMaxWidth,
     hasHostNotice: hostNotice !== null,
-    hasOpenInEditor: isWeb && Boolean(workspaceDirectory),
+    hasOpenInEditor: isWeb && Boolean(workspaceDirectory) && showOpenInEditor,
   });
   const collapsedAccessories = useMemo<WorkspaceHeaderCollapsedAccessories | null>(
     () =>
@@ -115,17 +120,17 @@ export const WorkspaceHeader = memo(function WorkspaceHeader({
       <>
         <PluginHeaderButtons serverId={serverId} workspaceId={workspaceId} />
         {scripts.scripts.length > 0 ? <WorkspaceScriptsButton {...scripts} hideLabels /> : null}
-        {workspaceDirectory ? (
-          <>
-            <WorkspaceOpenInEditorButton
-              serverId={serverId}
-              cwd={workspaceDirectory}
-              projectId={descriptor?.projectId ?? null}
-              activeFile={activeFile}
-              hideLabels
-            />
-            <WorkspaceGitActions serverId={serverId} cwd={workspaceDirectory} />
-          </>
+        {workspaceDirectory && showOpenInEditor ? (
+          <WorkspaceOpenInEditorButton
+            serverId={serverId}
+            cwd={workspaceDirectory}
+            projectId={descriptor?.projectId ?? null}
+            activeFile={activeFile}
+            hideLabels
+          />
+        ) : null}
+        {workspaceDirectory && showGitActions ? (
+          <WorkspaceGitActions serverId={serverId} cwd={workspaceDirectory} />
         ) : null}
       </>
     );
@@ -135,6 +140,8 @@ export const WorkspaceHeader = memo(function WorkspaceHeader({
     descriptor?.projectId,
     scripts,
     serverId,
+    showGitActions,
+    showOpenInEditor,
     workspaceDirectory,
     workspaceId,
   ]);
