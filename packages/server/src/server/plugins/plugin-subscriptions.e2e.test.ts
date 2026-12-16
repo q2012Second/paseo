@@ -2,7 +2,7 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import pino from "pino";
-import { WebSocket } from "ws";
+import { type ClientOptions, WebSocket } from "ws";
 import {
   DaemonClient,
   type OwnedSubscription,
@@ -103,6 +103,17 @@ const managedStats = defineRpc({
   name: "managed-stats",
   input: z.object({}),
   output: z.object({ active: z.number(), cleanups: z.array(z.string()) }),
+});
+const caller = defineRpc({ name: "caller", input: z.object({}), output: z.unknown() });
+const callerBinary = defineRpc({
+  name: "caller-binary",
+  input: z.instanceof(Uint8Array),
+  output: z.unknown(),
+});
+const callerWatch = defineSubscription({
+  name: "caller.watch",
+  input: z.object({}),
+  event: z.unknown(),
 });
 
 export default function contribute(server: PluginServerContext) {
@@ -210,6 +221,11 @@ export default function contribute(server: PluginServerContext) {
     return null;
   });
   server.handle(managedStats, () => ({ active: managedActive, cleanups: [...cleanups] }));
+  server.handle(caller, (_input, context) => context.caller ?? null);
+  server.handle(callerBinary, (_input, context) => context.caller ?? null);
+  server.handle(callerWatch, (_input, { caller, push }) => {
+    void push(caller ?? null);
+  });
   return () => undefined;
 }
 `;
@@ -297,6 +313,60 @@ function watcherCount(client: DaemonClient) {
   return client.invokePluginRpc(PLUGIN_ID, "watchers", {});
 }
 
+const FORGED_CALLER = { transport: "direct", peer: "local_ipc", host: "forged" };
+
+/**
+ * Opens a raw socket, says hello, and asks the `caller` RPC while claiming a forged caller.
+ * The protocol schema drops the forged field before Session sees the request.
+ */
+async function askCaller(url: string, options: ClientOptions = {}): Promise<unknown> {
+  const socket = new WebSocket(url, options);
+  const frames: { type?: string; message?: { type?: string; payload?: unknown } }[] = [];
+  socket.on("message", (data, binary) => {
+    if (!binary) frames.push(JSON.parse(data.toString()));
+  });
+  try {
+    await new Promise<void>((resolve, reject) => {
+      socket.once("open", resolve);
+      socket.once("error", reject);
+    });
+    socket.send(
+      JSON.stringify({
+        type: "hello",
+        clientType: "cli",
+        clientId: `clid_plugin_caller_${Date.now()}`,
+        protocolVersion: 1,
+        appVersion: resolveDaemonVersion(import.meta.url),
+      }),
+    );
+    await expect.poll(() => frames.some((frame) => frame.message?.type === "status")).toBe(true);
+    socket.send(
+      JSON.stringify({
+        type: "session",
+        message: {
+          type: "plugin.rpc.invoke.request",
+          requestId: "caller-request",
+          pluginId: PLUGIN_ID,
+          method: "caller",
+          input: {},
+          caller: FORGED_CALLER,
+        },
+      }),
+    );
+    let response: unknown;
+    await expect
+      .poll(() => {
+        response = frames.find((frame) => frame.message?.type === "plugin.rpc.invoke.response")
+          ?.message?.payload;
+        return response;
+      })
+      .toBeDefined();
+    return response;
+  } finally {
+    socket.close();
+  }
+}
+
 test("a subscription delivers JSON and binary events in order and release aborts its handler", async () => {
   const harness = await startHarness();
   const { client } = harness;
@@ -328,6 +398,40 @@ test("a subscription delivers JSON and binary events in order and release aborts
     await expect(watcherCount(client)).resolves.toEqual({ starts: 2, active: 1 });
     await binary.release();
     await expect(watcherCount(client)).resolves.toEqual({ starts: 2, active: 0 });
+  } finally {
+    await harness.close();
+  }
+}, 60_000);
+
+test("RPC and subscription handlers learn the caller from the connection, not from the message", async () => {
+  const harness = await startHarness();
+  const { client, daemon } = harness;
+  const loopback = { transport: "direct", peer: "loopback", host: `127.0.0.1:${daemon.port}` };
+  try {
+    await expect(client.invokePluginRpc(PLUGIN_ID, "caller", {})).resolves.toEqual(loopback);
+    // Bytes input makes the client send a binary plugin frame, which the daemon turns into the request.
+    await expect(
+      client.invokePluginRpc(PLUGIN_ID, "caller-binary", Uint8Array.of(1)),
+    ).resolves.toEqual(loopback);
+
+    const subscription = client.observePluginRpc(PLUGIN_ID, "caller.watch", {});
+    const events = collect(subscription);
+    await subscription.ready;
+    await expect.poll(() => events).toEqual([{ type: "event", event: loopback }]);
+    await subscription.release();
+
+    await expect(askCaller(`ws://127.0.0.1:${daemon.port}/ws`)).resolves.toEqual({
+      requestId: "caller-request",
+      output: loopback,
+    });
+    await expect(
+      askCaller(`ws://127.0.0.1:${daemon.port}/ws`, {
+        headers: { host: `localhost:${daemon.port}` },
+      }),
+    ).resolves.toEqual({
+      requestId: "caller-request",
+      output: { transport: "direct", peer: "loopback", host: `localhost:${daemon.port}` },
+    });
   } finally {
     await harness.close();
   }

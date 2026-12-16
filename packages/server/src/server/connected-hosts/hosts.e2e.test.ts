@@ -1236,6 +1236,54 @@ async function hostWire(b: TestPaseoDaemon, options: { legacyFlowControl?: boole
   };
 }
 
+test("a plugin RPC through a host channel reaches the handler as a routed caller", async () => {
+  const b = await daemon();
+  const { client } = await api(b);
+  const directory = join(b.workDir, "caller-plugin");
+  await mkdir(directory);
+  await writeFile(
+    join(directory, "paseo-plugin.json"),
+    JSON.stringify({
+      id: "routed-caller",
+      requirements: { paseo: `>=${resolveDaemonVersion(import.meta.url)}` },
+    }),
+  );
+  await writeFile(
+    join(directory, "index.server.ts"),
+    `
+import { defineRpc } from "@getpaseo/plugin";
+import { z } from "zod";
+const caller = defineRpc({ name: "caller", input: z.object({}), output: z.unknown() });
+export default function contribute(server) {
+  server.handle(caller, (_input, context) => context.caller ?? null);
+  return () => {};
+}`,
+  );
+  await client.patchDaemonConfig({ pluginsEnabled: true });
+  await client.installDirectoryPlugin(directory);
+  const parent = createHostClient(`127.0.0.1:${b.port}`, { clientId: "routed-caller-parent" });
+  cleanup.push(() => parent.close());
+  await parent.connect();
+  const logical = new DaemonClient({
+    url: "ws://logical/ws",
+    clientId: "routed-caller",
+    transportFactory: createHostChannelTransport(
+      parent,
+      parent.getLastServerInfoMessage()!.serverId,
+      "routed-caller",
+      null,
+      true,
+    ),
+  });
+  cleanup.push(() => logical.close());
+  await logical.connect();
+  await expect(logical.invokePluginRpc("routed-caller", "caller", {})).resolves.toEqual({
+    transport: "routed",
+    peer: "external",
+    host: null,
+  });
+});
+
 test("a resumed physical link re-admits every logical session under its current grant ceiling", async () => {
   const b = await daemon();
   const parent = createHostClient(`127.0.0.1:${b.port}`, { clientId: "physical-grants" });

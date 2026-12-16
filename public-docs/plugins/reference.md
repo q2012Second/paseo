@@ -3970,6 +3970,43 @@ Inputs are parsed once in the plugin process; outputs are parsed once on the cli
 
 Backend handlers receive the same `PaseoApi` as `{ paseo }`. Their connection belongs to the subprocess and closes when the plugin stops. It does not subscribe to timelines or catalog events until plugin code subscribes. Follow the [SDK event contract](/docs/sdk/events) for cleanup and timeline replacements. Backend code can use Node APIs and dependencies installed in the plugin directory.
 
+### Who called a handler {#handler-caller}
+
+RPC and subscription handlers also receive `caller`: facts the daemon read from the connection that sent the request. A client cannot set them in the request.
+
+```ts
+type PluginCaller =
+  | { transport: "direct"; peer: "loopback" | "local_ipc" | "external"; host: string | null }
+  | { transport: "relay"; peer: "external"; host: null }
+  | { transport: "hub"; peer: "external"; host: null }
+  | { transport: "routed"; peer: "external"; host: null }
+  | { transport: "unknown"; peer: "unknown"; host: null };
+```
+
+| `transport` | The request came from                                                                      |
+| ----------- | ------------------------------------------------------------------------------------------ |
+| `direct`    | A WebSocket to this daemon. `peer` is `loopback`, `local_ipc` or `external`.               |
+| `relay`     | The relay, for example the mobile app away from home.                                      |
+| `hub`       | [Paseo Hub](/docs/hub), running work on this daemon for a Hub user.                        |
+| `routed`    | Another daemon that reached this one as a connected host.                                  |
+| `unknown`   | No client connection, or one the daemon cannot describe, such as another plugin's session. |
+
+For `direct`, `peer` is `loopback` for 127.0.0.0/8 or `::1`, `local_ipc` for the daemon's own unix socket or named pipe, and `external` for any other address. `transport` and `peer` come from the socket.
+
+`loopback` and `local_ipc` mean a process on this machine. That includes agents, terminals and the CLI on the machine, and any local reverse proxy or tunnel pointed at the daemon port, such as Tailscale Serve or Funnel, or cloudflared. A `peer` is not a user identity and does not replace daemon permissions. See the local daemon trust boundary in [SECURITY.md](https://github.com/getpaseo/paseo/blob/main/SECURITY.md#local-daemon-trust-boundary).
+
+`host` is the request's `Host` header, and the client sends it. The daemon accepts an IP address, `localhost`, or a name in its hostname allowlist. With `hostnames: true` it accepts any `Host`. A request with no `Host` header gets `host: null`. Use `host` as a hint, never as proof.
+
+Treat `unknown` like a remote caller. Daemons older than this field leave `caller` out; treat a missing `caller` the same way.
+
+```ts
+server.handle(runCommand, (input, { caller }) => {
+  const isLocal = caller?.transport === "direct" && caller.peer !== "external";
+  if (!isLocal) throw new Error("Run this from a process on the daemon's machine");
+  return run(input);
+});
+```
+
 ## Stream events from the daemon {#subscriptions}
 
 A subscription runs a daemon handler for as long as one client listens and sends that client typed

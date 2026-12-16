@@ -371,6 +371,38 @@ register(${JSON.stringify(guardUrl)});`;
     },
   );
 
+  it("hands handlers the daemon's caller unchanged and an unknown caller when none is given", async () => {
+    const directory = await createPlugin(
+      "caller-facts",
+      `import { defineRpc, defineSubscription } from "@getpaseo/plugin";
+import { z } from "zod";
+const caller = defineRpc({ name: "caller", input: z.object({}), output: z.unknown() });
+const callerWatch = defineSubscription({ name: "caller.watch", input: z.object({}), event: z.unknown() });
+export default function contribute(server) {
+  server.handle(caller, (_input, context) => context.caller ?? null);
+  server.handle(callerWatch, (_input, { caller, push }) => { void push(caller ?? null); });
+  return () => {};
+}`,
+    );
+    const relay = { transport: "relay", peer: "external", host: null } as const;
+    const unknown = { transport: "unknown", peer: "unknown", host: null };
+    const runtime = createTestRuntime();
+    try {
+      await runtime.startPlugin("caller-facts", directory);
+      await expect(runtime.invoke("caller-facts", "caller", {})).resolves.toEqual(unknown);
+      await expect(runtime.invoke("caller-facts", "caller", {}, relay)).resolves.toEqual(relay);
+
+      const events: unknown[] = [];
+      const subscription = runtime.startSubscription("caller-facts", "caller.watch", {}, relay);
+      subscription.attach({ event: (event) => events.push(event), closed: () => undefined });
+      await subscription.ready;
+      await expect.poll(() => events).toEqual([relay]);
+      subscription.release();
+    } finally {
+      await runtime.stopAll();
+    }
+  });
+
   it("runs the direct example through the existing AgentClient path", async () => {
     const pluginId = "provider-direct-example";
     const directory = fileURLToPath(

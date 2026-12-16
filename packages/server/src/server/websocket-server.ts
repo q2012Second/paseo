@@ -162,6 +162,8 @@ import {
   type DaemonAuthConfig,
 } from "./auth.js";
 import { DaemonPasswordStore } from "./auth/daemon-password-store.js";
+import type { PluginCaller } from "@getpaseo/plugin/server";
+import { UNKNOWN_PLUGIN_CALLER } from "./plugins/plugin-process-protocol.js";
 import { resolveSessionAdmission } from "./session-admission-auth.js";
 import {
   WebSocketRuntimeMetricsWindow,
@@ -2046,11 +2048,24 @@ export class VoiceAssistantWebSocketServer {
     return connection;
   }
 
+  // A socket with no remote address reads as local_ipc, so routed and plugin sockets are checked first.
+  private resolvePluginCaller(ws: WebSocketLike): PluginCaller {
+    const identity = this.socketIdentities.get(ws);
+    if (!identity) return UNKNOWN_PLUGIN_CALLER;
+    if (this.socketViaSessionIds.has(ws))
+      return { transport: "routed", peer: "external", host: null };
+    if (this.pluginSocketIds.has(ws)) return UNKNOWN_PLUGIN_CALLER;
+    if (identity.transport !== "direct")
+      return { transport: identity.transport, peer: "external", host: null };
+    return { transport: "direct", peer: identity.peer, host: identity.host ?? null };
+  }
+
   private createSocketSession(options: SocketSessionOptions): Session {
     return new Session({
       connectedHosts: this.connectedHosts,
       tunnelManager: this.tunnelManager ?? undefined,
       getSourceLocalEndpoint: (source) => this.socketLocalEndpoints.get(source),
+      getSourcePluginCaller: (source) => this.resolvePluginCaller(source as WebSocketLike),
       getConnectedHostBufferedAmount: () => {
         let total = 0;
         for (const socket of this.sessions.keys()) {

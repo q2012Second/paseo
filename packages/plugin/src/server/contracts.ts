@@ -9,8 +9,25 @@ import type { PluginNotifications } from "./notifications.js";
 import type { TunnelProviderRegistration } from "./tunnel.js";
 import type { WorktreeManagerRegistration } from "./worktree.js";
 
+/** Facts the daemon read from the connection that sent a plugin request. A client cannot set them. */
+export type PluginCaller =
+  | {
+      transport: "direct";
+      /** `loopback`: 127.0.0.0/8 or ::1. `local_ipc`: the daemon's unix socket or named pipe. */
+      peer: "loopback" | "local_ipc" | "external";
+      /** The request's Host header (`name` or `name:port`). The client sends it. */
+      host: string | null;
+    }
+  | { transport: "relay"; peer: "external"; host: null }
+  | { transport: "hub"; peer: "external"; host: null }
+  /** Through another daemon's host link. */
+  | { transport: "routed"; peer: "external"; host: null }
+  | { transport: "unknown"; peer: "unknown"; host: null };
+
 export interface PluginHandlerContext {
   paseo: PaseoApi;
+  /** Who sent this request. Older daemons leave it out: treat a missing value like `unknown`. */
+  caller?: PluginCaller;
 }
 
 /** What a subscription handler receives beside its input. */

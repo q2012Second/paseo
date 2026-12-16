@@ -56,7 +56,7 @@ const sessionMock = vi.hoisted(() => {
     cleanup = vi.fn(async () => {
       await this.delivery.close();
     });
-    handleMessage = vi.fn(async () => {});
+    handleMessage = vi.fn(async (_message: unknown, _source?: object) => {});
     handleBinaryFrame = vi.fn((_frame: unknown) => {});
     supports = vi.fn((capability: string) => this.args.clientCapabilities?.[capability] === true);
     updateClientCapabilities = vi.fn(
@@ -161,6 +161,10 @@ function parseSentEnvelope(data: unknown): z.infer<typeof WireEnvelopeSchema> {
 
 function sentEnvelopes(socket: MockSocket): z.infer<typeof WireEnvelopeSchema>[] {
   return socket.sent.filter((data) => typeof data === "string").map(parseSentEnvelope);
+}
+
+function sentSessionTypes(socket: MockSocket): (string | undefined)[] {
+  return sentEnvelopes(socket).map((envelope) => envelope.message?.type);
 }
 
 function sentServerInfoEnvelopes(socket: MockSocket): z.infer<typeof WireEnvelopeSchema>[] {
@@ -1429,6 +1433,143 @@ describe("relay external socket reconnect behavior", () => {
     expect(frame.slot).toBe(12);
     expect(new TextDecoder().decode(frame.payload ?? new Uint8Array())).toBe("ok");
 
+    await server.close();
+  });
+});
+
+describe("plugin caller facts", () => {
+  beforeEach(() => {
+    sessionMock.instances.length = 0;
+  });
+
+  function callerOf(source: object): unknown {
+    const resolve = sessionMock.instances[0]?.args.getSourcePluginCaller;
+    if (typeof resolve !== "function") throw new Error("Session has no plugin caller resolver");
+    return resolve(source);
+  }
+
+  async function attachDirect(
+    server: VoiceAssistantWebSocketServer,
+    remoteAddress: string,
+    clientId = `direct-${remoteAddress}`,
+  ): Promise<MockSocket> {
+    const socket = new MockSocket();
+    await asInternals<WebSocketServerInternals>(server).attachSocket(socket, {
+      headers: { host: "localhost:6767" },
+      socket: { remoteAddress },
+      url: "/ws",
+    });
+    socket.emit("message", JSON.stringify(createHelloMessage(clientId)));
+    await vi.waitFor(() => expect(sentServerInfoEnvelopes(socket)).toHaveLength(1));
+    return socket;
+  }
+
+  test("a relay socket is a relay caller", async () => {
+    const server = createServer();
+    const socket = new MockSocket();
+    await attachRelayAndHello({ server, socket, clientId: "relay-caller" });
+    expect(callerOf(socket)).toEqual({ transport: "relay", peer: "external", host: null });
+    await server.close();
+  });
+
+  test("a Hub socket is a Hub caller", async () => {
+    const server = createServer();
+    const socket = new MockSocket();
+    await server.attachExternalSocket(
+      socket,
+      { transport: "hub", hubDaemonId: "daemon-1" },
+      { principalId: "hub:daemon-1", permissions: ["hub.execute"] },
+    );
+    socket.emit("message", JSON.stringify(createHelloMessage("hub-caller")));
+    await vi.waitFor(() => expect(sessionMock.instances).toHaveLength(1));
+    expect(callerOf(socket)).toEqual({ transport: "hub", peer: "external", host: null });
+    await server.close();
+  });
+
+  test("a direct socket reports its peer and Host header", async () => {
+    const server = createServer();
+    const loopback = await attachDirect(server, "127.0.0.1");
+    const external = await attachDirect(server, "203.0.113.5");
+    expect(callerOf(loopback)).toEqual({
+      transport: "direct",
+      peer: "loopback",
+      host: "localhost:6767",
+    });
+    expect(callerOf(external)).toEqual({
+      transport: "direct",
+      peer: "external",
+      host: "localhost:6767",
+    });
+    await server.close();
+  });
+
+  test("a resumed session reports the caller of each socket, not of the session", async () => {
+    const server = createServer();
+    const direct = await attachDirect(server, "127.0.0.1", "resumed-caller");
+    const relay = new MockSocket();
+    await attachRelayAndHello({ server, socket: relay, clientId: "resumed-caller" });
+    expect(sessionMock.instances).toHaveLength(1);
+    expect(callerOf(direct)).toEqual({
+      transport: "direct",
+      peer: "loopback",
+      host: "localhost:6767",
+    });
+    expect(callerOf(relay)).toEqual({ transport: "relay", peer: "external", host: null });
+    await server.close();
+  });
+
+  test("a host channel routed through another daemon is a routed caller", async () => {
+    const server = createServer();
+    const parent = new MockSocket();
+    await attachRelayAndHello({ server, socket: parent, clientId: "host-link-parent" });
+    parent.emit(
+      "message",
+      JSON.stringify({
+        type: "session",
+        message: { type: "hosts.link.open.request", requestId: "open", channelId: "scope" },
+      }),
+    );
+    await vi.waitFor(() => expect(sentSessionTypes(parent)).toContain("hosts.link.open.response"));
+    const opened = sentEnvelopes(parent).find(
+      (envelope) => envelope.message?.type === "hosts.link.open.response",
+    );
+    const { routeId } = z.object({ routeId: z.string() }).parse(opened?.message?.payload);
+    const sendRoute = (message: Record<string, unknown>) =>
+      parent.emit("message", JSON.stringify({ type: "session", message: { ...message, routeId } }));
+    sendRoute({
+      type: "hosts.route.frame.request",
+      data: JSON.stringify(createHelloMessage("routed-client")),
+      binary: false,
+    });
+    await vi.waitFor(() => expect(sessionMock.instances).toHaveLength(2));
+    const routedSession = sessionMock.instances[1]!;
+    sendRoute({
+      type: "hosts.route.frame.request",
+      data: JSON.stringify({
+        type: "session",
+        message: { type: "plugin.list.request", requestId: "routed-list" },
+      }),
+      binary: false,
+    });
+    await vi.waitFor(() => expect(routedSession.handleMessage).toHaveBeenCalledOnce());
+    const channel = routedSession.handleMessage.mock.calls[0]![1];
+    expect(channel).toBeDefined();
+    expect(callerOf(channel!)).toEqual({ transport: "routed", peer: "external", host: null });
+    // Shutdown would close the channel after its parent and fail to report that close.
+    sendRoute({ type: "hosts.route.close.request" });
+    await vi.waitFor(() => expect(sentSessionTypes(parent)).toContain("hosts.route.closed"));
+    await server.close();
+  });
+
+  test("a plugin's own session and a source without a connection are unknown callers", async () => {
+    const server = createServer();
+    const socket = new MockSocket();
+    await server.attachPluginSocket("caller", socket);
+    socket.emit("message", JSON.stringify(createHelloMessage("plugin:caller")));
+    await vi.waitFor(() => expect(sessionMock.instances).toHaveLength(1));
+    const unknown = { transport: "unknown", peer: "unknown", host: null };
+    expect(callerOf(socket)).toEqual(unknown);
+    expect(callerOf({})).toEqual(unknown);
     await server.close();
   });
 });

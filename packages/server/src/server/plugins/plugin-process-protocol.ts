@@ -1,5 +1,6 @@
 import type { JsonValue } from "@getpaseo/protocol/agent-types";
 import type {
+  PluginCaller,
   PluginHookAgent,
   PluginNotificationSendResult,
   TunnelEvent,
@@ -187,13 +188,14 @@ export type PluginProcessRequest =
   | { type: "tunnel.close"; exposureId: string }
   | { type: "usage.fetch"; requestId: string; sourceId: string; input: unknown }
   | { type: "usage.discover"; requestId: string; sourceId: string; scope: UsageScope }
-  | { type: "invoke"; requestId: string; method: string; input: unknown }
+  | { type: "invoke"; requestId: string; method: string; input: unknown; caller: PluginCaller }
   | {
       type: "subscribe";
       requestId: string;
       subscriptionId: string;
       method: string;
       input: unknown;
+      caller: PluginCaller;
     }
   | { type: "unsubscribe"; subscriptionId: string }
   | {
@@ -333,6 +335,30 @@ const frameFields = {
   data: z.union([z.string(), z.instanceof(Uint8Array)]),
   isBinary: z.boolean(),
 };
+
+const PluginCallerSchema: z.ZodType<PluginCaller> = z.discriminatedUnion("transport", [
+  z
+    .object({
+      transport: z.literal("direct"),
+      peer: z.enum(["loopback", "local_ipc", "external"]),
+      host: z.string().nullable(),
+    })
+    .strict(),
+  z.object({ transport: z.literal("relay"), peer: z.literal("external"), host: z.null() }).strict(),
+  z.object({ transport: z.literal("hub"), peer: z.literal("external"), host: z.null() }).strict(),
+  z
+    .object({ transport: z.literal("routed"), peer: z.literal("external"), host: z.null() })
+    .strict(),
+  z
+    .object({ transport: z.literal("unknown"), peer: z.literal("unknown"), host: z.null() })
+    .strict(),
+]);
+
+export const UNKNOWN_PLUGIN_CALLER: PluginCaller = Object.freeze({
+  transport: "unknown",
+  peer: "unknown",
+  host: null,
+});
 
 export const PluginProcessRequestSchema: z.ZodType<PluginProcessRequest> = z.discriminatedUnion(
   "type",
@@ -479,6 +505,7 @@ export const PluginProcessRequestSchema: z.ZodType<PluginProcessRequest> = z.dis
         requestId: z.string().min(1),
         method: z.string().min(1),
         input: z.unknown(),
+        caller: PluginCallerSchema,
       })
       .strict(),
     z
@@ -488,6 +515,7 @@ export const PluginProcessRequestSchema: z.ZodType<PluginProcessRequest> = z.dis
         subscriptionId: z.string().min(1),
         method: z.string().min(1),
         input: z.unknown(),
+        caller: PluginCallerSchema,
       })
       .strict(),
     z.object({ type: z.literal("unsubscribe"), subscriptionId: z.string().min(1) }).strict(),

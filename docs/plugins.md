@@ -270,7 +270,8 @@ wiring. Runtime code lives behind directory boundaries:
 Do not put any other code modules in the plugin root.
 
 Shared files import contract helpers and types from `@getpaseo/plugin`. Server handler files import
-`PluginHandlerContext` from `@getpaseo/plugin/server`. Client files import Paseo UI from
+`PluginHandlerContext` from `@getpaseo/plugin/server`; its `caller` holds the connection facts in
+[Who called a handler](../public-docs/plugins/reference.md#handler-caller). Client files import Paseo UI from
 `@getpaseo/plugin/client/ui`. The module provides host-rendered `Icon` and `ProviderIcon`
 components. `Icon` draws a Lucide name from the client's installed icon set, or any `PluginIcon`
 through its `icon` prop; an unknown name or unsafe SVG renders nothing so it cannot break the

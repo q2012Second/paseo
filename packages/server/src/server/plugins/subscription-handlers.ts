@@ -94,7 +94,7 @@ export class PluginSubscriptionHandlers {
     this.active.set(subscriptionId, active);
     let result: unknown;
     try {
-      result = registered.handler(parsed.data, { paseo, push, signal });
+      result = registered.handler(parsed.data, { paseo, caller: message.caller, push, signal });
     } catch (error) {
       this.active.delete(subscriptionId);
       controller.abort();

@@ -19,6 +19,7 @@ import {
   type ProviderStatusRequest,
 } from "@getpaseo/plugin/server/provider";
 import type {
+  PluginCaller,
   PluginHookEvents,
   PluginHookAgent,
   AgentToolResult,
@@ -59,6 +60,7 @@ import type {
 import {
   PluginProcessMessageSchema,
   TunnelProviderStatusSchema,
+  UNKNOWN_PLUGIN_CALLER,
 } from "./plugin-process-protocol.js";
 import {
   BufferedPluginSubscription,
@@ -795,16 +797,26 @@ export class PluginRuntime {
     this.logTails.delete(pluginId);
   }
 
-  async invoke(pluginId: string, method: string, input: unknown): Promise<unknown> {
+  async invoke(
+    pluginId: string,
+    method: string,
+    input: unknown,
+    caller: PluginCaller = UNKNOWN_PLUGIN_CALLER,
+  ): Promise<unknown> {
     const loaded = this.plugins.get(pluginId);
     if (!loaded) throw new Error(`Plugin is not available: ${pluginId}`);
     if (!loaded.methods.has(method))
       throw new Error(`Plugin ${pluginId} does not contribute RPC ${method}`);
-    return this.request(loaded, { type: "invoke", requestId: randomUUID(), method, input });
+    return this.request(loaded, { type: "invoke", requestId: randomUUID(), method, input, caller });
   }
 
   /** Starts one subscriber's handler in the plugin process. */
-  startSubscription(pluginId: string, method: string, input: unknown): PluginRuntimeSubscription {
+  startSubscription(
+    pluginId: string,
+    method: string,
+    input: unknown,
+    caller: PluginCaller = UNKNOWN_PLUGIN_CALLER,
+  ): PluginRuntimeSubscription {
     const loaded = this.plugins.get(pluginId);
     if (!loaded) throw new Error(`Plugin is not available: ${pluginId}`);
     if (!loaded.subscriptionMethods.has(method))
@@ -818,6 +830,7 @@ export class PluginRuntime {
       subscriptionId,
       method,
       input,
+      caller,
     }).then(
       () => undefined,
       (error: unknown) => {

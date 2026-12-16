@@ -3296,6 +3296,43 @@ export default function contribute(server: PluginServerContext) {
 
 后端处理函数以 `{ paseo }` 的形式收到同样的 `PaseoApi`。它们的连接属于子进程，并在插件停止时关闭。在插件代码订阅之前，它不会订阅时间线或目录事件。清理和时间线替换请遵循 [SDK 事件契约](/docs/sdk/events)。后端代码可以使用 Node API 以及安装在插件目录中的依赖。
 
+### 谁调用了处理函数 {#handler-caller}
+
+RPC 和订阅处理函数还会收到 `caller`：daemon 从发送请求的连接中读取的事实。客户端无法在请求中设置它们。
+
+```ts
+type PluginCaller =
+  | { transport: "direct"; peer: "loopback" | "local_ipc" | "external"; host: string | null }
+  | { transport: "relay"; peer: "external"; host: null }
+  | { transport: "hub"; peer: "external"; host: null }
+  | { transport: "routed"; peer: "external"; host: null }
+  | { transport: "unknown"; peer: "unknown"; host: null };
+```
+
+| `transport` | 请求来自                                                                      |
+| ----------- | ----------------------------------------------------------------------------- |
+| `direct`    | 到这个 daemon 的 WebSocket。`peer` 为 `loopback`、`local_ipc` 或 `external`。 |
+| `relay`     | 中继，例如离开家时使用的移动端应用。                                          |
+| `hub`       | [Paseo Hub](/docs/hub)，代表 Hub 用户在这个 daemon 上运行工作。               |
+| `routed`    | 把这个 daemon 作为已连接主机访问的另一个 daemon。                             |
+| `unknown`   | 没有客户端连接，或者 daemon 无法描述的连接，例如另一个插件的会话。            |
+
+对于 `direct`，127.0.0.0/8 或 `::1` 的 `peer` 为 `loopback`，daemon 自己的 unix socket 或命名管道为 `local_ipc`，其他地址为 `external`。`transport` 和 `peer` 来自 socket。
+
+`loopback` 和 `local_ipc` 表示这台机器上的某个进程。这包括这台机器上的 Agent、终端和 CLI，以及指向 daemon 端口的本地反向代理或隧道，例如 Tailscale Serve、Funnel 或 cloudflared。`peer` 不是用户身份，也不能代替 daemon 权限。见 [SECURITY.md](https://github.com/getpaseo/paseo/blob/main/SECURITY.md#local-daemon-trust-boundary) 中的本地 daemon 信任边界。
+
+`host` 是请求的 `Host` 头，由客户端发送。daemon 接受 IP 地址、`localhost` 或主机名允许列表中的名称。设置 `hostnames: true` 时，它接受任何 `Host`。没有 `Host` 头的请求得到 `host: null`。`host` 只能作为提示，不能作为证明。
+
+把 `unknown` 当作远程调用方处理。早于这个字段的 daemon 不会发送 `caller`；缺少 `caller` 时也按同样方式处理。
+
+```ts
+server.handle(runCommand, (input, { caller }) => {
+  const isLocal = caller?.transport === "direct" && caller.peer !== "external";
+  if (!isLocal) throw new Error("Run this from a process on the daemon's machine");
+  return run(input);
+});
+```
+
 ## 从 daemon 推送事件 {#subscriptions}
 
 订阅会在一个客户端监听期间运行 daemon 处理函数，并向该客户端发送带类型的事件。监听文件、追踪日志和实时媒体使用订阅；只需要一次应答时使用插件 RPC。
