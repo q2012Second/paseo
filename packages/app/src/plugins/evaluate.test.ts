@@ -127,6 +127,7 @@ describe("evaluatePluginClientBundle", () => {
           plugin.addAttachmentSource({ id: "issues", title: "Issues", icon: "Blocks", pickerTitle: "Attach issue", searchPlaceholder: "Search", search: { name: "issues.search", input: {}, output: {} } }),
           plugin.addTheme({ id: "night", name: "Night", appearance: "dark", colors: { background: "#000", foreground: "#fff", raised: "#111", control: "#222", border: "#333", mutedForeground: "#aaa", ring: "#555" } }),
           plugin.addChatFooterItem({ id: "footer", Component }),
+          plugin.addWorkspaceBanner({ id: "banner", Component }),
           plugin.addTimelineTransformer({ id: "transformer", query: { itemType: "tool_call" }, transform() { return { items: [] }; } }),
           plugin.addTimelineRenderer({ kind: "card", version: 1, schema, Component }),
           plugin.onNotificationOpen(function handleOpen() {}),
@@ -165,6 +166,7 @@ describe("evaluatePluginClientBundle", () => {
         plugin.attachmentSources,
         plugin.themes,
         plugin.chatFooterItems,
+        plugin.workspaceBanners,
         plugin.timelineTransformers,
         plugin.timelineRenderers,
         plugin.notificationOpenHandlers,
@@ -192,6 +194,7 @@ describe("evaluatePluginClientBundle", () => {
         plugin.attachmentSources,
         plugin.themes,
         plugin.chatFooterItems,
+        plugin.workspaceBanners,
         plugin.timelineTransformers,
         plugin.timelineRenderers,
         plugin.notificationOpenHandlers,
@@ -1641,5 +1644,53 @@ describe("actions and keybindings", () => {
         `),
       ),
     ).toThrow("Duplicate chat footer item: dup");
+  });
+
+  it("collects workspace banners in registration order, rejects bad ones and removes on cleanup", () => {
+    const plugin = runPluginClientBundle(
+      { serverId: "test-host", pluginId: "banners" },
+      bundle(`
+        const React = require("react");
+        function First() { return null; }
+        const Second = React.memo(function Second() { return null; });
+        globalThis.__bannerRemovals = [
+          plugin.addWorkspaceBanner({ id: "first", Component: First }),
+          plugin.addWorkspaceBanner({ id: "second", Component: Second }),
+        ];
+      `),
+      runtime,
+    );
+    try {
+      expect(plugin.workspaceBanners.map((entry) => entry.id)).toEqual(["first", "second"]);
+      const removals = Reflect.get(globalThis, "__bannerRemovals") as Array<() => void>;
+      removals[0]();
+      removals[0]();
+      expect(plugin.workspaceBanners.map((entry) => entry.id)).toEqual(["second"]);
+    } finally {
+      Reflect.deleteProperty(globalThis, "__bannerRemovals");
+    }
+
+    expect(() =>
+      evaluatePluginClientBundle(
+        "banners",
+        bundle(`
+          function Banner() { return null; }
+          plugin.addWorkspaceBanner({ id: "dup", Component: Banner });
+          plugin.addWorkspaceBanner({ id: "dup", Component: Banner });
+        `),
+      ),
+    ).toThrow("Duplicate workspace banner: dup");
+    expect(() =>
+      evaluatePluginClientBundle(
+        "banners",
+        bundle(`plugin.addWorkspaceBanner({ id: "bad", Component: "nope" });`),
+      ),
+    ).toThrow("Workspace banner bad is not a component");
+    expect(() =>
+      evaluatePluginClientBundle(
+        "banners",
+        bundle(`plugin.addWorkspaceBanner({ id: " ", Component() { return null; } });`),
+      ),
+    ).toThrow("Invalid workspace banner id");
   });
 });

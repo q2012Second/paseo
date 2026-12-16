@@ -84,6 +84,7 @@ function makePlugin(
     attachmentSources: [],
     themes: [],
     chatFooterItems: [],
+    workspaceBanners: [],
     timelineTransformers: [],
     timelineRenderers: [],
     notificationOpenHandlers: [],

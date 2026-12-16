@@ -224,7 +224,7 @@ import {
   WorkspaceHeaderMenuDesktop,
   WorkspaceHeaderMenuMobile,
 } from "@/screens/workspace/workspace-header-menu";
-import { PluginHeaderButtons } from "@/plugins";
+import { PluginHeaderButtons, PluginWorkspaceBanners } from "@/plugins";
 import {
   createWorkspaceFileTabTarget,
   normalizeWorkspaceFileLocation,
@@ -3053,6 +3053,15 @@ function WorkspaceScreenContent({
       `${WORKSPACE_FLOATING_PANEL_PORTAL_HOST_PREFIX}:${normalizedServerId}:${normalizedWorkspaceId}`,
     [normalizedServerId, normalizedWorkspaceId],
   );
+  // Focus mode has no screen header, so no banner. In compact layouts AdaptiveWorkspaceChrome
+  // swaps these children for the compact header, so the banner is not mounted there.
+  const renderWorkspaceBanner = useCallback(
+    () =>
+      showScreenHeader ? (
+        <PluginWorkspaceBanners serverId={normalizedServerId} workspaceId={normalizedWorkspaceId} />
+      ) : null,
+    [normalizedServerId, normalizedWorkspaceId, showScreenHeader],
+  );
   const renderWorkspaceScreenHeader = useCallback(
     () =>
       showScreenHeader ? (
@@ -3266,6 +3275,7 @@ function WorkspaceScreenContent({
       <SplitContainer
         layout={workspaceLayout}
         renderMainHeader={renderWorkspaceScreenHeader}
+        renderWorkspaceBanner={renderWorkspaceBanner}
         renderCompactHeader={renderCompactWorkspaceHeader}
         focusModeEnabled={desktopFocusModeEnabled}
         compact={isMobile}
@@ -3305,6 +3315,7 @@ function WorkspaceScreenContent({
     workspaceLayout,
     isMissingWorkspaceDirectory,
     renderWorkspaceScreenHeader,
+    renderWorkspaceBanner,
     renderCompactWorkspaceHeader,
     persistenceKey,
     desktopFocusModeEnabled,
@@ -3366,6 +3377,8 @@ function WorkspaceScreenContent({
   });
   const workspaceScreenHeader =
     centerColumnChromeState.headerMode === "adaptive" ? renderWorkspaceScreenHeader() : null;
+  const workspaceBanner =
+    centerColumnChromeState.headerMode === "adaptive" ? renderWorkspaceBanner() : null;
   const centerColumnHeader = useMemo(() => {
     if (centerColumnChromeState.headerMode === "none") return null;
     if (centerColumnChromeState.headerMode === "compact") return compactHeaderLayout.header;
@@ -3373,6 +3386,7 @@ function WorkspaceScreenContent({
       <AdaptiveWorkspaceChrome compactHeader={centerColumnCompactHeader}>
         {fullWorkspaceActions}
         {workspaceScreenHeader}
+        {workspaceBanner}
 
         {shouldRenderDesktopPaneFallback ? (
           <NewTabLauncherProvider value={newTabLauncher}>
@@ -3410,6 +3424,7 @@ function WorkspaceScreenContent({
     centerColumnCompactHeader,
     fullWorkspaceActions,
     workspaceScreenHeader,
+    workspaceBanner,
     shouldRenderDesktopPaneFallback,
     newTabLauncher,
     focusedPaneIdOrUndefined,

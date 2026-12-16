@@ -23,6 +23,7 @@ Local plugins are directory sources installed into one Paseo daemon. A plugin ca
 - [buttons](#header-buttons) in the workspace header and [fields](#new-workspace-items) on the New workspace screen;
 - [settings screens](#settings-screens) and light and dark themes in Settings → Appearance;
 - transformed and daemon-pushed agent timeline rows, and [chat footer items](#chat-footer-items) at the bottom of scrolling chats;
+- [workspace banners](#workspace-banners) between the workspace header and the tab rail;
 - [notifications](#notifications) delivered to desktop, web, and mobile clients with custom tap routing;
 - schema-validated RPC handlers and event streams running beside the daemon;
 - [hooks](/docs/plugins/hooks) that change or observe workspace, worktree, and agent operations;
@@ -2002,6 +2003,78 @@ export default function contribute(client: PluginClientContext) {
   return () => {
     stopFooter();
     stopScreen();
+  };
+}
+```
+
+## Workspace banners {#workspace-banners}
+
+`client.addWorkspaceBanner({ id, Component })` registers a per-workspace strip on the plugin's host and returns a cleanup function. The strip sits below the workspace header and above the tab rail. Use it for status that applies to the whole workspace, such as a failing build or a pending review.
+
+`Component` receives `PluginWorkspaceBannerProps`:
+
+| Field                     | Meaning                                                                         |
+| ------------------------- | ------------------------------------------------------------------------------- |
+| `theme`, `host`, `layout` | As in `PluginScreenProps`.                                                      |
+| `navigation`              | As in `PluginScreenProps`. Undefined on older hosts.                            |
+| `workspaceId`             | The workspace the banner is shown in.                                           |
+| `openScreen(input)`       | Opens one of this plugin's screens: `{ screenId, params? }`. Unknown IDs throw. |
+
+- **Placement.** One banner area per workspace, above the panes. With split panes it appears once, under the shared header. The area spans the width of the workspace column.
+- **Height.** The area is at most 96 px tall. Taller content scrolls inside it, so a banner cannot push the tabs and the chat off screen. Content outside the area is clipped, so open menus and dialogs with the host [`Modal`](#modal), not an absolutely positioned view.
+- **No space when empty.** The host adds no padding or border. Return `null` when there is nothing to show and the banner takes no space. If every banner returns `null`, the whole area is 0 px tall.
+- **Order.** Banners stack top to bottom in plugin order, then registration order.
+- **Errors.** Each banner runs in its own error boundary. A banner that throws draws nothing; other banners and the workspace stay.
+- **Focus.** The host never focuses a banner. Do not use `autoFocus` in one; it would pull focus from the composer.
+- **Compact layouts and focus mode.** Phones, narrow windows and focus mode show no banner. The compact header floats over the chat, and focus mode hides the workspace header. Add a [Command Center item](#command-center-items) or a [header button](#header-buttons) for those layouts.
+
+Apps older than this API have no `addWorkspaceBanner`, so check `if (!client.addWorkspaceBanner) return () => {};` (or return your earlier cleanups) before calling it. Do not use `typeof client.addWorkspaceBanner === "function"` with an `else` branch, because `addWorkspaceBanner` is required on `PluginClientContext` and TypeScript narrows that `else` branch to `never`.
+
+This example shows or hides a build banner for the current workspace from a Command Center item, which works in every layout:
+
+```tsx
+import { useSyncExternalStore } from "react";
+import type { PluginClientContext, PluginWorkspaceBannerProps } from "@getpaseo/plugin/client";
+import { Text, View } from "react-native";
+
+const shown = new Set<string>();
+const listeners = new Set<() => void>();
+
+function subscribe(listener: () => void) {
+  listeners.add(listener);
+  return () => listeners.delete(listener);
+}
+
+function toggle(workspaceId: string) {
+  if (!shown.delete(workspaceId)) shown.add(workspaceId);
+  for (const listener of listeners) listener();
+}
+
+function BuildBanner({ workspaceId, theme }: PluginWorkspaceBannerProps) {
+  const visible = useSyncExternalStore(subscribe, () => shown.has(workspaceId));
+  if (!visible) return null;
+  return (
+    <View style={{ padding: 8, backgroundColor: theme.colors.surface1 }}>
+      <Text style={{ color: theme.colors.foreground }}>Build running for {workspaceId}</Text>
+    </View>
+  );
+}
+
+export default function contribute(client: PluginClientContext) {
+  const stopCommand = client.addCommandCenterItem({
+    id: "toggle-build-banner",
+    title: "Toggle build status",
+    icon: "Scan",
+    context: "workspace",
+    onSelect({ workspace }) {
+      toggle(workspace.id);
+    },
+  });
+  if (!client.addWorkspaceBanner) return stopCommand;
+  const stopBanner = client.addWorkspaceBanner({ id: "build", Component: BuildBanner });
+  return () => {
+    stopBanner();
+    stopCommand();
   };
 }
 ```

@@ -458,6 +458,7 @@ export interface PluginClientContext extends PluginCommandCapabilities, PluginCl
   addTheme(contribution: PluginThemeContribution<PluginText>): PluginCleanup;
   addFilePanel(contribution: PluginFilePanelContribution<PluginText>): PluginCleanup;
   addChatFooterItem(contribution: PluginChatFooterItemContribution): PluginCleanup;
+  addWorkspaceBanner(contribution: PluginWorkspaceBannerContribution): PluginCleanup;
   addTimelineTransformer<ItemType extends AgentTimelineItem["type"]>(
     contribution: PluginTimelineTransformerContribution<ItemType>,
   ): PluginCleanup;
@@ -599,6 +600,20 @@ export interface PluginChatFooterItemProps extends PluginHostProps {
 export interface PluginChatFooterItemContribution {
   id: string;
   Component: ComponentType<PluginChatFooterItemProps>;
+}
+
+/**
+ * A per-workspace strip between the workspace header and the tab rail. At most 96 px tall; not
+ * shown in compact layouts or focus mode.
+ */
+export interface PluginWorkspaceBannerProps extends PluginNavigableHostProps {
+  workspaceId: string;
+  openScreen(input: PluginOpenScreenInput): void;
+}
+
+export interface PluginWorkspaceBannerContribution {
+  id: string;
+  Component: ComponentType<PluginWorkspaceBannerProps>;
 }
 
 export type PluginTimelineTransformerContribution<

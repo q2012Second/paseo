@@ -63,6 +63,7 @@ Register these on `client` in `index.client.tsx`. Each returns a remover. `addHe
 | `addSettingsScreen`                             | A settings tab for the plugin under Settings > Plugins                                                                                                        | Reference > Settings screens                 | `settings`                          |
 | `addTheme`                                      | A light or dark palette under Settings > Appearance                                                                                                           | Reference > Contribute a theme               | `catppuccin`                        |
 | `addChatFooterItem`                             | Scrolling per-agent cards at the bottom of interactive chats, before turn status and approvals                                                                | Reference > Chat footer items                | `chat-footer-items`                 |
+| `addWorkspaceBanner`                            | A per-workspace strip below the workspace header and above the tabs, at most 96 px tall, not shown on phones                                                  | Reference > Workspace banners                | `workspace-banners`                 |
 | `addTimelineTransformer`, `addTimelineRenderer` | Replacing, splitting, or hiding a built-in timeline item, also while it streams                                                                               | Reference > Timeline items                   | `inline-thinking`, `timeline-items` |
 
 Examples live in [`plugin-examples/`](https://github.com/getpaseo/paseo/tree/main/plugin-examples).
@@ -474,6 +475,58 @@ export default function contribute(client: PluginClientContext) {
   return () => {
     stopFooter();
     stopScreen();
+  };
+}
+```
+
+### Add a workspace banner
+
+`addWorkspaceBanner` mounts a component in a strip below the workspace header and above the tabs, at most 96 px tall. Phones, narrow windows and focus mode show no banner, so give the user a control that works there too, such as a workspace Command Center item. Return `null` when there is nothing to show.
+
+```tsx
+// index.client.tsx
+import { useSyncExternalStore } from "react";
+import type { PluginClientContext, PluginWorkspaceBannerProps } from "@getpaseo/plugin/client";
+import { Text, View } from "react-native";
+
+const shown = new Set<string>();
+const listeners = new Set<() => void>();
+
+function subscribe(listener: () => void) {
+  listeners.add(listener);
+  return () => listeners.delete(listener);
+}
+
+function toggle(workspaceId: string) {
+  if (!shown.delete(workspaceId)) shown.add(workspaceId);
+  for (const listener of listeners) listener();
+}
+
+function BuildBanner({ workspaceId, theme }: PluginWorkspaceBannerProps) {
+  const visible = useSyncExternalStore(subscribe, () => shown.has(workspaceId));
+  if (!visible) return null;
+  return (
+    <View style={{ padding: 8, backgroundColor: theme.colors.surface1 }}>
+      <Text style={{ color: theme.colors.foreground }}>Build running for {workspaceId}</Text>
+    </View>
+  );
+}
+
+export default function contribute(client: PluginClientContext) {
+  const stopCommand = client.addCommandCenterItem({
+    id: "toggle-build-banner",
+    title: "Toggle build status",
+    icon: "Scan",
+    context: "workspace",
+    onSelect({ workspace }) {
+      toggle(workspace.id);
+    },
+  });
+  if (!client.addWorkspaceBanner) return stopCommand;
+  const stopBanner = client.addWorkspaceBanner({ id: "build", Component: BuildBanner });
+  return () => {
+    stopBanner();
+    stopCommand();
   };
 }
 ```

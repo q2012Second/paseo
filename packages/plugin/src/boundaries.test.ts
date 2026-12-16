@@ -1605,6 +1605,58 @@ describe("plugin chat footer item SDK boundary", () => {
   });
 });
 
+describe("plugin workspace banner SDK boundary", () => {
+  it("exposes addWorkspaceBanner with workspace identity, host props, navigation and openScreen", () => {
+    expect(
+      typeErrors(`
+      import {
+        type PluginClientContext,
+        type PluginWorkspaceBannerContribution,
+        type PluginWorkspaceBannerProps,
+      } from "@getpaseo/plugin/client";
+      import { Pressable, Text } from "react-native";
+
+      function Banner(props: PluginWorkspaceBannerProps) {
+        const { workspaceId, host, theme, layout, navigation, openScreen } = props;
+        const id: string = workspaceId;
+        const hostId: string = host.id;
+        const compact: boolean = layout.compact;
+        // @ts-expect-error agentId is not exposed on PluginWorkspaceBannerProps
+        void props.agentId;
+        void id;
+        void hostId;
+        void compact;
+        // @ts-expect-error openScreen takes { screenId, params? }
+        openScreen("inbox");
+        return (
+          <Pressable
+            onPress={() => {
+              navigation?.openWorkspace({ workspaceId });
+              openScreen({ screenId: "inbox", params: { workspaceId } });
+            }}
+          >
+            <Text style={{ color: theme.colors.foreground }}>{workspaceId}</Text>
+          </Pressable>
+        );
+      }
+
+      export default function contribute(client: PluginClientContext) {
+        const contribution: PluginWorkspaceBannerContribution = {
+          id: "status",
+          Component: Banner,
+        };
+        const remove = client.addWorkspaceBanner(contribution);
+        // @ts-expect-error id is required
+        client.addWorkspaceBanner({ Component: Banner });
+        // @ts-expect-error Component is required
+        client.addWorkspaceBanner({ id: "missing-component" });
+        return remove;
+      }
+    `),
+    ).toEqual([]);
+  });
+});
+
 describe("sidebarView controller SDK boundary", () => {
   it("types scoped client.sidebarView controller methods and cleanup", () => {
     expect(

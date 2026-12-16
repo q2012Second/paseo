@@ -21,6 +21,7 @@ nav: API 参考
 - 工作区标题栏中的[按钮](#header-buttons)，以及新建工作区界面上的[字段](#new-workspace-items)；
 - [设置界面](#settings-screens)，以及 **设置 → 外观** 中的浅色和深色主题；
 - 经过转换的、以及由 daemon 推送的 Agent 时间线行，以及随对话滚动的[聊天底部栏项](#chat-footer-items)；
+- 位于工作区标题栏与标签栏之间的[工作区横幅](#workspace-banners)；
 - 面向活跃客户端或移动推送的[通知](#notifications)以及自定义点击处理函数；
 - 在 daemon 旁运行、经过 schema 校验的 RPC 处理函数和事件流；
 - 修改或观察工作区、worktree 和 Agent 操作的[钩子](/docs/plugins/hooks)；
@@ -1604,6 +1605,78 @@ export default function contribute(client: PluginClientContext) {
   return () => {
     stopFooter();
     stopScreen();
+  };
+}
+```
+
+## 工作区横幅 {#workspace-banners}
+
+`client.addWorkspaceBanner({ id, Component })` 会在插件所在主机上注册一个按工作区渲染的横条，并返回一个清理函数。横条位于工作区标题栏下方、标签栏上方。适用于整个工作区共用的状态，例如构建失败或待处理的审查。
+
+`Component` 接收 `PluginWorkspaceBannerProps`：
+
+| 字段                      | 含义                                                                    |
+| ------------------------- | ----------------------------------------------------------------------- |
+| `theme`、`host`、`layout` | 同 `PluginScreenProps`。                                                |
+| `navigation`              | 同 `PluginScreenProps`。在较旧的主机上为 undefined。                    |
+| `workspaceId`             | 横幅所在的工作区。                                                      |
+| `openScreen(input)`       | 打开此插件的某个界面：`{ screenId, params? }`。未知界面 ID 会抛出错误。 |
+
+- **位置。** 每个工作区一个横幅区域，位于所有窗格上方。分屏时只在共享标题栏下方出现一次。该区域与工作区列等宽。
+- **高度。** 该区域最高 96 px。更高的内容在区域内部滚动，因此横幅不会把标签页和聊天挤出屏幕。超出该区域的内容会被裁剪，因此请使用宿主的 [`Modal`](#modal) 打开菜单和对话框，不要使用绝对定位的视图。
+- **为空时不占空间。** 宿主不添加内边距或边框。没有内容可显示时返回 `null`，横幅就不占任何空间。如果所有横幅都返回 `null`，整个区域高度为 0 px。
+- **顺序。** 横幅自上而下按插件顺序排列，同一插件内按注册顺序排列。
+- **错误。** 每个横幅都运行在独立的错误边界内。抛出错误的横幅不绘制任何内容，其他横幅和工作区不受影响。
+- **焦点。** 宿主从不聚焦横幅。请勿在横幅中使用 `autoFocus`，否则会从 Composer 抢走焦点。
+- **紧凑布局和专注模式。** 手机、窄窗口和专注模式都不显示横幅。紧凑标题栏悬浮在聊天内容之上，专注模式会隐藏工作区标题栏。这些布局请改用 [Command Center 条目](#command-center-items)或[标题栏按钮](#header-buttons)。
+
+早于此 API 的应用没有 `addWorkspaceBanner`，调用前请使用 `if (!client.addWorkspaceBanner) return () => {};`（或返回之前的清理函数）进行保护。不要使用带 `else` 分支的 `typeof client.addWorkspaceBanner === "function"`，因为 `PluginClientContext` 上的 `addWorkspaceBanner` 是必填属性，TypeScript 会把该 `else` 分支收窄为 `never`。
+
+下面的示例通过一个 Command Center 条目为当前工作区显示或隐藏构建横幅，这个条目在所有布局中都可用：
+
+```tsx
+import { useSyncExternalStore } from "react";
+import type { PluginClientContext, PluginWorkspaceBannerProps } from "@getpaseo/plugin/client";
+import { Text, View } from "react-native";
+
+const shown = new Set<string>();
+const listeners = new Set<() => void>();
+
+function subscribe(listener: () => void) {
+  listeners.add(listener);
+  return () => listeners.delete(listener);
+}
+
+function toggle(workspaceId: string) {
+  if (!shown.delete(workspaceId)) shown.add(workspaceId);
+  for (const listener of listeners) listener();
+}
+
+function BuildBanner({ workspaceId, theme }: PluginWorkspaceBannerProps) {
+  const visible = useSyncExternalStore(subscribe, () => shown.has(workspaceId));
+  if (!visible) return null;
+  return (
+    <View style={{ padding: 8, backgroundColor: theme.colors.surface1 }}>
+      <Text style={{ color: theme.colors.foreground }}>Build running for {workspaceId}</Text>
+    </View>
+  );
+}
+
+export default function contribute(client: PluginClientContext) {
+  const stopCommand = client.addCommandCenterItem({
+    id: "toggle-build-banner",
+    title: "Toggle build status",
+    icon: "Scan",
+    context: "workspace",
+    onSelect({ workspace }) {
+      toggle(workspace.id);
+    },
+  });
+  if (!client.addWorkspaceBanner) return stopCommand;
+  const stopBanner = client.addWorkspaceBanner({ id: "build", Component: BuildBanner });
+  return () => {
+    stopBanner();
+    stopCommand();
   };
 }
 ```

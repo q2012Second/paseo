@@ -48,6 +48,8 @@ export type {
   PluginSidebarContribution,
   PluginChatFooterItemProps,
   PluginChatFooterItemContribution,
+  PluginWorkspaceBannerProps,
+  PluginWorkspaceBannerContribution,
   PluginTimelineTransformerContribution,
   PluginTimelineItemProps,
   PluginTimelineRendererContribution,

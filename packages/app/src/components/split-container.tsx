@@ -72,6 +72,8 @@ interface SplitContainerProps {
   layout: WorkspaceLayout;
   /** The full workspace header: title, project row and workspace actions. */
   renderMainHeader?: () => ReactNode;
+  /** Plugin banners below the full workspace header. The compact header has none. */
+  renderWorkspaceBanner?: () => ReactNode;
   /**
    * The compact workspace header. With one presented pane it carries that pane's tab switcher in
    * place of its tab rail; above a split it carries workspace controls only.
@@ -199,6 +201,7 @@ export function SplitContainer({
   hideCompactHeader = false,
   onExitFocusMode,
   renderMainHeader,
+  renderWorkspaceBanner,
   renderCompactHeader,
 }: SplitContainerProps) {
   const inheritedWindowChromeCorners = useWindowChromeCorners();
@@ -279,6 +282,7 @@ export function SplitContainer({
             {panesShareWorkspaceHeader ? (
               <AdaptiveWorkspaceChrome compactHeader={sharedCompactHeader}>
                 {renderMainHeader?.()}
+                {renderWorkspaceBanner?.()}
               </AdaptiveWorkspaceChrome>
             ) : null}
             {splitRoot.usesFallbackStrip && <WindowChromeSafeArea placement="below" />}
@@ -330,6 +334,7 @@ export function SplitContainer({
                 hideCompactHeader={hideCompactHeader}
                 onExitFocusMode={onExitFocusMode}
                 renderMainHeader={renderMainHeader}
+                renderWorkspaceBanner={renderWorkspaceBanner}
                 renderCompactHeader={renderCompactHeader}
               />
             ) : null}
@@ -465,6 +470,7 @@ function SplitNodeView({
   onExitFocusMode,
   ownsWorkspaceHeader,
   renderMainHeader,
+  renderWorkspaceBanner,
   renderCompactHeader,
   availableWidth,
 }: SplitNodeViewProps) {
@@ -559,6 +565,7 @@ function SplitNodeView({
             onExitFocusMode={onExitFocusMode}
             ownsWorkspaceHeader={ownsWorkspaceHeader}
             renderMainHeader={renderMainHeader}
+            renderWorkspaceBanner={renderWorkspaceBanner}
             renderCompactHeader={renderCompactHeader}
             availableWidth={availableWidth}
           />
@@ -641,6 +648,7 @@ function SplitNodeView({
                 onExitFocusMode={onExitFocusMode}
                 ownsWorkspaceHeader={ownsWorkspaceHeader}
                 renderMainHeader={renderMainHeader}
+                renderWorkspaceBanner={renderWorkspaceBanner}
                 renderCompactHeader={renderCompactHeader}
                 availableWidth={childAvailableWidth}
               />
@@ -705,6 +713,7 @@ const SplitPaneView = memo(function SplitPaneView({
   onExitFocusMode,
   ownsWorkspaceHeader,
   renderMainHeader,
+  renderWorkspaceBanner,
   renderCompactHeader,
   availableWidth,
 }: SplitPaneViewProps) {
@@ -867,6 +876,7 @@ const SplitPaneView = memo(function SplitPaneView({
         {compact && hideCompactHeader ? null : (
           <AdaptiveWorkspaceChrome compactHeader={compactHeader}>
             {ownsWorkspaceHeader ? renderMainHeader?.() : null}
+            {ownsWorkspaceHeader ? renderWorkspaceBanner?.() : null}
             <WindowChromeRegion corners={focusModeEnabled ? "both" : "none"}>
               <TitlebarDragSurface style={styles.paneTabsDragSurface}>
                 <WindowChromeSafeArea placement="inline" style={styles.paneTabs}>

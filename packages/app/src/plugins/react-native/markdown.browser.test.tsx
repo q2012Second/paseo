@@ -214,6 +214,7 @@ function createInstalledPlugin(serverId: string): InstalledPlugin {
     attachmentSources: [],
     themes: [],
     chatFooterItems: [],
+    workspaceBanners: [],
     timelineTransformers: [],
     timelineRenderers: [],
     notificationOpenHandlers: [],
