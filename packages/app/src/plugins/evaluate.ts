@@ -247,6 +247,7 @@ export function runPluginClientBundle(
   const attachmentSourceIds = new Set<string>();
   const themeIds = new Set<string>();
   const chatFooterItemIds = new Set<string>();
+  const workspaceBannerIds = new Set<string>();
   const timelineTransformerIds = new Set<string>();
   const timelineRendererIds = new Set<string>();
   const markdownMatcherIds = new Set<string>();
@@ -976,6 +977,19 @@ export function runPluginClientBundle(
         render: contribution.render,
       });
     },
+    addWorkspaceBanner(contribution) {
+      const normalizedId = requireId(contribution.id, "workspace banner id");
+      if (workspaceBannerIds.has(normalizedId))
+        throw new Error(`Duplicate workspace banner: ${normalizedId}`);
+      if (!isComponentType(contribution.Component))
+        throw new Error(`Workspace banner ${normalizedId} is not a component`);
+      workspaceBannerIds.add(normalizedId);
+      return register(
+        collector.workspaceBanners,
+        { id: normalizedId, Component: contribution.Component },
+        () => workspaceBannerIds.delete(normalizedId),
+      );
+    },
     addTimelineTransformer(contribution: PluginTimelineTransformerContribution) {
       const normalizedId = requireId(contribution.id, "timeline transformer id");
       if (timelineTransformerIds.has(normalizedId)) {
@@ -1135,6 +1149,7 @@ export function runPluginClientBundle(
     chatFooterItems: collector.chatFooterItems,
     codeBlockRenderers: collector.codeBlockRenderers,
     markdownMatchers: collector.markdownMatchers,
+    workspaceBanners: collector.workspaceBanners,
     timelineTransformers: collector.timelineTransformers,
     timelineRenderers: collector.timelineRenderers,
     notificationOpenHandlers: collector.notificationOpenHandlers,

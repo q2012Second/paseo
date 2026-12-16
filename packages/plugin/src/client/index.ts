@@ -51,6 +51,8 @@ export type {
   PluginCodeBlockContext,
   PluginCodeBlockRenderInput,
   PluginCodeBlockRendererContribution,
+  PluginWorkspaceBannerProps,
+  PluginWorkspaceBannerContribution,
   PluginTimelineTransformerContribution,
   PluginTimelineItemProps,
   PluginTimelineRendererContribution,

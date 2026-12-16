@@ -1,0 +1,5 @@
+{
+  "id": "workspace-banners",
+  "requirements": { "paseo": ">=0.8.0" },
+  "description": "Shows a per-workspace build banner that a Command Center item toggles"
+}

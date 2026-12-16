@@ -460,6 +460,7 @@ export interface PluginClientContext extends PluginCommandCapabilities, PluginCl
   addChatFooterItem(contribution: PluginChatFooterItemContribution): PluginCleanup;
   /** Draws fenced code blocks of the given languages in the Markdown of the plugin's host. */
   addCodeBlockRenderer(contribution: PluginCodeBlockRendererContribution): PluginCleanup;
+  addWorkspaceBanner(contribution: PluginWorkspaceBannerContribution): PluginCleanup;
   addTimelineTransformer<ItemType extends AgentTimelineItem["type"]>(
     contribution: PluginTimelineTransformerContribution<ItemType>,
   ): PluginCleanup;
@@ -642,6 +643,20 @@ export interface PluginCodeBlockRendererContribution {
    * in the component it returns.
    */
   render(input: PluginCodeBlockRenderInput): ReactElement | null | undefined;
+}
+
+/**
+ * A per-workspace strip between the workspace header and the tab rail. At most 96 px tall; not
+ * shown in compact layouts or focus mode.
+ */
+export interface PluginWorkspaceBannerProps extends PluginSurfaceProps {
+  workspaceId: string;
+  openScreen(input: PluginOpenScreenInput): void;
+}
+
+export interface PluginWorkspaceBannerContribution {
+  id: string;
+  Component: ComponentType<PluginWorkspaceBannerProps>;
 }
 
 export type PluginTimelineTransformerContribution<

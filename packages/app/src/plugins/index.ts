@@ -10,3 +10,4 @@ export {
 } from "./buttons/view";
 export { PluginComposerPillItems, useHasPluginComposerPillItems } from "./composer-pill-items";
 export { PluginChatFooterItems, useInsidePluginChatFooter } from "./chat-footer-items";
+export { PluginWorkspaceBanners } from "./workspace-banners";

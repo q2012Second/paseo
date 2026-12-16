@@ -1038,6 +1038,43 @@ test("workspace layout example arranges wide panes and follows focused files", a
   });
 });
 
+test("a workspace banner shows once over one pane and over two, and not in focus mode", async ({
+  page,
+}) => {
+  test.setTimeout(120_000);
+  const example = await copyPluginExample("workspace-banners");
+  const workspace = await seedWorkspace({ repoPrefix: "workspace-banner-" });
+  const banner = page.getByText(`Build running for ${workspace.workspaceId}`).filter({
+    visible: true,
+  });
+  try {
+    await withInstalledPreparedPlugins(
+      [{ id: "workspace-banners", directory: example.directory }],
+      async () => {
+        await page.setViewportSize(LAYOUT_WIDE);
+        await gotoAppShell(page);
+        await gotoWorkspace(page, workspace.workspaceId);
+        await approveClientPluginsInUi(page, ["workspace-banners"]);
+        await runCommand(page, "Toggle build status");
+        await expect(mainPanes(page)).toHaveCount(1);
+        await expect(banner).toHaveCount(1);
+
+        await runWorkspaceActionFromCommandCenter(page, "Split pane right");
+        await expect(mainPanes(page)).toHaveCount(2);
+        await expect(banner).toHaveCount(1);
+
+        await runWorkspaceActionFromCommandCenter(page, "Toggle focus mode");
+        await expect(banner).toHaveCount(0);
+        await page.getByRole("button", { name: "Exit focus mode" }).click();
+        await expect(banner).toHaveCount(1);
+      },
+    );
+  } finally {
+    await workspace.cleanup();
+    await example.cleanup();
+  }
+});
+
 test("workspace layout example opens over a phone's chat", async ({ page }) => {
   test.setTimeout(180_000);
   await withLayoutExample(promptMentioning(FILE_LINK), async ({ agentId, workspaceId }) => {

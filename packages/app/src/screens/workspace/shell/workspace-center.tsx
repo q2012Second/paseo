@@ -2,6 +2,7 @@ import { useCallback, useMemo, type ReactNode } from "react";
 import { supportsStreamTopOverlay } from "@/agent-stream/top-overlay";
 import { useComposerTabFullscreen } from "@/composer/editing-session";
 import { useIsCompactFormFactor } from "@/constants/layout";
+import { PluginWorkspaceBanners } from "@/plugins";
 import type { WorkspaceCompactHeaderTabs } from "@/screens/workspace/adaptive-workspace-chrome";
 import { rendersSplitPanes, WorkspaceBody } from "@/screens/workspace/body";
 import type { useWorkspaceExplorerControls } from "@/screens/workspace/explorer-sidebar";
@@ -104,16 +105,25 @@ export function WorkspaceCenter({
 
   const renderMainHeader = useCallback(
     () => (
-      <WorkspaceHeader
-        fields={headerFields}
-        activeTab={activeTabDescriptor}
-        liveTerminalIds={liveTerminalIds}
-        explorerAction={explorerControls.headerAction}
-        showWorkspaceSetup={showWorkspaceSetup}
-        onOpenSetupTab={openSetupTab}
-      />
+      <>
+        <WorkspaceHeader
+          fields={headerFields}
+          activeTab={activeTabDescriptor}
+          liveTerminalIds={liveTerminalIds}
+          explorerAction={explorerControls.headerAction}
+          showWorkspaceSetup={showWorkspaceSetup}
+          onOpenSetupTab={openSetupTab}
+        />
+        {/* Focus mode hides the header, so it hides the banners too. */}
+        {desktopFocusModeEnabled ? null : (
+          <PluginWorkspaceBanners serverId={serverId} workspaceId={workspaceId} />
+        )}
+      </>
     ),
     [
+      desktopFocusModeEnabled,
+      serverId,
+      workspaceId,
       headerFields,
       activeTabDescriptor,
       liveTerminalIds,
