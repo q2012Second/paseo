@@ -864,9 +864,14 @@ export function createWorkerTerminalManager(
       return sessions;
     },
 
-    async createTerminal(
-      options: WorkerCreateTerminalOptions & { workspaceId: string },
-    ): Promise<TerminalSession> {
+    async createTerminal({
+      // The daemon owns the background mark; the worker protocol has no such field.
+      background: _background,
+      ...options
+    }: WorkerCreateTerminalOptions & {
+      workspaceId: string;
+      background?: boolean;
+    }): Promise<TerminalSession> {
       const terminalId = options.id ?? createTerminalId();
       // Refused here, not only in the worker: a worker that outlived an older daemon overwrites.
       if (recordsById.has(terminalId) || pendingCreationsById.has(terminalId)) {

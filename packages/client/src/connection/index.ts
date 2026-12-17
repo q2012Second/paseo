@@ -165,6 +165,7 @@ export const DEFAULT_CLIENT_CAPABILITIES = {
   [CLIENT_CAPS.workspaceSetupObservation]: true,
   [CLIENT_CAPS.pluginBinaryPayloads]: true,
   [CLIENT_CAPS.backgroundAgents]: true,
+  [CLIENT_CAPS.backgroundTerminals]: true,
   [CLIENT_CAPS.explicitEventSubscriptions]: true,
   [CLIENT_CAPS.workspaceWaitingStatus]: true,
   // A client sends the password it was given on every connection.

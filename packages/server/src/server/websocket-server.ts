@@ -1458,6 +1458,10 @@ export class VoiceAssistantWebSocketServer {
     this.terminalManager = params.terminalManager ?? null;
     if (this.terminalManager) {
       this.unsubscribeTerminalActivity = this.terminalManager.subscribeTerminalActivity((event) => {
+        // A background terminal is a helper the user does not watch, like a background agent.
+        if (this.terminalManager?.isBackgroundTerminal?.(event.terminalId)) {
+          return;
+        }
         const reason = resolveTerminalAttentionReason({
           attentionReason: event.activity?.attentionReason,
           previousState: event.previous?.state ?? null,
@@ -3710,6 +3714,8 @@ export class VoiceAssistantWebSocketServer {
         backgroundWorkspaces: true,
         // COMPAT(backgroundAgents): added in v0.15.0; remove gate after 2027-05-03.
         backgroundAgents: true,
+        // COMPAT(backgroundTerminals): added in v0.24.0, remove gate after 2027-06-17.
+        backgroundTerminals: true,
         workspaceBaseBranch: true,
         // COMPAT(checkoutWorktreeList): added after v0.16.2, remove gate after 2027-11-19.
         checkoutWorktreeList: true,

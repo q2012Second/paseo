@@ -27,6 +27,7 @@ Cross-cutting invariants for agent state, recovery, residency, parentage, settle
 `background` (`agent.background || workspace.background`) is fixed at creation and controls discovery only. Background agents remain ordinary durable agents for history, hooks, parentage, notifications, archive, and recovery.
 
 - **Capability gating:** Sources without `background_agents` receive workspace-only visibility on inclusive reads (older apps auto-open a tab per root agent and would spam tabs per helper run).
+- **Background terminals:** A terminal created with `background` raises no attention and adds nothing to its workspace status. Sources without `background_terminals` never receive one, because older apps tab every listed terminal. The daemon owns the mark; the terminal worker never sees it.
 - **Canonical collections:** Sequenced directories keep complete collections; filtered reads must never replace them. Inclusive and default observations use separate cursor scopes.
 
 ### Private daemon helpers

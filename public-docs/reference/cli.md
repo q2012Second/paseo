@@ -329,7 +329,7 @@ paseo script stop web
 :::
 
 :::entry[`paseo terminal <ls|create|kill|capture|send-keys>` — Manage workspace terminals {#paseo-terminal}]
-Creates, lists, reads, drives, and kills workspace-scoped PTY terminals.
+Creates, lists, reads, drives, and kills workspace-scoped PTY terminals. Create and list results include `id`, `name`, `cwd`, `workspaceId`, and `background`.
 
 | Subcommand                                         | Flags and behavior                                                                                                                                                                    |
 | -------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

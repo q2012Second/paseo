@@ -3975,6 +3975,9 @@ export const CreateTerminalRequestSchema = z.object({
       cols: z.number().int().positive(),
     })
     .optional(),
+  // Keeps the terminal out of discovery: no auto tab, listed only to sources with
+  // `background_terminals`. Exact-id operations still reach it.
+  background: z.boolean().optional(),
   requestId: z.string(),
 });
 
@@ -4816,6 +4819,8 @@ export const ServerInfoStatusPayloadSchema = z
         backgroundWorkspaces: z.boolean().optional(),
         // COMPAT(backgroundAgents): added in v0.15.0; remove gate after 2027-05-03.
         backgroundAgents: z.boolean().optional(),
+        // COMPAT(backgroundTerminals): added in v0.24.0, remove gate after 2027-06-17.
+        backgroundTerminals: z.boolean().optional(),
         providersSnapshot: z.boolean().optional(),
         connectedHosts: z.boolean().optional(),
         hostMultiplexing: z.boolean().optional(),
@@ -8463,6 +8468,7 @@ export const ListCommandsResponseSchema = z.object({
 const TerminalInfoSchema = z.object({
   createdAt: z.string().nullable().optional(),
   isScript: z.boolean().optional(),
+  background: z.boolean().optional(),
   id: z.string(),
   name: z.string(),
   cwd: z.string(),
@@ -9961,6 +9967,7 @@ export const WSHelloMessageSchema = z.object({
       [CLIENT_CAPS.backgroundAgents]: z.boolean().optional(),
       [CLIENT_CAPS.projectlessWorkspaces]: z.boolean().optional(),
       [CLIENT_CAPS.workspaceArchiveWarnings]: z.boolean().optional(),
+      [CLIENT_CAPS.backgroundTerminals]: z.boolean().optional(),
       [CLIENT_CAPS.browserHost]: BrowserAutomationHostCapabilitySchema.optional(),
       // COMPAT(frameCodecs): added in v0.20.0, keep optional while older clients omit frame codecs.
       [CLIENT_CAPS.frameCodecs]: z.array(z.string().min(1)).optional(),

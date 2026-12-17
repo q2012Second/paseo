@@ -1903,7 +1903,8 @@ function createToolCatalog(
         const terminalsByDirectory = await Promise.all(
           directories.map((cwd) => terminalManager.getTerminals(cwd)),
         );
-        return terminalsByDirectory.flat().map((session) => {
+        return terminalsByDirectory.flat().flatMap((session) => {
+          if (terminalManager.isBackgroundTerminal?.(session.id)) return [];
           const item: {
             cwd: string;
             workspaceId?: string;
@@ -1915,7 +1916,7 @@ function createToolCatalog(
           if (session.workspaceId) {
             item.workspaceId = session.workspaceId;
           }
-          return item;
+          return [item];
         });
       },
       isProviderVisibleToClient: () => true,

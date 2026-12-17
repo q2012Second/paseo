@@ -9,6 +9,7 @@ Un-encodable persistence, downgrade, caching, and priority-lane invariants acros
 - **`projectKey`:** Persisted cross-host equivalence metadata. Consumers never derive it from live Git.
 - **`cwd` vs `worktreeRoot`:** Intentionally differ for subprojects inside a worktree. Archive runs lifecycle teardown from `cwd` and removes `worktreeRoot` only after its last active reference disappears.
 - **Memory caching:** Only unarchived agents and active workspaces stay cached in memory (long-lived hosts carry roughly 100 archived rows per active row). Queries that include archived records must use SQLite indexes; never load the whole table.
+- **Background terminals:** Terminals outlive the daemon, so `background-terminals.json` keeps the ids of live background ones. A terminal worker that does not answer at startup loses its ids: its background terminals get tabs once a later daemon adopts it.
 
 ## Daemon database
 

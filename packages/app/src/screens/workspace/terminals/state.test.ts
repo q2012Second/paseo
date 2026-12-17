@@ -32,6 +32,17 @@ describe("workspace terminal state", () => {
     ).toEqual(["terminal-1"]);
   });
 
+  it("leaves background terminals out of the standalone terminals", () => {
+    const terminals = [
+      listedTerminal("user-terminal"),
+      { ...listedTerminal("run-terminal"), background: true },
+    ];
+
+    expect(collectStandaloneTerminalIds({ terminals, scriptTerminalIds: new Set() })).toEqual([
+      "user-terminal",
+    ]);
+  });
+
   it("updates terminal cache entries for created and closed terminals", () => {
     const current: ListTerminalsPayload = {
       cwd: "/repo",

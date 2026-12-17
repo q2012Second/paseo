@@ -32,6 +32,7 @@ try {
     name: "Feature",
     cwd: ctx.workDir,
     workspaceId: second.id,
+    background: false,
   });
   assert.deepEqual(await cli(["terminal", "ls", "--workspace", second.id]), [feature]);
   assert.deepEqual(await cli(["terminal", "ls", "--cwd", ctx.workDir]), [main, feature]);
@@ -106,7 +107,13 @@ try {
   assert.equal(workspaces.length, 11);
   const { workspaceId, cwd } = workspaces[10];
   const created = await cli(["terminal", "create", "--workspace", workspaceId, "--name", "Older"]);
-  assert.deepEqual(created, { id: created.id, name: "Older", workspaceId, cwd });
+  assert.deepEqual(created, {
+    id: created.id,
+    name: "Older",
+    workspaceId,
+    cwd,
+    background: false,
+  });
   await cli(["terminal", "kill", created.id]);
 
   const nested = join(ctx.workDir, "nested");

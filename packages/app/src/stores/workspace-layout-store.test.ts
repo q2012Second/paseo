@@ -27,6 +27,10 @@ import { workspaceRef } from "@/workspace/ref";
 import { defaultChangesState, type ChangesState } from "@/panels/changes/state";
 import { defaultFileState, type FileState } from "@/panels/file/state";
 import {
+  collectStandaloneTerminalIds,
+  type ListTerminalsPayload,
+} from "@/screens/workspace/terminals/state";
+import {
   canDismissPaneInLayout,
   collectAllPanes,
   collectAllTabs,
@@ -280,6 +284,21 @@ function contentTabs(tabs: WorkspaceTab[]): WorkspaceTab[] {
       tab.target.kind !== "files" &&
       tab.target.kind !== "changes_tree",
   );
+}
+
+function listedTerminalsSnapshot(terminals: ListTerminalsPayload["terminals"]) {
+  return {
+    agentsHydrated: true,
+    terminalsHydrated: true,
+    activeAgentIds: [],
+    autoOpenAgentIds: [],
+    knownTerminalIds: terminals.map((terminal) => terminal.id),
+    standaloneTerminalIds: collectStandaloneTerminalIds({
+      terminals,
+      scriptTerminalIds: new Set(),
+    }),
+    hasActivePendingDraftCreate: false,
+  };
 }
 
 function expectGroup(node: SplitNode): Extract<SplitNode, { kind: "group" }> {
@@ -4494,6 +4513,45 @@ describe("workspace-layout-store actions", () => {
     expect(contentTabs(workspaceLayoutStore.getState().getWorkspaceTabs(workspaceKey))).toEqual([]);
   });
 
+  it("reconcileTabs auto-opens user terminals but not background terminals", () => {
+    const workspaceKey = createWorkspaceKey();
+
+    workspaceLayoutStore.getState().reconcileTabs(
+      workspaceKey,
+      listedTerminalsSnapshot([
+        { id: "term-user", name: "zsh" },
+        { id: "term-run", name: "run", background: true },
+      ]),
+    );
+
+    expect(
+      contentTabs(workspaceLayoutStore.getState().getWorkspaceTabs(workspaceKey)).map(
+        (tab) => tab.tabId,
+      ),
+    ).toEqual(["terminal_term-user"]);
+  });
+
+  it("reconcileTabs keeps an opened background terminal tab until the terminal leaves the list", () => {
+    const workspaceKey = createWorkspaceKey();
+    const store = workspaceLayoutStore.getState();
+    const runTerminal = { id: "term-run", name: "run", background: true };
+    store.openTab({
+      workspaceKey,
+      target: { kind: "terminal", terminalId: "term-run" },
+      intent: "reveal",
+    });
+
+    store.reconcileTabs(workspaceKey, listedTerminalsSnapshot([runTerminal]));
+    expect(
+      contentTabs(workspaceLayoutStore.getState().getWorkspaceTabs(workspaceKey)).map(
+        (tab) => tab.tabId,
+      ),
+    ).toEqual(["terminal_term-run"]);
+
+    store.reconcileTabs(workspaceKey, listedTerminalsSnapshot([]));
+    expect(contentTabs(workspaceLayoutStore.getState().getWorkspaceTabs(workspaceKey))).toEqual([]);
+  });
+
   it("explicitly opening an agent tab clears hidden intent", () => {
     const workspaceKey = createWorkspaceKey();
     const store = workspaceLayoutStore.getState();
@@ -5783,6 +5841,23 @@ describe("compact workspace sheet", () => {
 
     store.getState().reconcileTabs(workspaceKey, { ...snapshot, agentsHydrated: true });
     expect(topSheet(store)).toBeUndefined();
+  });
+
+  it("auto-opens user terminals but not background terminals", () => {
+    const store = createCompactStore();
+
+    store.getState().reconcileTabs(
+      workspaceKey,
+      listedTerminalsSnapshot([
+        { id: "term-1", name: "zsh" },
+        { id: "term-user", name: "zsh" },
+        { id: "term-run", name: "run", background: true },
+      ]),
+    );
+
+    expect(
+      contentTabs(store.getState().getWorkspaceTabs(workspaceKey)).map((tab) => tab.tabId),
+    ).toEqual(["terminal_term-1", "terminal_term-user"]);
   });
 
   it("drops a departed agent's sheet from the middle of the stack", () => {
