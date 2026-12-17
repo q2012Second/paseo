@@ -521,6 +521,20 @@ it.each([
   });
 });
 
+it("recognizes bare image and pdf names in prose", async () => {
+  const prepared = prepareMarkdownSource("see shot.png and a.pdf on example.com", "/repo");
+  const tree = recognizeTextLinks(
+    await parseMarkdown(prepared.render(), { latexMath: false }),
+    prepared.linkRecognition.text,
+    prepared.linkRecognition.inlineCode,
+  );
+  const parts = tree.children?.[0]?.children ?? [];
+  expect(parts.filter((node) => node.type === "Link").map((node) => node.attributes?.url)).toEqual([
+    "shot.png",
+    "a.pdf",
+  ]);
+});
+
 describe("bare URL sentence punctuation", () => {
   it.each([".", ",", ";", ":", "!", "?", ")", ").", "...", "?!"])(
     "leaves %s outside the link and preserves the rendered sentence",

@@ -1,5 +1,6 @@
 import { revealWorkspaceTab } from "./navigation";
-import type { OpenInSidePanePreferences } from "@/hooks/use-settings";
+import type { WebLinkPressOptions } from "@/assistant-file-links/web-link";
+import type { ChatFileOpenLocation, OpenInSidePanePreferences } from "@/hooks/use-settings";
 import {
   collectAllTabs,
   collectAllPanes,
@@ -96,6 +97,52 @@ export function openPreferredWorkspaceTarget(
     location: input.preferences[input.source] ? "side" : "main",
     parentTabId: input.parentTabId,
   });
+}
+
+/**
+ * Where a press on a chat file opens. Command (Mac) or Ctrl flips between the card and the main
+ * panel, so either is one press away whatever the setting.
+ */
+export function resolveChatFileOpenLocation(input: {
+  setting: ChatFileOpenLocation;
+  invert: boolean;
+}): ChatFileOpenLocation {
+  if (!input.invert) return input.setting;
+  return input.setting === "card" ? "main" : "card";
+}
+
+/**
+ * Where a plain press on a chat file opens: `preferred` on compact layouts, which already show a
+ * file in a sheet and ignore the desktop setting, else the setting with Command or Ctrl applied.
+ */
+export function resolveChatFileOpenRoute(input: {
+  isMobile: boolean;
+  setting: ChatFileOpenLocation;
+  press: WebLinkPressOptions | undefined;
+}): ChatFileOpenLocation | "preferred" {
+  if (input.isMobile) return "preferred";
+  return resolveChatFileOpenLocation({
+    setting: input.setting,
+    invert: input.press?.invertWebLinkTarget === true,
+  });
+}
+
+/**
+ * Shows the target in a card over the workspace (a sheet on compact layouts). A target already
+ * open as a tab is revealed there instead.
+ */
+export function openWorkspaceTargetAsCard(input: OpenWorkspaceTargetInput): string | null {
+  if (!input.workspaceKey) return null;
+  return revealWorkspaceTab(
+    input.workspaceKey,
+    useWorkspaceLayoutStore.getState().openTab({
+      workspaceKey: input.workspaceKey,
+      target: input.target,
+      intent: "reveal",
+      asSheet: true,
+      parentTabId: input.parentTabId ?? undefined,
+    }),
+  );
 }
 
 /** Opens an implicit target at the user's preferred main or side location. */

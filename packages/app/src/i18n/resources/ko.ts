@@ -756,6 +756,8 @@ export const ko: TranslationResources = {
     },
     sheet: {
       openAsTab: "탭으로 열기",
+      copyContent: "파일 내용 복사",
+      contentCopiedLabel: "파일 내용",
     },
     tabs: {
       loading: "불러오는 중...",
@@ -2782,6 +2784,7 @@ export const ko: TranslationResources = {
           main: "메인 패널",
           side: "사이드 패널",
           explorer: "탐색기 사이드바",
+          card: "카드",
         },
         sources: {
           explorerFiles: {
@@ -2795,6 +2798,7 @@ export const ko: TranslationResources = {
           chatFiles: {
             label: "에이전트 채팅에서 파일을 클릭할 때",
             description: "파일 링크와 도구 호출 파일을 대화 옆에 엽니다",
+            hint: "카드: 채팅 위에 떠 있는 미리 보기입니다. Command 또는 Ctrl을 누른 채 클릭하면 다른 방식으로 엽니다.",
           },
           diffFiles: {
             label: "변경 사항에서 파일을 클릭할 때",

@@ -5104,6 +5104,104 @@ describe("compact workspace sheet", () => {
     expect(tabKinds(store)).toEqual(["terminal", "file"]);
   });
 
+  describe("on wide layouts when a caller asks for a sheet", () => {
+    function createWideStore() {
+      const store = createCompactStore();
+      store.getState().setLayoutMode("split-panes");
+      return store;
+    }
+
+    it("shows the file in a sheet that offers Open as tab and leaves the tab strip unchanged", () => {
+      const store = createWideStore();
+
+      const tabId = store
+        .getState()
+        .openTab({ workspaceKey, target: fileTarget, intent: "reveal", asSheet: true });
+
+      expect(topSheet(store)?.tab).toEqual({
+        tabId,
+        target: fileTarget,
+        createdAt: expect.any(Number),
+      });
+      expect(topSheet(store)?.policy).toEqual({ openAsTab: true });
+      expect(tabKinds(store)).toEqual(["terminal"]);
+    });
+
+    it("reveals a file that is already open as a tab instead of adding a sheet", () => {
+      const store = createWideStore();
+      const fileTabId = store
+        .getState()
+        .openTab({ workspaceKey, target: fileTarget, intent: "reveal" });
+      store.getState().openTab({
+        workspaceKey,
+        target: { kind: "terminal", terminalId: "term-1" },
+        intent: "reveal",
+      });
+
+      const tabId = store
+        .getState()
+        .openTab({ workspaceKey, target: fileTarget, intent: "reveal", asSheet: true });
+
+      expect(tabId).toBe(fileTabId);
+      expect(topSheet(store)).toBeUndefined();
+      const layout = store.getState().layoutByWorkspace[workspaceKey];
+      expect(findPaneContainingTab(layout.root, fileTabId ?? "")?.focusedTabId).toBe(fileTabId);
+    });
+
+    it("never shows a sheet for a background open", () => {
+      const store = createWideStore();
+
+      store
+        .getState()
+        .openTab({ workspaceKey, target: fileTarget, intent: "background", asSheet: true });
+
+      expect(store.getState().sheetsByWorkspace).toEqual({});
+      expect(tabKinds(store)).toEqual(["terminal", "file"]);
+    });
+
+    it("opens a panel that sheets do not host as a tab", () => {
+      const store = createWideStore();
+
+      store.getState().openTab({
+        workspaceKey,
+        target: { kind: "terminal", terminalId: "term-2" },
+        intent: "reveal",
+        asSheet: true,
+      });
+
+      expect(store.getState().sheetsByWorkspace).toEqual({});
+      expect(tabKinds(store)).toEqual(["terminal", "terminal"]);
+    });
+
+    it("moves the sheet tab into the focused pane with the same tab id", () => {
+      const store = createWideStore();
+      const sheetTabId = store
+        .getState()
+        .openTab({ workspaceKey, target: fileTarget, intent: "reveal", asSheet: true });
+
+      const tabId = store.getState().openTabInFront(workspaceKey, requireTopSheet(store));
+
+      expect(tabId).toBe(sheetTabId);
+      expect(topSheet(store)).toBeUndefined();
+      const layout = store.getState().layoutByWorkspace[workspaceKey];
+      const pane = findPaneContainingTab(layout.root, sheetTabId ?? "");
+      expect(pane?.id).toBe(layout.focusedPaneId);
+      expect(pane?.focusedTabId).toBe(sheetTabId);
+    });
+
+    it("keeps the sheet when split panes give way to a single pane", () => {
+      const store = createWideStore();
+      const sheetTabId = store
+        .getState()
+        .openTab({ workspaceKey, target: fileTarget, intent: "reveal", asSheet: true });
+
+      store.getState().setLayoutMode("single-pane");
+
+      expect(topSheet(store)?.tab.tabId).toBe(sheetTabId);
+      expect(tabKinds(store)).toEqual(["terminal"]);
+    });
+  });
+
   it("keeps every stacked sheet as a tab when the layout widens, focusing the top one", () => {
     const store = createCompactStore();
     store.getState().openTab({ workspaceKey, target: fileTarget, intent: "reveal" });

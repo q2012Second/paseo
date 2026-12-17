@@ -9,6 +9,7 @@ import {
   createInlinePathOpener,
   type AssistantFileLinkResolverProviderProps,
   type InlinePathTarget,
+  type WebLinkPressOptions,
 } from "@/assistant-file-links";
 import { useFileExplorerActions } from "@/hooks/use-file-explorer-actions";
 import { useWorkspaceFileActions } from "@/workspace/file-actions";
@@ -86,7 +87,10 @@ import {
 import {
   openPreferredWorkspacePreview,
   openPreferredWorkspaceTarget,
+  openWorkspaceTargetAsCard,
+  openWorkspaceTargetAtLocation,
   openWorkspaceTargetBeside,
+  resolveChatFileOpenRoute,
 } from "@/workspace-tabs/open-beside";
 import { openWorkspacePullRequest } from "@/workspace-tabs/open-supporting-view";
 import { traceInstant } from "@/performance/native-trace";
@@ -192,6 +196,7 @@ import {
 import { useMountedTabSet } from "@/screens/workspace/use-mounted-tab-set";
 import { ensurePanelsRegistered } from "@/panels/register-panels";
 import { SheetPaneHostProvider, type SheetPaneHost } from "@/screens/workspace/sheet-pane";
+import { SheetCards } from "@/screens/workspace/sheet-cards";
 import { SheetTabs } from "@/screens/workspace/sheet-tabs";
 import type { PaneHost } from "@/panels/panel-manifest";
 import { WorkspaceFocusProvider } from "@/workspace/focus";
@@ -1453,6 +1458,7 @@ function WorkspaceScreenContent({
     [openTab],
   );
   const openInSidePane = useSettings((settings) => settings.openInSidePane);
+  const chatFileOpenLocation = useSettings((settings) => settings.chatFileOpenLocation);
   const pullRequestOpenLocation = useSettings((settings) => settings.pullRequestOpenLocation);
   const workspaceHeaderItems = useSettings((settings) => settings.workspaceHeaderItems);
   const selectWorkspaceTabInPane = useWorkspaceLayoutStore((state) => state.selectTabInPane);
@@ -1792,7 +1798,11 @@ function WorkspaceScreenContent({
   );
 
   const handleOpenPreferredAssistantFile = useCallback(
-    (input: { location: WorkspaceFileLocation; parentTabId?: string | null }) => {
+    (input: {
+      location: WorkspaceFileLocation;
+      parentTabId?: string | null;
+      press?: WebLinkPressOptions;
+    }) => {
       const location = normalizeWorkspaceFileLocation(input.location);
       if (!location) {
         return;
@@ -1800,16 +1810,35 @@ function WorkspaceScreenContent({
       if (!persistenceKey) {
         return;
       }
-
-      openPreferredWorkspaceTarget({
-        workspaceKey: persistenceKey,
-        target: createWorkspaceFileTabTarget(location),
-        source: "chatFiles",
-        preferences: openInSidePane,
+      const workspaceKey = persistenceKey;
+      const target = createWorkspaceFileTabTarget(location);
+      const route = resolveChatFileOpenRoute({
+        isMobile,
+        setting: chatFileOpenLocation,
+        press: input.press,
+      });
+      if (route === "preferred") {
+        openPreferredWorkspaceTarget({
+          workspaceKey,
+          target,
+          source: "chatFiles",
+          preferences: openInSidePane,
+          parentTabId: input.parentTabId,
+        });
+        return;
+      }
+      if (route === "card") {
+        openWorkspaceTargetAsCard({ workspaceKey, target, parentTabId: input.parentTabId });
+        return;
+      }
+      openWorkspaceTargetAtLocation({
+        workspaceKey,
+        target,
+        location: route,
         parentTabId: input.parentTabId,
       });
     },
-    [openInSidePane, persistenceKey],
+    [chatFileOpenLocation, isMobile, openInSidePane, persistenceKey],
   );
 
   const handleOpenWorkspaceFileFromPane = useStableEvent(function handleOpenWorkspaceFileFromPane({
@@ -1840,6 +1869,7 @@ function WorkspaceScreenContent({
       handleOpenPreferredAssistantFile({
         location: request.location,
         parentTabId,
+        press: request.press,
       });
       return;
     }
@@ -3449,11 +3479,16 @@ function WorkspaceScreenContent({
     centerChrome.tabRailWidth,
   ]);
   const compactSheets = useMemo(
-    () => (isMobile ? <SheetTabs onCloseTab={handleCloseTabById} /> : null),
+    () =>
+      isMobile ? (
+        <SheetTabs onCloseTab={handleCloseTabById} />
+      ) : (
+        <SheetCards onCloseTab={handleCloseTabById} />
+      ),
     [isMobile, handleCloseTabById],
   );
 
-  // Compact sheets escape to the app overlay host, above both sidebars.
+  // Sheets and cards escape to the app overlay host, above both sidebars.
   const workspaceCenterColumn = (
     <WorkspaceCenterColumn
       corners={centerColumnChromeState.corners}
@@ -3542,9 +3577,15 @@ function WorkspaceScreenContent({
     workspaceId: normalizedWorkspaceId,
     workspaceRoot: workspaceDirectory,
   });
-  const openMarkdownFile = useStableEvent((location: WorkspaceFileLocation) => {
-    handleOpenPreferredAssistantFile({ location, parentTabId: activeTabId });
-  });
+  const openMarkdownFile = useStableEvent(
+    (
+      location: WorkspaceFileLocation,
+      _disposition: OpenFileDisposition,
+      press?: WebLinkPressOptions,
+    ) => {
+      handleOpenPreferredAssistantFile({ location, parentTabId: activeTabId, press });
+    },
+  );
   const openMarkdownDirectory = useStableEvent((directoryPath: string) => {
     void revealDirectory(directoryPath);
     openExplorerSidebarView({
@@ -3576,8 +3617,8 @@ function WorkspaceScreenContent({
     return () => markdownPathOpener.cancel();
   }, [markdownPathOpener, isRouteFocused, activeTabId]);
   const openMarkdownPath = useStableEvent(
-    (target: InlinePathTarget, disposition: OpenFileDisposition) => {
-      if (isRouteFocused) void markdownPathOpener.open(target, disposition);
+    (target: InlinePathTarget, disposition: OpenFileDisposition, press?: WebLinkPressOptions) => {
+      if (isRouteFocused) void markdownPathOpener.open(target, disposition, press);
     },
   );
 

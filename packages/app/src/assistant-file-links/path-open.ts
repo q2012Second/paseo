@@ -7,6 +7,7 @@ import {
 import { resolveFilePreviewReadTarget } from "@/file-explorer/preview-target";
 import { isAbsolutePath } from "@/utils/path";
 import { resolveMissingNestedRelativeFile, type GetDirectorySuggestions } from "./resolver";
+import type { WebLinkPressOptions } from "./web-link";
 
 interface PathOpenInput {
   file?: string;
@@ -106,13 +107,21 @@ export function createInlinePathOpener(input: {
     getDirectorySuggestions: GetDirectorySuggestions;
   } | null;
   resolveRelativeFiles?: boolean;
-  openFile: (location: WorkspaceFileLocation, disposition: OpenFileDisposition) => void;
+  openFile: (
+    location: WorkspaceFileLocation,
+    disposition: OpenFileDisposition,
+    press?: WebLinkPressOptions,
+  ) => void;
   openDirectory: (path: string) => void;
   openOutsideDirectory: (path: string) => void;
 }) {
   let generation = 0;
   return {
-    async open(target: InlinePathTarget, disposition: OpenFileDisposition) {
+    async open(
+      target: InlinePathTarget,
+      disposition: OpenFileDisposition,
+      press?: WebLinkPressOptions,
+    ) {
       const ownGeneration = ++generation;
       const destination = await resolveInlinePathDestination({
         target,
@@ -126,7 +135,7 @@ export function createInlinePathOpener(input: {
       } else if (destination.kind === "outsideDirectory") {
         input.openOutsideDirectory(destination.path);
       } else {
-        input.openFile(destination.location, disposition);
+        input.openFile(destination.location, disposition, press);
       }
     },
     cancel() {

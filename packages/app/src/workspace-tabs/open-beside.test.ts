@@ -19,7 +19,10 @@ import {
 import {
   openPreferredWorkspacePreview,
   openPreferredWorkspaceTarget,
+  openWorkspaceTargetAsCard,
   openWorkspaceTargetBeside,
+  resolveChatFileOpenLocation,
+  resolveChatFileOpenRoute,
 } from "@/workspace-tabs/open-beside";
 
 const WORKSPACE_KEY = "server-1:workspace-1";
@@ -125,6 +128,89 @@ describe("previews under a sheet with unsaved work", () => {
     ]);
     const root = state.layoutByWorkspace[WORKSPACE_KEY].root;
     expect(findPaneById(root, "main")?.tabIds).toHaveLength(1);
+  });
+});
+
+describe("resolveChatFileOpenLocation", () => {
+  it.each([
+    ["main", false, "main"],
+    ["side", false, "side"],
+    ["card", false, "card"],
+    ["main", true, "card"],
+    ["side", true, "card"],
+    ["card", true, "main"],
+  ] as const)("opens %s with Command or Ctrl %s in %s", (setting, invert, expected) => {
+    expect(resolveChatFileOpenLocation({ setting, invert })).toBe(expected);
+  });
+});
+
+describe("resolveChatFileOpenRoute", () => {
+  const plain = { invertWebLinkTarget: false };
+  const inverted = { invertWebLinkTarget: true };
+
+  it.each([
+    [false, "main", undefined, "main"],
+    [false, "main", plain, "main"],
+    [false, "main", inverted, "card"],
+    [false, "side", plain, "side"],
+    [false, "side", inverted, "card"],
+    [false, "card", plain, "card"],
+    [false, "card", inverted, "main"],
+    [true, "card", plain, "preferred"],
+    [true, "card", inverted, "preferred"],
+    [true, "main", inverted, "preferred"],
+    [true, "side", undefined, "preferred"],
+  ] as const)(
+    "on a compact layout %s, opens %s with press %j at %s",
+    (isMobile, setting, press, expected) => {
+      expect(resolveChatFileOpenRoute({ isMobile, setting, press })).toBe(expected);
+    },
+  );
+});
+
+describe("openWorkspaceTargetAsCard", () => {
+  const fileTarget = { kind: "file" as const, path: "src/card.ts" };
+
+  function mainPaneTabIds(): readonly string[] {
+    const root = useWorkspaceLayoutStore.getState().layoutByWorkspace[WORKSPACE_KEY].root;
+    return findPaneById(root, "main")?.tabIds ?? [];
+  }
+
+  it("shows the file in a card on split panes without adding a tab", () => {
+    useWorkspaceLayoutStore.getState().openTab({
+      workspaceKey: WORKSPACE_KEY,
+      target: { kind: "terminal", terminalId: "term-1" },
+      intent: "reveal",
+    });
+    const before = mainPaneTabIds();
+
+    const tabId = openWorkspaceTargetAsCard({ workspaceKey: WORKSPACE_KEY, target: fileTarget });
+
+    const sheet = useWorkspaceLayoutStore.getState().sheetsByWorkspace[WORKSPACE_KEY]?.at(-1);
+    expect(sheet?.tab).toMatchObject({ tabId, target: fileTarget });
+    expect(mainPaneTabIds()).toEqual(before);
+  });
+
+  it("reveals the file's tab when it is already open", () => {
+    const store = useWorkspaceLayoutStore.getState();
+    const fileTabId = store.openTab({
+      workspaceKey: WORKSPACE_KEY,
+      target: fileTarget,
+      intent: "reveal",
+    });
+    store.openTab({
+      workspaceKey: WORKSPACE_KEY,
+      target: { kind: "terminal", terminalId: "term-1" },
+      intent: "reveal",
+    });
+
+    const tabId = openWorkspaceTargetAsCard({ workspaceKey: WORKSPACE_KEY, target: fileTarget });
+
+    expect(tabId).toBe(fileTabId);
+    const state = useWorkspaceLayoutStore.getState();
+    expect(state.sheetsByWorkspace[WORKSPACE_KEY]).toBeUndefined();
+    const root = state.layoutByWorkspace[WORKSPACE_KEY].root;
+    expect(findPaneById(root, "main")?.focusedTabId).toBe(fileTabId);
   });
 });
 

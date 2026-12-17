@@ -7,7 +7,7 @@ contracts.
 | ---------------- | ---------------------------- | ------------------------------------------ |
 | Explorer sidebar | Files and Changes navigation | Cmd+E shows or hides the dedicated dock    |
 | Side pane        | Ordinary workspace content   | Created and closed like any workspace pane |
-| Sheets           | Compact look-ups             | One tab each, on the app-wide sheet stack  |
+| Sheets           | Look-ups over the workspace  | One tab each, on the app-wide sheet stack  |
 
 ## Panel host contract
 
@@ -41,9 +41,20 @@ ordinary `WorkspaceTab` (`SheetTab` in the store) and is an `IsolatedBottomSheet
 other sheet in the app, so it sits on the one app-wide stack: a sheet opened from any sheet lands on
 top of it, and closing the top sheet (drag, Close, backdrop, or Android Back) uncovers the one below.
 
+A caller may ask for a sheet on a wide layout too, with `asSheet` on `openTab`; a chat file link
+does when its open location is Card. The panel must still declare `compactSheet`, and a target
+already open as a tab is revealed there instead. A wide sheet always offers Open as tab, since a
+wide layout always has a pane for it. `sheet-cards.tsx` draws only the top sheet, as a centered
+card over the workspace (an `AdaptiveModalSheet` dialog), because cards stacked on a wide screen
+would only hide each other; the ones below stay in the store and show again when the top one
+closes. Escape and the backdrop run the same guarded close as Close. Escape closes the card also
+from the source editor, because the dialog takes Escape before the editor does.
+
 Because that stack is app-wide and hidden workspace screens stay mounted, a sheet is not presented
 until its workspace has been on screen. A target opened in a workspace before the user gets there
-waits in the store and appears on arrival.
+waits in the store and appears on arrival. A card gets this from its own `visible`. Leaving its
+workspace only hides the card (`closeWhenPanelHides={false}`): its body stays mounted, like a pane
+tab in a hidden workspace, so a switch never closes it, asks to discard edits, or drops the buffer.
 
 A subagent chosen from the subagents list is the exception. It opens as a page of the list's own
 sheet and replaces the list in place: Back returns to the list, Close ends both, and Open parent
@@ -58,20 +69,24 @@ dismisses the sheets above it, since the tab would sit under them. The stack is 
 
 Both kinds render the same `SheetPane` (`packages/app/src/screens/workspace/sheet-pane/`): the
 header (icon, title, Back when there is a list to return to, Open as tab, Close), the pane, its
-bottom inset, and its focus. Only the container differs, a workspace sheet in `sheet-tabs.tsx` or a
-menu page in `sheet-pane/page.tsx`, so a fix to what a sheet shows lands in one place. The
-container owns Android Back; the pane never subscribes to it.
+bottom inset, and its focus. Only the container differs, a workspace sheet in `sheet-tabs.tsx`, a
+card in `sheet-cards.tsx`, or a menu page in `sheet-pane/page.tsx`, so a fix to what a sheet shows
+lands in one place. The container owns Android Back; the pane never subscribes to it.
 
 Sheets are modal and cover both compact sidebars as well as the workspace. The header drags the
 sheet through `SheetDragArea`, because the panel scrolls on its own and content panning would fight
-it. Its trailing rail holds icon buttons only (`SheetHeaderIconButton`): Open as tab is the
-full-screen glyph beside Close, so the title keeps its width. Compact sheets use the app overlay
-host: a workspace-local host sits behind the app-level left sidebar. The sheet pane bridge
-(`useSheetPaneBridge`) preserves existing editing sessions, caches, file-link resolution and
-supported navigation context without moving their providers. Keep this capability at the workspace
-boundary; new sheet callers must not assemble provider internals. Wide layouts retain local hosting
-and pane geometry. Both hosts forward the same Gorhom modal queue; neither creates another stack.
-See
+it. A card is no bottom sheet, so it passes `draggable={false}`: `SheetDragArea` calls Gorhom
+hooks that throw outside one, and the card pads no bottom inset. That header also gets Copy file
+content for a text file and, with split panes, Open to the side, which closes the card and opens
+the tab in the side pane. Its trailing rail holds icon buttons only (`SheetHeaderIconButton`):
+Open as tab is the full-screen glyph beside Close, so the title keeps its width.
+
+Compact sheets use the app overlay host: a workspace-local host sits behind the app-level left
+sidebar. The sheet pane bridge (`useSheetPaneBridge`) preserves existing editing sessions, caches,
+file-link resolution and supported navigation context without moving their providers. Keep this
+capability at the workspace boundary; new sheet callers must not assemble provider internals. Wide
+layouts retain local hosting and pane geometry. Both hosts forward the same Gorhom modal queue;
+neither creates another stack. See
 [floating-panels.md Gotcha 7](floating-panels.md#gotcha-7--a-sheet-cannot-read-context-from-its-call-site).
 
 A sheet holding unsaved work is never implicitly displaced; only its guarded close removes it.
@@ -174,8 +189,14 @@ new target and never yanks an existing tab out of a user-selected pane.
 ## Routing preferences
 
 Desktop **Settings → Chat & panes → Open location** has independent Main panel or On the side choices for
-Explorer Files, diffs, chat files, files opened from diffs, and subagents. They default to Main
+Explorer Files, diffs, files opened from diffs, and subagents. They default to Main
 panel. Mobile ignores them.
+
+Chat files have a third value, Card, which opens the file in a card over the chat (see
+[Sheets](#sheets)). The value lives in `chatFileOpenLocation`; the row also writes
+`openInSidePane.chatFiles`, the side toggle older clients read, and a missing value falls back to
+that toggle. Command- or Ctrl-click flips Card and Main panel: under Card it opens the main panel,
+under the other values it opens a card.
 
 Pull requests have a three-way open location: Main panel, On the side, or Explorer sidebar. Explorer
 sidebar is the default. Compact layouts always open pull requests in Explorer regardless of this

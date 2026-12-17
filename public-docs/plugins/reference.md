@@ -2696,13 +2696,14 @@ and `identity` key is open, Paseo focuses it where it is, updates its `params` i
 `tab.state`, and increments `revision`. `placement` only decides where a tab that is not open yet
 goes. To move an open tab, call `move`.
 
-| `placement`                              | Where the tab goes                                                                                                                                                                      |
-| ---------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `{ type: "focused" }`                    | The default: the focused pane, or the panel's first location if it is not allowed there.                                                                                                |
-| `{ type: "pane", paneId }`               | That pane.                                                                                                                                                                              |
-| `{ type: "beside" }`                     | The side pane. Paseo creates it on first use.                                                                                                                                           |
-| `{ type: "split", paneId, side, size? }` | A new pane on the `left`, `right`, `top`, or `bottom` of `paneId`. `size` is its share of the space `paneId` had, 0.1 to 0.9. Without `size`, the split is sized as one made in the UI. |
-| `{ type: "explorer" }`                   | The Explorer.                                                                                                                                                                           |
+| `placement`                              | Where the tab goes                                                                                                                                                                                                                                                                                                           |
+| ---------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `{ type: "focused" }`                    | The default: the focused pane, or the panel's first location if it is not allowed there.                                                                                                                                                                                                                                     |
+| `{ type: "pane", paneId }`               | That pane.                                                                                                                                                                                                                                                                                                                   |
+| `{ type: "beside" }`                     | The side pane. Paseo creates it on first use.                                                                                                                                                                                                                                                                                |
+| `{ type: "split", paneId, side, size? }` | A new pane on the `left`, `right`, `top`, or `bottom` of `paneId`. `size` is its share of the space `paneId` had, 0.1 to 0.9. Without `size`, the split is sized as one made in the UI.                                                                                                                                      |
+| `{ type: "explorer" }`                   | The Explorer.                                                                                                                                                                                                                                                                                                                |
+| `{ type: "card" }`                       | A floating card over the workspace, as a chat file link can open. Only `paseo/file` can open there. The tab's `paneId` is `null`. A file already open as a tab is revealed in its pane, and that pane's id comes back. With `intent: "background"` the file opens as a background tab. `move` cannot move a tab into a card. |
 
 | `intent`       | Effect                                                                                    |
 | -------------- | ----------------------------------------------------------------------------------------- |
@@ -2756,7 +2757,7 @@ Paseo's own panels use the `paseo` namespace:
 | `panes`         | Visible panes in reading order: `{ id, kind, tabIds, activeTabId }`. `kind` is `main` or `explorer`. The Explorer is listed while shown. |
 | `tabs`          | Every open tab, including tabs of a hidden Explorer: `{ id, paneId, panelId, params, locations, title, modified }`.                      |
 | `focusedPaneId` | The focused main pane. The Explorer never takes focus; read its `activeTabId` for what it shows.                                         |
-| `focusedTabId`  | The active tab of the focused pane, or the tab shown over the workspace on a phone.                                                      |
+| `focusedTabId`  | The active tab of the focused pane, or the tab shown over the workspace: a card, or a sheet on a phone.                                  |
 | `explorer`      | `{ visible }`.                                                                                                                           |
 
 For a workspace this client does not know, `get()` returns empty lists, `null` IDs, and a hidden
@@ -2784,7 +2785,7 @@ same code works on every layout without a check.
 On a phone:
 
 - A file, a subagent, or a child agent's chat opened into the main pane shows over the workspace.
-  Its `paneId` is `null`.
+  Its `paneId` is `null`. A `card` placement shows the same way.
 - The Explorer covers the screen. The app has one Explorer overlay and one agent list, over
   whichever workspace is on screen.
 

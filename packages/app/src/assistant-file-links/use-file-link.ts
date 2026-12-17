@@ -359,6 +359,7 @@ function openAssistantFileLink(input: {
       await dispatchFileTarget({
         target,
         disposition: input.disposition,
+        press: input.press,
         capturedServerId: capturedConfig.serverId,
         capturedWorkspaceRoot: capturedConfig.workspaceRoot,
         context: input.context,
@@ -433,6 +434,7 @@ async function dispatchResolvedLink(input: {
     await dispatchFileTarget({
       target: value.target,
       disposition: input.disposition,
+      press: input.press,
       capturedServerId: input.capturedServerId,
       capturedWorkspaceRoot: input.capturedWorkspaceRoot,
       context: input.context,
@@ -454,6 +456,7 @@ async function dispatchResolvedLink(input: {
 async function dispatchFileTarget(input: {
   target: InlinePathTarget;
   disposition: OpenFileDisposition;
+  press: WebLinkPressOptions;
   capturedServerId?: string;
   capturedWorkspaceRoot?: string;
   context: AssistantFileLinkResolverContextValue;
@@ -465,7 +468,7 @@ async function dispatchFileTarget(input: {
   ) {
     return;
   }
-  current.onOpenWorkspaceFile?.(input.target, input.disposition);
+  current.onOpenWorkspaceFile?.(input.target, input.disposition, input.press);
 }
 
 async function dispatchExternalUrl(input: {

@@ -755,6 +755,8 @@ export const ar: TranslationResources = {
     },
     sheet: {
       openAsTab: "فتح كعلامة تبويب",
+      copyContent: "نسخ محتوى الملف",
+      contentCopiedLabel: "محتوى الملف",
     },
     tabs: {
       loading: "تحميل...",
@@ -2800,8 +2802,16 @@ export const ar: TranslationResources = {
     layout: {
       openInSidePane: {
         ...en.settings.layout.openInSidePane,
+        destinations: {
+          ...en.settings.layout.openInSidePane.destinations,
+          card: "بطاقة",
+        },
         sources: {
           ...en.settings.layout.openInSidePane.sources,
+          chatFiles: {
+            ...en.settings.layout.openInSidePane.sources.chatFiles,
+            hint: "بطاقة: معاينة عائمة فوق المحادثة. اضغط مع الاستمرار على Command أو Ctrl لفتحه بالطريقة الأخرى.",
+          },
           webLinks: {
             label: "عند النقر على رابط ويب في محادثة أو ملف Markdown",
             hint: "العناوين المحلية والخاصة: localhost وهذه الشبكة وTailscale. اضغط مع الاستمرار على Command أو Ctrl لفتحه بالطريقة الأخرى.",

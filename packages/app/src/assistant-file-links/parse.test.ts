@@ -178,6 +178,18 @@ describe("classifyAssistantFileLink", () => {
     });
   });
 
+  it.each(["shot.png", "doc.pdf", "Pic.JPG", "anim.gif", "photo.jpeg", "logo.svg", "hero.webp"])(
+    "classifies the bare image or pdf name %s as a workspace candidate",
+    (name) => {
+      expect(
+        classifyAssistantFileLink(name, { workspaceRoot: "/Users/test/project" }),
+      ).toMatchObject({
+        kind: "ambiguousFileCandidate",
+        target: { path: `/Users/test/project/${name}` },
+      });
+    },
+  );
+
   it("does not classify normal bare domains as file candidates", () => {
     expect(
       classifyAssistantFileLink("google.com", {

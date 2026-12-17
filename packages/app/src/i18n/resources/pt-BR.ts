@@ -759,6 +759,8 @@ export const ptBR: TranslationResources = {
     },
     sheet: {
       openAsTab: "Abrir como aba",
+      copyContent: "Copiar o conteúdo do arquivo",
+      contentCopiedLabel: "Conteúdo do arquivo",
     },
     tabs: {
       loading: "Carregando...",
@@ -2789,8 +2791,16 @@ export const ptBR: TranslationResources = {
     layout: {
       openInSidePane: {
         ...en.settings.layout.openInSidePane,
+        destinations: {
+          ...en.settings.layout.openInSidePane.destinations,
+          card: "Cartão",
+        },
         sources: {
           ...en.settings.layout.openInSidePane.sources,
+          chatFiles: {
+            ...en.settings.layout.openInSidePane.sources.chatFiles,
+            hint: "Cartão: uma prévia flutuante sobre o chat. Segure Command ou Ctrl para abrir do outro jeito.",
+          },
           webLinks: {
             label: "Ao clicar em um link da web em um chat ou arquivo Markdown",
             hint: "Endereços locais e privados: localhost, esta rede, Tailscale. Segure Command ou Ctrl para abrir do outro jeito.",

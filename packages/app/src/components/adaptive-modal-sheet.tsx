@@ -100,6 +100,9 @@ const styles = StyleSheet.create((theme) => ({
   nativeDialogBackground: {
     backgroundColor: "transparent",
   },
+  retainedHidden: {
+    display: "none",
+  },
   desktopOverlay: {
     ...StyleSheet.absoluteFill,
     backgroundColor: "rgba(0,0,0,0.55)",
@@ -604,12 +607,23 @@ interface AdaptiveModalSheetBaseProps {
   header?: SheetHeader;
   /**
    * Leave out the header's close button when `header.back` is the only way out, as for a sheet
-   * that stands in for a page of the surface beneath it. Escape still closes the sheet.
+   * that stands in for a page of the surface beneath it. Escape still closes the sheet. With no
+   * `header`, it also leaves out the desktop card's floating close button, for a body whose own
+   * chrome closes it.
    */
   showCloseButton?: boolean;
   visible: boolean;
   onClose: () => void;
+  /**
+   * Pass false for a sheet whose owner keeps it open while its retained panel is hidden, such as
+   * a workspace's card. On web, once shown, it then stays mounted while hidden (the panel goes
+   * inactive or `visible` turns false), the way pane tabs stay mounted, so its body keeps its
+   * state. It takes no keys, focus or dismissal while hidden.
+   */
+  closeWhenPanelHides?: boolean;
   onDismiss?: () => void;
+  /** The desktop card's accessible name, for a body without a header title. */
+  accessibilityLabel?: string;
   children: ReactNode;
   /** Sticky footer rendered below the scrollable content. */
   footer?: ReactNode;
@@ -728,6 +742,22 @@ function CompactSheetBody({
 }
 
 export function AdaptiveModalSheet(props: AdaptiveModalSheetProps) {
+  if (isWeb && props.closeWhenPanelHides === false) return <RetainedModalSheet {...props} />;
+  return <ClosingModalSheet {...props} />;
+}
+
+/**
+ * Renders nothing until first shown, then only hides: its body stays mounted until the owner
+ * removes the sheet.
+ */
+function RetainedModalSheet(props: AdaptiveModalSheetProps) {
+  const panelActive = useRetainedPanelActive();
+  return (
+    <AdaptiveModalSheetPresentation {...props} visible={props.visible && panelActive} retained />
+  );
+}
+
+function ClosingModalSheet(props: AdaptiveModalSheetProps) {
   const panelActive = useRetainedPanelActive();
   const { visible, onClose, onDismiss } = props;
   const canRenderPresentation = !isWeb || panelActive;
@@ -778,6 +808,28 @@ function isFixedDesktopHeight(desktopHeight: DimensionValue | undefined): boolea
   return desktopHeight != null && desktopHeight !== "auto";
 }
 
+/**
+ * A headerless card floats its own Close, unless its body closes it. Kept out of
+ * `AdaptiveModalSheetPresentation`, which sits at the complexity cap.
+ */
+function hasFloatingClose(header: SheetHeader | undefined, showCloseButton: boolean): boolean {
+  return !header && showCloseButton;
+}
+
+/** A hidden retained card gives up its layer, so it opens above whatever is on top when shown. */
+function holdsModalLayer(input: {
+  visible: boolean;
+  shouldRenderWeb: boolean;
+  retained: boolean | undefined;
+}): boolean {
+  return input.visible || (input.shouldRenderWeb && !input.retained);
+}
+
+/** A retained card hides at once and stays mounted; others fade out, then unmount. */
+function fadesOut(input: { shouldRenderWeb: boolean; retained: boolean | undefined }): boolean {
+  return input.shouldRenderWeb && !input.retained;
+}
+
 function AdaptiveModalSheetPresentation({
   header,
   showCloseButton = true,
@@ -797,7 +849,12 @@ function AdaptiveModalSheetPresentation({
   bodyStyle,
   contextBridge = null,
   keyboard,
-}: AdaptiveModalSheetProps) {
+  accessibilityLabel,
+  retained,
+}: AdaptiveModalSheetProps & {
+  /** Hide instead of fading out and unmounting when `visible` turns false (web desktop card). */
+  retained?: boolean;
+}) {
   const { t } = useTranslation();
   const isMobile = useIsCompactFormFactor();
   const resolvedSnapPoints = useMemo(() => snapPoints ?? ["65%", "90%"], [snapPoints]);
@@ -831,7 +888,10 @@ function AdaptiveModalSheetPresentation({
   const [shouldRenderWeb, setShouldRenderWeb] = useState(visible);
   const [isWebClosing, setIsWebClosing] = useState(false);
   const wasDesktopWebRef = useRef(isWeb && !isMobile);
-  const modalLayer = useGlobalOverlayLayer("modal", visible || shouldRenderWeb);
+  const modalLayer = useGlobalOverlayLayer(
+    "modal",
+    holdsModalLayer({ visible, shouldRenderWeb, retained }),
+  );
   const handleDismiss = useCallback(() => {
     handleSheetDismiss();
     onDismiss?.();
@@ -857,8 +917,9 @@ function AdaptiveModalSheetPresentation({
         transitionProperty: "opacity",
         transitionTimingFunction: "ease",
       },
+      retained && !visible && styles.retainedHidden,
     ],
-    [isWebClosing, modalLayer],
+    [isWebClosing, modalLayer, retained, visible],
   );
 
   const handleOverlayKeyDown = useCallback(
@@ -907,7 +968,7 @@ function AdaptiveModalSheetPresentation({
       setIsWebClosing(false);
       return;
     }
-    if (!shouldRenderWeb) return;
+    if (!fadesOut({ shouldRenderWeb, retained })) return;
     setIsWebClosing(true);
     const timeout = window.setTimeout(() => {
       setShouldRenderWeb(false);
@@ -915,7 +976,7 @@ function AdaptiveModalSheetPresentation({
       onDismiss?.();
     }, WEB_EXIT_DURATION_MS);
     return () => window.clearTimeout(timeout);
-  }, [visible, isMobile, onDismiss, shouldRenderWeb]);
+  }, [visible, isMobile, onDismiss, shouldRenderWeb, retained]);
 
   if (isMobile) {
     return (
@@ -979,20 +1040,27 @@ function AdaptiveModalSheetPresentation({
         )}
       </View>
       {footerView}
-      {header ? null : (
+      {hasFloatingClose(header, showCloseButton) ? (
         <IconButtonChromeProvider value="header-island">
           <View style={styles.floatingClose}>
             <SheetHeaderIconButton icon={X} label={t("common.actions.close")} onPress={onClose} />
           </View>
         </IconButtonChromeProvider>
-      )}
+      ) : null}
     </OverlayLayerProvider>
   );
 
   const desktopContent = (
     <View style={desktopOverlayStyle} testID={testID}>
       <DismissBackdrop label={t("common.actions.dismiss")} onPress={onClose} />
-      <View ref={overlayHandle.ref} style={desktopCardStyle} role="dialog" aria-modal tabIndex={-1}>
+      <View
+        ref={overlayHandle.ref}
+        style={desktopCardStyle}
+        role="dialog"
+        aria-modal
+        aria-label={accessibilityLabel}
+        tabIndex={-1}
+      >
         <ActionScope activation={overlayHandle.actionScope}>{cardInner}</ActionScope>
       </View>
     </View>

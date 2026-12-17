@@ -123,6 +123,11 @@ export interface OpenWorkspaceTabInput {
   placement?: WorkspaceTabPlacement;
   /** Opens a tab where a compact layout would otherwise use a sheet. */
   asTab?: boolean;
+  /**
+   * Shows the target in a sheet on every layout, when its panel allows a sheet. A wide layout
+   * draws it as a card over the workspace.
+   */
+  asSheet?: boolean;
   insertionPosition?: WorkspaceTabInsertionPosition;
   parentTabId?: string;
   state?: JsonValue;
@@ -130,7 +135,7 @@ export interface OpenWorkspaceTabInput {
 
 export type { WorkspaceLayoutMode };
 
-/** A tab shown in a sheet over the compact workspace instead of in a pane. */
+/** A tab shown over the workspace instead of in a pane: a sheet on compact, a card on wide. */
 export interface SheetTab {
   tab: WorkspaceTab;
   policy: CompactSheetPolicy;
@@ -170,7 +175,8 @@ interface WorkspaceLayoutStore {
   pullRequestTabAutoOpenedByWorkspace: Record<string, true>;
   /**
    * The one entry point for showing a target. On compact layouts a target whose panel declares
-   * `compactSheet` opens in a sheet; the returned tab id is the sheet tab's id.
+   * `compactSheet` opens in a sheet, as it does on any layout with `asSheet`; the returned tab id is
+   * the sheet tab's id.
    */
   openTab: (input: OpenWorkspaceTabInput) => string | null;
   setLayoutMode: (mode: WorkspaceLayoutMode) => void;
@@ -880,8 +886,9 @@ function resolveSheetPolicy(
   workspaceKey: string,
   target: WorkspaceTabTarget,
   intent: WorkspaceTabOpenIntent,
+  asSheet = false,
 ): CompactSheetPolicy | null {
-  if (state.layoutMode !== "compact" || intent === "background") return null;
+  if ((state.layoutMode !== "compact" && !asSheet) || intent === "background") return null;
   if (intent === "reveal" && isTargetOpenAsTab(state.layoutByWorkspace[workspaceKey], target)) {
     return null;
   }
@@ -996,6 +1003,14 @@ function sheetHoldsUnsavedWork(workspaceKey: string, sheet: SheetTab): boolean {
   return isSheetTabModified(workspaceKey, sheet.tab.tabId);
 }
 
+/** A wide layout always has a pane to give the sheet's tab its full size. */
+function sheetPolicyForLayout(
+  layoutMode: WorkspaceLayoutMode,
+  policy: CompactSheetPolicy,
+): CompactSheetPolicy {
+  return layoutMode === "compact" ? policy : { ...policy, openAsTab: true };
+}
+
 /**
  * Where an open lands among the sheet tabs, or null when it opens as a tab. A new target goes on
  * top. A reveal of a resource a sheet already shows keeps that sheet's tab and uncovers it by
@@ -1006,9 +1021,11 @@ function resolveSheetPlacement(
   workspaceKey: string,
   target: WorkspaceTabTarget,
   intent: WorkspaceTabOpenIntent,
+  asSheet: boolean,
 ): { policy: CompactSheetPolicy; keptIndex: number | null } | null {
-  const policy = resolveSheetPolicy(state, workspaceKey, target, intent);
-  if (!policy) return null;
+  const sheetPolicy = resolveSheetPolicy(state, workspaceKey, target, intent, asSheet);
+  if (!sheetPolicy) return null;
+  const policy = sheetPolicyForLayout(state.layoutMode, sheetPolicy);
   if (intent !== "reveal") return { policy, keptIndex: null };
   const sheets = getSheets(state, workspaceKey);
   const resourceKey = panelResourceKey(target);
@@ -1215,6 +1232,7 @@ export function createWorkspaceLayoutStore(
                   normalizedWorkspaceKey,
                   normalizedTarget,
                   input.intent,
+                  input.asSheet === true,
                 );
           if (sheetPlacement) {
             const sheets = getSheets(get(), normalizedWorkspaceKey);
@@ -1342,7 +1360,8 @@ export function createWorkspaceLayoutStore(
         setLayoutMode: (mode) => {
           set((state) => {
             if (state.layoutMode === mode) return state;
-            if (mode === "compact") return { layoutMode: mode };
+            // Wide sheets are cards a caller asked for; only sheets from compact become tabs.
+            if (mode === "compact" || state.layoutMode !== "compact") return { layoutMode: mode };
             // Widening keeps whatever the user had open in sheets as ordinary tabs.
             const next: WorkspaceLayoutStore = { ...state, layoutMode: mode };
             for (const [workspaceKey, sheets] of Object.entries(state.sheetsByWorkspace)) {
@@ -1658,7 +1677,7 @@ export function createWorkspaceLayoutStore(
               ...get(),
               ...withSheetTab(get(), normalizedWorkspaceKey, normalizedTabId, (sheet) => ({
                 ...sheet,
-                policy: policy ?? sheet.policy,
+                policy: policy ? sheetPolicyForLayout(get().layoutMode, policy) : sheet.policy,
                 tab: {
                   ...sheet.tab,
                   target: normalizedTarget,

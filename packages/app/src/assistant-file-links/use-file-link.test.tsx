@@ -448,6 +448,60 @@ describe("inspecting a link before acting on it", () => {
   });
 });
 
+describe("pressing a file link with Command or Ctrl", () => {
+  afterEach(() => {
+    cleanup();
+  });
+
+  type OpenWorkspaceFile = NonNullable<
+    React.ComponentProps<typeof AssistantFileLinkResolverProvider>["onOpenWorkspaceFile"]
+  >;
+
+  function fileLinkActions(input: { client: TestClient; openWorkspaceFile: OpenWorkspaceFile }) {
+    const { openWorkspaceFile } = input;
+    const queryClient = createQueryClient();
+    function Wrapper({ children }: { children: ReactNode }) {
+      return (
+        <QueryClientProvider client={queryClient}>
+          <AssistantFileLinkResolverProvider
+            client={input.client}
+            serverId="server-1"
+            workspaceRoot="/Users/test/project"
+            onOpenWorkspaceFile={openWorkspaceFile}
+          >
+            {children}
+          </AssistantFileLinkResolverProvider>
+        </QueryClientProvider>
+      );
+    }
+    return renderHook(() => useAssistantFileLinkActions(), { wrapper: Wrapper }).result.current;
+  }
+
+  it.each([
+    ["a path", { href: "/Users/test/project/src/index.ts" }],
+    ["a bare name", { href: "notes.md", text: "notes.md", markup: "linkify" }],
+  ])("passes the press on to the file handler for %s", async (_name, source) => {
+    const openWorkspaceFile = vi.fn<OpenWorkspaceFile>();
+    const links = fileLinkActions({
+      client: {
+        getDirectorySuggestions: async () =>
+          resolvedSuggestions([{ path: "docs/notes.md", kind: "file" }]),
+      },
+      openWorkspaceFile,
+    });
+
+    act(() => {
+      links.open(source, "preferred", { invertWebLinkTarget: true });
+    });
+
+    await waitFor(() => {
+      expect(openWorkspaceFile).toHaveBeenCalledWith(expect.anything(), "preferred", {
+        invertWebLinkTarget: true,
+      });
+    });
+  });
+});
+
 describe("pressing a web link on desktop", () => {
   const WORKSPACE = "workspace-1";
   const LOCAL_URL = "http://localhost:3000/report";

@@ -112,7 +112,11 @@ import {
 import { createAssistantImageOccurrenceKey } from "@/assistant-image/acquisition-cache";
 import { MarkdownOccurrenceContext } from "@/components/markdown/occurrence-context";
 import { AssistantSelectionCopySurface } from "@/assistant-selection-copy/surface";
-import { AssistantFileLinkResolverProvider, createInlinePathOpener } from "@/assistant-file-links";
+import {
+  AssistantFileLinkResolverProvider,
+  createInlinePathOpener,
+  type WebLinkPressOptions,
+} from "@/assistant-file-links";
 import { useOpenOutsideWorkspaceFolder } from "@/workspace/open-in-file-manager/outside-folder";
 import {
   createWorkspaceFileTabTarget,
@@ -523,9 +527,13 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
 
     const isActive = useRetainedPanelActive();
     const openInlineFile = useStableEvent(
-      (location: WorkspaceFileLocation, disposition: OpenFileDisposition) => {
+      (
+        location: WorkspaceFileLocation,
+        disposition: OpenFileDisposition,
+        press?: WebLinkPressOptions,
+      ) => {
         if (onOpenWorkspaceFile) {
-          onOpenWorkspaceFile({ location, disposition });
+          onOpenWorkspaceFile({ location, disposition, press });
         } else if (context.workspaceId) {
           navigateToWorkspace({
             serverId: resolvedServerId,
@@ -564,8 +572,8 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
       return () => inlinePathOpener.cancel();
     }, [inlinePathOpener, isActive]);
     const handleInlinePathPress = useStableEvent(
-      (target: InlinePathTarget, disposition: OpenFileDisposition) => {
-        if (isActive) void inlinePathOpener.open(target, disposition);
+      (target: InlinePathTarget, disposition: OpenFileDisposition, press?: WebLinkPressOptions) => {
+        if (isActive) void inlinePathOpener.open(target, disposition, press);
       },
     );
 

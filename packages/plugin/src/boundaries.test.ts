@@ -421,6 +421,11 @@ describe("plugin workspace layout SDK boundary", () => {
           layout.open({ panelId: "paseo/diff" }, { placement: { type: "pane", paneId: agent.paneId }, intent: "background" });
           layout.open({ panelId: "acme-coverage/report" }, { placement: { type: "beside" }, intent: "new" });
           layout.open({ panelId: "findings" }, { placement: { type: "explorer" }, intent: "reveal" });
+          const card: PluginTabLocation = layout.open(
+            { panelId: "paseo/file", params: { path: "shot.png" } },
+            { placement: { type: "card" } },
+          );
+          const cardPaneId: string | null = card.paneId;
           const moved: PluginTabLocation = layout.move(review.tabId, { type: "focused" });
           layout.focus(moved.tabId);
           layout.close(moved.tabId);

@@ -11,6 +11,7 @@ import {
   DEFAULT_UI_BASE_FONT_SIZE,
   defaultUiBaseFontSize,
   defaultContentFontSize,
+  chatFileOpenLocationUpdate,
   loadAppSettingsFromStorage,
   loadSettingsFromStorage,
   parseClampedFontSize,
@@ -493,6 +494,43 @@ describe("loadAppSettingsFromStorage", () => {
     expect(legacySide.openInSidePane).not.toHaveProperty("pullRequests");
   });
 
+  it.each([
+    [undefined, false, "main"],
+    [undefined, true, "side"],
+    ["card", false, "card"],
+    ["card", true, "card"],
+    ["main", true, "main"],
+    ["sheet", true, "side"],
+    [42, false, "main"],
+  ])(
+    "reads chat file location %j with the side toggle %j as %j",
+    async (chatFileOpenLocation, chatFiles, expected) => {
+      const deps = makeDeps({
+        storage: createInMemoryKeyValueStorage({
+          [APP_SETTINGS_KEY]: JSON.stringify({
+            chatFileOpenLocation,
+            openInSidePane: { chatFiles },
+          }),
+        }),
+      });
+
+      expect((await loadAppSettingsFromStorage(deps)).chatFileOpenLocation).toBe(expected);
+    },
+  );
+
+  it("opens chat files in the main panel by default and keeps a saved card choice", async () => {
+    const deps = makeDeps();
+    expect((await loadAppSettingsFromStorage(deps)).chatFileOpenLocation).toBe("main");
+
+    await saveAppSettings({
+      queryClient: new QueryClient(),
+      deps,
+      updates: { chatFileOpenLocation: "card" },
+    });
+
+    expect((await loadAppSettingsFromStorage(deps)).chatFileOpenLocation).toBe("card");
+  });
+
   it("opens web links in the default browser until the user picks Paseo", async () => {
     const defaults = await loadAppSettingsFromStorage(makeDeps());
     const stored = await loadAppSettingsFromStorage(
@@ -965,6 +1003,27 @@ describe("saveAppSettings", () => {
 
     expect((await loadAppSettingsFromStorage(deps)).sidebarRowItems).toEqual(sidebarRowItems);
   });
+});
+
+describe("chatFileOpenLocationUpdate", () => {
+  it.each([
+    ["main", false],
+    ["side", true],
+    ["card", false],
+  ] as const)(
+    "writes chat file location %s with the side toggle older clients read as %j",
+    (chatFileOpenLocation, chatFiles) => {
+      const current = {
+        ...DEFAULT_CLIENT_SETTINGS,
+        openInSidePane: { ...DEFAULT_CLIENT_SETTINGS.openInSidePane, chatFiles: !chatFiles },
+      };
+
+      expect(chatFileOpenLocationUpdate(current, chatFileOpenLocation)).toEqual({
+        chatFileOpenLocation,
+        openInSidePane: { ...current.openInSidePane, chatFiles },
+      });
+    },
+  );
 });
 
 describe("parseTerminalScrollbackLines", () => {

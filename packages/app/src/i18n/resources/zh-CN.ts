@@ -755,6 +755,8 @@ export const zhCN: TranslationResources = {
     },
     sheet: {
       openAsTab: "作为标签页打开",
+      copyContent: "复制文件内容",
+      contentCopiedLabel: "文件内容",
     },
     tabs: {
       loading: "正在加载...",
@@ -2719,8 +2721,16 @@ export const zhCN: TranslationResources = {
     layout: {
       openInSidePane: {
         ...en.settings.layout.openInSidePane,
+        destinations: {
+          ...en.settings.layout.openInSidePane.destinations,
+          card: "卡片",
+        },
         sources: {
           ...en.settings.layout.openInSidePane.sources,
+          chatFiles: {
+            ...en.settings.layout.openInSidePane.sources.chatFiles,
+            hint: "卡片：悬浮在聊天上方的预览。按住 Command 或 Ctrl 点击，可改用另一种方式打开。",
+          },
           webLinks: {
             label: "在聊天或 Markdown 文件中点击网页链接时",
             hint: "本地和私有地址：localhost、本网络、Tailscale。按住 Command 或 Ctrl 点击，可改用另一种方式打开。",

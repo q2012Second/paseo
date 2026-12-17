@@ -731,6 +731,42 @@ describe("opening", () => {
     expect(layout.move(location.tabId, { type: "focused" }).paneId).toBe("main");
     expect(layout.get().tabs.filter((open) => open.panelId === "paseo/file")).toHaveLength(1);
   });
+
+  it("opens a file as a card over split panes", () => {
+    const layout = handle();
+    const before = mainPaneIds(layout);
+
+    const location = layout.open(file("shot.png"), { placement: { type: "card" } });
+
+    expect(location.paneId).toBeNull();
+    expect(tab(layout, location.tabId).paneId).toBeNull();
+    expect(layout.get().focusedTabId).toBe(location.tabId);
+    expect(mainPaneIds(layout)).toEqual(before);
+  });
+
+  it("shows a covered card again as the card when focused", () => {
+    const layout = handle();
+    const first = layout.open(file("src/a.ts"), { placement: { type: "card" } });
+    layout.open(file("src/b.ts"), { placement: { type: "card" } });
+    const tabsBefore = tabIds(layout).filter((id) => tab(layout, id).paneId !== null);
+
+    layout.focus(first.tabId);
+
+    expect(layout.get().focusedTabId).toBe(first.tabId);
+    expect(tab(layout, first.tabId).paneId).toBeNull();
+    expect(tabIds(layout).filter((id) => tab(layout, id).paneId !== null)).toEqual(tabsBefore);
+  });
+
+  it("refuses a card for a panel that cannot show in one, and refuses to move a tab into one", () => {
+    const layout = handle();
+    const terminal = { panelId: "paseo/terminal", params: { terminalId: "t1" } };
+
+    expect(() => layout.open(terminal, { placement: { type: "card" } })).toThrow(
+      'Panel "paseo/terminal" cannot open as a card',
+    );
+    const { tabId } = layout.open(file("src/a.ts"));
+    expect(() => layout.move(tabId, { type: "card" })).toThrow("Tabs cannot move into a card");
+  });
 });
 
 describe("panels", () => {

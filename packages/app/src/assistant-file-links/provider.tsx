@@ -12,6 +12,7 @@ import type { ToastApi } from "@/components/toast-host";
 import type { OpenFileDisposition } from "@/workspace/file-open";
 import type { InlinePathTarget } from "./parse";
 import type { AssistantFileLinkContext, GetDirectorySuggestions } from "./resolver";
+import type { WebLinkPressOptions } from "./web-link";
 
 export interface AssistantFileLinkDaemonClient {
   readFileConditional?: import("@getpaseo/client/internal/daemon-client").DaemonClient["readFileConditional"];
@@ -27,7 +28,11 @@ export interface AssistantFileLinkResolverConfig {
   workspaceId?: string;
   workspaceRoot?: string;
   relativePathBase?: string;
-  onOpenWorkspaceFile?: (target: InlinePathTarget, disposition: OpenFileDisposition) => void;
+  onOpenWorkspaceFile?: (
+    target: InlinePathTarget,
+    disposition: OpenFileDisposition,
+    press?: WebLinkPressOptions,
+  ) => void;
   onOpenBrowserUrl?: (url: string) => void;
   toast?: ToastApi | null;
 }

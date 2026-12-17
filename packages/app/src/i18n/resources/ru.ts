@@ -761,6 +761,8 @@ export const ru: TranslationResources = {
     },
     sheet: {
       openAsTab: "Открыть во вкладке",
+      copyContent: "Копировать содержимое файла",
+      contentCopiedLabel: "Содержимое файла",
     },
     tabs: {
       loading: "Загрузка...",
@@ -2797,8 +2799,16 @@ export const ru: TranslationResources = {
     layout: {
       openInSidePane: {
         ...en.settings.layout.openInSidePane,
+        destinations: {
+          ...en.settings.layout.openInSidePane.destinations,
+          card: "Карточка",
+        },
         sources: {
           ...en.settings.layout.openInSidePane.sources,
+          chatFiles: {
+            ...en.settings.layout.openInSidePane.sources.chatFiles,
+            hint: "Карточка: плавающий предпросмотр поверх чата. Удерживайте Command или Ctrl, чтобы открыть другим способом.",
+          },
           webLinks: {
             label: "Нажатие на веб-ссылку в чате или Markdown-файле",
             hint: "Локальные и частные адреса: localhost, эта сеть, Tailscale. Удерживайте Command или Ctrl, чтобы открыть другим способом.",

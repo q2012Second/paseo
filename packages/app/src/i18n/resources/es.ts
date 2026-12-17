@@ -760,6 +760,8 @@ export const es: TranslationResources = {
     },
     sheet: {
       openAsTab: "Abrir como pestaña",
+      copyContent: "Copiar el contenido del archivo",
+      contentCopiedLabel: "Contenido del archivo",
     },
     tabs: {
       loading: "Cargando...",
@@ -2807,8 +2809,16 @@ export const es: TranslationResources = {
     layout: {
       openInSidePane: {
         ...en.settings.layout.openInSidePane,
+        destinations: {
+          ...en.settings.layout.openInSidePane.destinations,
+          card: "Tarjeta",
+        },
         sources: {
           ...en.settings.layout.openInSidePane.sources,
+          chatFiles: {
+            ...en.settings.layout.openInSidePane.sources.chatFiles,
+            hint: "Tarjeta: una vista previa flotante sobre el chat. Mantén pulsado Command o Ctrl para abrirlo de la otra forma.",
+          },
           webLinks: {
             label: "Al hacer clic en un enlace web en un chat o un archivo Markdown",
             hint: "Direcciones locales y privadas: localhost, esta red, Tailscale. Mantén pulsado Command o Ctrl para abrirlo de la otra forma.",

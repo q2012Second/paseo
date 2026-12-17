@@ -760,6 +760,8 @@ export const ja: TranslationResources = {
     },
     sheet: {
       openAsTab: "タブで開く",
+      copyContent: "ファイルの内容をコピー",
+      contentCopiedLabel: "ファイルの内容",
     },
     tabs: {
       loading: "読み込み中...",
@@ -2774,8 +2776,16 @@ export const ja: TranslationResources = {
     layout: {
       openInSidePane: {
         ...en.settings.layout.openInSidePane,
+        destinations: {
+          ...en.settings.layout.openInSidePane.destinations,
+          card: "カード",
+        },
         sources: {
           ...en.settings.layout.openInSidePane.sources,
+          chatFiles: {
+            ...en.settings.layout.openInSidePane.sources.chatFiles,
+            hint: "カード: チャットの上に浮かぶプレビューです。Command または Ctrl を押しながらクリックすると、もう一方の方法で開きます。",
+          },
           webLinks: {
             label: "チャットや Markdown ファイルでウェブリンクをクリックしたとき",
             hint: "ローカルおよびプライベートアドレス: localhost、このネットワーク、Tailscale。Command または Ctrl を押しながらクリックすると、もう一方の方法で開きます。",

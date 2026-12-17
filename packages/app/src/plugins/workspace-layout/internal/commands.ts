@@ -8,7 +8,7 @@ import {
   revealWorkspaceExplorerEntry,
   buildWorkspaceExplorerStateKey,
 } from "@/file-explorer/workspace-tree";
-import { getPanelManifest, panelResourceKey } from "@/panels/panel-manifest";
+import { getPanelManifest, panelResourceKey, panelSupportsHost } from "@/panels/panel-manifest";
 import {
   collectAllPanes,
   findPaneById,
@@ -42,6 +42,7 @@ type OpenIntent = NonNullable<PluginOpenTabOptions["intent"]>;
 type Destination =
   | { type: "explorer" }
   | { type: "focused" }
+  | { type: "card" }
   | Extract<PluginTabPlacement, { type: "pane" | "beside" | "split" }>;
 
 export function openTab(
@@ -71,6 +72,7 @@ export function openTab(
       target,
       intent,
       placement,
+      asSheet: destination.type === "card",
       // An agent the plugin asked for stays, even before the agent list has caught up.
       pin: true,
     });
@@ -87,11 +89,15 @@ export function focusTab(workspace: Workspace, tabId: string): void {
   const sheets = readSheets(workspace);
   const sheet = sheets.find((candidate) => candidate.tab.tabId === tabId);
   if (sheet) {
-    // Revealing what a lower sheet shows closes the sheets covering it.
+    // Revealing what a lower sheet shows closes the sheets covering it. A wide layout keeps it a
+    // card only when asked to.
     if (sheet !== sheets.at(-1)) {
-      useWorkspaceLayoutStore
-        .getState()
-        .openTab({ workspaceKey: workspace.key, target: sheet.tab.target, intent: "reveal" });
+      useWorkspaceLayoutStore.getState().openTab({
+        workspaceKey: workspace.key,
+        target: sheet.tab.target,
+        intent: "reveal",
+        asSheet: true,
+      });
     }
     return;
   }
@@ -110,6 +116,7 @@ export function moveTab(
   const open = listOpenTabs(workspace).find((candidate) => candidate.tab.tabId === tabId);
   if (!open) throw new Error(`Tab "${tabId}" is not open`);
   const destination = resolveDestination(workspace, open.tab.target, placement);
+  if (destination.type === "card") throw new Error("Tabs cannot move into a card");
 
   const sheet = readSheets(workspace).find((candidate) => candidate.tab.tabId === tabId);
   if (sheet) useWorkspaceLayoutStore.getState().openTabInFront(workspace.key, sheet);
@@ -165,6 +172,12 @@ function resolveDestination(
   const explorerPaneId = readExplorerPaneId(workspace);
   const { panelId } = describePanel(workspace.serverId, target);
 
+  if (placement.type === "card") {
+    if (!panelSupportsHost(target.kind, "sheet")) {
+      throw new Error(`Panel "${panelId}" cannot open as a card`);
+    }
+    return { type: "card" };
+  }
   // The Explorer is never the focused pane, so a panel that cannot be in a main pane goes there.
   const wantsExplorer =
     placement.type === "explorer" ||
@@ -202,7 +215,8 @@ function preparePlacement(
   const takeFocus = intent !== "background";
   switch (destination.type) {
     case "focused":
-      // Left unplaced so a compact layout can still choose a sheet.
+    case "card":
+      // Left unplaced so the store can still choose a sheet.
       return undefined;
     case "explorer": {
       const paneId = takeFocus
@@ -229,7 +243,11 @@ function preparePlacement(
   }
 }
 
-function placeOpenTab(workspace: Workspace, tabId: string, destination: Destination): void {
+function placeOpenTab(
+  workspace: Workspace,
+  tabId: string,
+  destination: Exclude<Destination, { type: "card" }>,
+): void {
   const store = useWorkspaceLayoutStore.getState();
   const current = store.getTabDestination(workspace.key, tabId);
   const currentPaneId = current?.kind === "pane" ? current.paneId : null;
