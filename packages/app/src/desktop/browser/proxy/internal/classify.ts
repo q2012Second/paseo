@@ -7,22 +7,7 @@ import type {
 } from "@/runtime/host-runtime";
 import type { DaemonServerInfo } from "@/stores/session-store";
 import { hostConnectionUri, type HostConnection, type HostProfile } from "@/types/host-connection";
-
-const IPV4_LOOPBACK_PATTERN = /^127(?:\.(?:25[0-5]|2[0-4]\d|1?\d?\d)){3}$/;
-
-export function isLoopbackHost(host: string): boolean {
-  const normalized = host
-    .trim()
-    .toLowerCase()
-    .replace(/^\[|\]$/g, "");
-  if (!normalized) return false;
-  return (
-    normalized === "localhost" ||
-    normalized.endsWith(".localhost") ||
-    normalized === "::1" ||
-    IPV4_LOOPBACK_PATTERN.test(normalized)
-  );
-}
+import { isLoopbackHost } from "@/utils/local-web-address";
 
 export function isLoopbackBrowserUrl(url: string): boolean {
   try {

@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 import { EnrichedMarkdownText, type LinkPressEvent } from "react-native-enriched-markdown";
 import { withUnistyles } from "react-native-unistyles";
 import {
+  openWebLinkInPaseo,
   useAssistantFileLinkActions,
   useAssistantFileLinkEnvironment,
   type AssistantFileLinkSource,
@@ -30,6 +31,7 @@ import {
   PENDING_MARKDOWN_LINK,
 } from "./streaming";
 import { MarkdownStreamingContext } from "./streaming-context";
+import { MarkdownLinkModifierContext } from "./link-modifier-context";
 import {
   retainEphemeralMarkdownOccurrence,
   useMarkdownSource,
@@ -284,9 +286,24 @@ const MarkdownPart = memo(function MarkdownPart({
     }
     return { kind: "source", source: linkSource(url, sourceType) };
   });
+  const linkModifierRef = useRef(false);
   const pressLink = useStableEvent((event: LinkPressEvent) => {
+    const press = { invertWebLinkTarget: linkModifierRef.current };
     const link = readLink(event);
     if (link.kind === "web") {
+      // https-only surfaces show third-party text, not agent output: they keep the browser.
+      if (
+        !httpsOnly &&
+        openWebLinkInPaseo({
+          url: link.url,
+          serverId: environment.serverId,
+          workspaceId: environment.workspaceId,
+          workspaceRoot: environment.workspaceRoot,
+          press,
+        })
+      ) {
+        return;
+      }
       void openExternalUrl(link.url).catch((error) => {
         console.warn("[MarkdownRenderer] Failed to open external URL", error);
         toast?.error(t("workspace.linkActions.openFailed"));
@@ -294,7 +311,7 @@ const MarkdownPart = memo(function MarkdownPart({
     } else if (link.kind === "command") {
       commandHints?.insert(link.command);
     } else if (link.kind === "source") {
-      actions.open(link.source, "preferred");
+      actions.open(link.source, "preferred", press);
     }
   });
   const describeLink = useStableEvent((pressed: LinkPressEvent): LinkMenuSubject | null => {
@@ -326,33 +343,35 @@ const MarkdownPart = memo(function MarkdownPart({
   );
   return (
     <MarkdownStreamingContext.Provider value={streaming}>
-      <LinkMenu describeLink={describeLink}>
-        <MarkdownBlockStack imageSources={imageSources}>
-          {segments.map((segment) =>
-            segment.kind === "mermaid" ? (
-              <MermaidFence key={`${segment.kind}:${segment.id}`} code={segment.source} />
-            ) : (
-              <MarkdownText
-                key={`${segment.kind}:${segment.id}`}
-                markdown={segment.source}
-                uniProps={pickMarkdownStyle({ compact, muted, isCompactLayout })}
-                flavor="github"
-                selectable={selectable}
-                md4cFlags={softBreaks === "join" ? JOINED_SOFT_BREAKS_MD4C_FLAGS : MD4C_FLAGS}
-                linkRecognition={linkRecognition}
-                enableTaskListItemToggle={false}
-                enableLinkPreview={false}
-                enableBlockContextMenu={false}
-                // JS reveal owns pacing; native fade animation is a separate experiment.
-                streamingAnimation={false}
-                onLinkPress={pressLink}
-                onImagePress={pressImage}
-                renderers={isWeb ? WEB_RENDERERS : undefined}
-              />
-            ),
-          )}
-        </MarkdownBlockStack>
-      </LinkMenu>
+      <MarkdownLinkModifierContext.Provider value={linkModifierRef}>
+        <LinkMenu describeLink={describeLink}>
+          <MarkdownBlockStack imageSources={imageSources}>
+            {segments.map((segment) =>
+              segment.kind === "mermaid" ? (
+                <MermaidFence key={`${segment.kind}:${segment.id}`} code={segment.source} />
+              ) : (
+                <MarkdownText
+                  key={`${segment.kind}:${segment.id}`}
+                  markdown={segment.source}
+                  uniProps={pickMarkdownStyle({ compact, muted, isCompactLayout })}
+                  flavor="github"
+                  selectable={selectable}
+                  md4cFlags={softBreaks === "join" ? JOINED_SOFT_BREAKS_MD4C_FLAGS : MD4C_FLAGS}
+                  linkRecognition={linkRecognition}
+                  enableTaskListItemToggle={false}
+                  enableLinkPreview={false}
+                  enableBlockContextMenu={false}
+                  // JS reveal owns pacing; native fade animation is a separate experiment.
+                  streamingAnimation={false}
+                  onLinkPress={pressLink}
+                  onImagePress={pressImage}
+                  renderers={isWeb ? WEB_RENDERERS : undefined}
+                />
+              ),
+            )}
+          </MarkdownBlockStack>
+        </LinkMenu>
+      </MarkdownLinkModifierContext.Provider>
       {image ? <AttachmentLightbox source={image} onClose={closeImage} /> : null}
     </MarkdownStreamingContext.Provider>
   );

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { HostConnection, HostProfile } from "@/types/host-connection";
 import { defaultHostAppearance } from "@/hosts/appearance";
+import { isLoopbackHost } from "@/utils/local-web-address";
 import {
   classifyHostBrowserRouting,
   routedOriginServerId,
@@ -8,7 +9,6 @@ import {
   type BrowserRoutingHost,
   extractBrowserProxyTarget,
   isLoopbackBrowserUrl,
-  isLoopbackHost,
   shouldOpenUrlInProxiedWorkspaceBrowser,
 } from "./classify";
 

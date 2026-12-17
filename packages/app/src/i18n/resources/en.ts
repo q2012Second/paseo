@@ -2813,6 +2813,15 @@ export const en = {
           serviceUrls: {
             label: "Clicking a script's service URL",
           },
+          webLinks: {
+            label: "Clicking a web link in a chat or Markdown file",
+            hint: "Local and private addresses: localhost, this network, Tailscale. Hold Command or Ctrl to open the other way.",
+            options: {
+              browser: "Default browser",
+              paseoLocal: "Paseo for local and private addresses",
+              paseo: "Paseo",
+            },
+          },
         },
       },
     },

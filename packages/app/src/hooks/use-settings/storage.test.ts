@@ -493,6 +493,28 @@ describe("loadAppSettingsFromStorage", () => {
     expect(legacySide.openInSidePane).not.toHaveProperty("pullRequests");
   });
 
+  it("opens web links in the default browser until the user picks Paseo", async () => {
+    const defaults = await loadAppSettingsFromStorage(makeDeps());
+    const stored = await loadAppSettingsFromStorage(
+      makeDeps({
+        storage: createInMemoryKeyValueStorage({
+          [APP_SETTINGS_KEY]: JSON.stringify({ webLinkOpenLocation: "paseo-local" }),
+        }),
+      }),
+    );
+    const unknown = await loadAppSettingsFromStorage(
+      makeDeps({
+        storage: createInMemoryKeyValueStorage({
+          [APP_SETTINGS_KEY]: JSON.stringify({ webLinkOpenLocation: "sidebar" }),
+        }),
+      }),
+    );
+
+    expect(defaults.webLinkOpenLocation).toBe("browser");
+    expect(stored.webLinkOpenLocation).toBe("paseo-local");
+    expect(unknown.webLinkOpenLocation).toBe("browser");
+  });
+
   it("loads configured terminal scrollback lines from app settings", async () => {
     const deps = makeDeps({
       storage: createInMemoryKeyValueStorage({

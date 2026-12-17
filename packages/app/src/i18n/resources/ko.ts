@@ -2809,6 +2809,15 @@ export const ko: TranslationResources = {
             description: "PR 상세 정보를 '변경 사항' 패널 옆에 엽니다",
           },
           serviceUrls: { label: "스크립트의 서비스 URL을 클릭할 때" },
+          webLinks: {
+            label: "채팅이나 Markdown 파일에서 웹 링크를 클릭할 때",
+            hint: "로컬 및 사설 주소: localhost, 이 네트워크, Tailscale. 반대 방식으로 열려면 Command 또는 Ctrl 키를 누른 채 클릭하세요.",
+            options: {
+              browser: "기본 브라우저",
+              paseoLocal: "로컬 및 사설 주소는 Paseo에서",
+              paseo: "Paseo",
+            },
+          },
         },
       },
     },

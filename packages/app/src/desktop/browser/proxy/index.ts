@@ -3,7 +3,6 @@ export {
   extractBrowserProxyTarget,
   isLocalHostConnection,
   isLoopbackBrowserUrl,
-  isLoopbackHost,
   shouldOpenUrlInProxiedWorkspaceBrowser,
   type ClassifyHostBrowserRoutingInput,
   type HostBrowserRouting,

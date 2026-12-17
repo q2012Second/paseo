@@ -19,17 +19,26 @@ import {
   type AssistantFileLinkSource,
   type AssistantFileLinkContext,
 } from "./resolver";
+import { openWebLinkInPaseo, PLAIN_WEB_LINK_PRESS, type WebLinkPressOptions } from "./web-link";
 
 export interface UseFileLinkResult {
   target: InlinePathTarget | null;
   tooltipPath: string | null;
   onHoverIn: () => void;
   onPress: () => void;
-  open: (source: AssistantFileLinkSource, disposition: OpenFileDisposition) => void;
+  open: (
+    source: AssistantFileLinkSource,
+    disposition: OpenFileDisposition,
+    press?: WebLinkPressOptions,
+  ) => void;
 }
 
 export interface AssistantFileLinkActions {
-  open(source: AssistantFileLinkSource, disposition: OpenFileDisposition): void;
+  open(
+    source: AssistantFileLinkSource,
+    disposition: OpenFileDisposition,
+    press?: WebLinkPressOptions,
+  ): void;
   canOpen(source: AssistantFileLinkSource): boolean;
   canResolveFile(source: AssistantFileLinkSource): boolean;
   /** What a link names, for offering actions on it. Null when Paseo does nothing with it. */
@@ -119,10 +128,15 @@ export function useFileLink(source: AssistantFileLinkSource): UseFileLinkResult 
   });
 
   const open = useStableEvent(
-    (nextSource: AssistantFileLinkSource, disposition: OpenFileDisposition) => {
+    (
+      nextSource: AssistantFileLinkSource,
+      disposition: OpenFileDisposition,
+      press: WebLinkPressOptions = PLAIN_WEB_LINK_PRESS,
+    ) => {
       openAssistantFileLink({
         source: nextSource,
         disposition,
+        press,
         context,
         queryClient,
         formatNoFileFoundMessage: (token) => t("common.errors.noFileFound", { token }),
@@ -174,8 +188,12 @@ export function useAssistantFileLinkActions(): AssistantFileLinkActions {
   const actionLink = useFileLink(ACTION_LINK_SOURCE);
 
   const open = useStableEvent(
-    (source: AssistantFileLinkSource, disposition: OpenFileDisposition) => {
-      actionLink.open(source, disposition);
+    (
+      source: AssistantFileLinkSource,
+      disposition: OpenFileDisposition,
+      press?: WebLinkPressOptions,
+    ) => {
+      actionLink.open(source, disposition, press);
     },
   );
   const canOpen = useCallback(
@@ -304,6 +322,7 @@ function fetchLookup(input: {
 function openAssistantFileLink(input: {
   source: AssistantFileLinkSource;
   disposition: OpenFileDisposition;
+  press: WebLinkPressOptions;
   context: AssistantFileLinkResolverContextValue;
   queryClient: ReturnType<typeof useQueryClient>;
   formatNoFileFoundMessage: (token: string) => string;
@@ -319,6 +338,7 @@ function openAssistantFileLink(input: {
     void dispatchResolvedLink({
       resolution: capturedResolution,
       disposition: input.disposition,
+      press: input.press,
       capturedServerId: capturedConfig.serverId,
       capturedWorkspaceRoot: capturedConfig.workspaceRoot,
       context: input.context,
@@ -402,6 +422,7 @@ function assistantFileLinkQueryKey(input: {
 async function dispatchResolvedLink(input: {
   resolution: Extract<AssistantFileLinkResolution, { kind: "resolved" }>;
   disposition: OpenFileDisposition;
+  press: WebLinkPressOptions;
   capturedServerId?: string;
   capturedWorkspaceRoot?: string;
   context: AssistantFileLinkResolverContextValue;
@@ -421,6 +442,7 @@ async function dispatchResolvedLink(input: {
   if (value.kind === "external") {
     await dispatchExternalUrl({
       url: value.url,
+      press: input.press,
       capturedServerId: input.capturedServerId,
       capturedWorkspaceRoot: input.capturedWorkspaceRoot,
       context: input.context,
@@ -448,6 +470,7 @@ async function dispatchFileTarget(input: {
 
 async function dispatchExternalUrl(input: {
   url: string;
+  press: WebLinkPressOptions;
   capturedServerId?: string;
   capturedWorkspaceRoot?: string;
   context: AssistantFileLinkResolverContextValue;
@@ -466,6 +489,17 @@ async function dispatchExternalUrl(input: {
     shouldRouteWorkspaceUrlToProxiedBrowser({ serverId: current.serverId, url: input.url })
   ) {
     current.onOpenBrowserUrl(input.url);
+    return;
+  }
+  if (
+    openWebLinkInPaseo({
+      url: input.url,
+      serverId: current.serverId,
+      workspaceId: current.workspaceId,
+      workspaceRoot: current.workspaceRoot,
+      press: input.press,
+    })
+  ) {
     return;
   }
   try {

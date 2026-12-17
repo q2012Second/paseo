@@ -30,6 +30,7 @@ import { HighlightedCodeBlock } from "@/components/highlighted-code-block";
 import type { Theme } from "@/styles/theme";
 import { useStableEvent } from "@/hooks/use-stable-event";
 import { useOpenLinkMenu } from "./link-menu";
+import { MarkdownLinkModifierContext } from "./link-modifier-context";
 import { MermaidFence } from "./fence/mermaid";
 import { isRecognizedLink, markdownLinkSource } from "./source";
 import { PENDING_MARKDOWN_LINK } from "./streaming";
@@ -225,6 +226,19 @@ function InteractiveWebLink({ link, anchorProps, plainText, children }: LinkRend
     return recognized ? { ...base, [MARKDOWN_COPY_RECOGNIZED_LINK_ATTRIBUTE]: "true" } : base;
   }, [anchorProps, hasTooltipContent, recognized]);
   const openLinkMenu = useOpenLinkMenu();
+  const modifierRef = useContext(MarkdownLinkModifierContext);
+  const handleClick = useStableEvent((event: MouseEvent<HTMLAnchorElement>) => {
+    if (!modifierRef) {
+      anchorProps.onClick?.(event);
+      return;
+    }
+    modifierRef.current = event.metaKey || event.ctrlKey;
+    try {
+      anchorProps.onClick?.(event);
+    } finally {
+      modifierRef.current = false;
+    }
+  });
   const handleContextMenu = useStableEvent((event: MouseEvent) => {
     const point = { x: event.pageX, y: event.pageY };
     if (!openLinkMenu?.({ url: link.url, sourceType: link.sourceType }, point)) return;
@@ -239,6 +253,7 @@ function InteractiveWebLink({ link, anchorProps, plainText, children }: LinkRend
       {...copyAnchorProps}
       href={resolvedHref}
       style={anchorStyle}
+      onClick={handleClick}
       onMouseEnter={handleMouseEnter}
       onMouseLeave={handleMouseLeave}
       onContextMenu={handleContextMenu}

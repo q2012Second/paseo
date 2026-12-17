@@ -82,10 +82,16 @@ function createTextPattern(path: string, forgeReferencePattern?: string): RegExp
 }
 
 // Matches bare URLs that MD4C does not autolink, like single-label or bracketed hosts.
-// Quotes and unbalanced closing parentheses end the URL. Trailing sentence punctuation stays outside.
-const URL_CHARACTER = String.raw`[^\s<>()"'\x60${URL_BOUNDARY}]`;
-const URL_GROUP = String.raw`\(${URL_CHARACTER}*\)`;
-const BARE_URL = String.raw`https?://(?:${URL_CHARACTER}|${URL_GROUP})*(?:[^\s<>()"'\x60.,;:!?${URL_BOUNDARY}]|${URL_GROUP})`;
+// Quotes end the URL, and parentheses and brackets must balance, so `[see http://[::1]/x]` keeps
+// its bracket outside. Trailing sentence punctuation stays outside.
+// ICU and java.util.regex read an unescaped [ inside a class as a nested set.
+const URL_CHARACTER = String.raw`[^\s<>()\[\]"'\x60${URL_BOUNDARY}]`;
+// One nesting level each way keeps the pattern free of backtracking blowups.
+const URL_FLAT_GROUP = String.raw`\(${URL_CHARACTER}*\)`;
+const URL_FLAT_BRACKET_GROUP = String.raw`\[${URL_CHARACTER}*\]`;
+const URL_BRACKET_GROUP = String.raw`\[(?:${URL_CHARACTER}|${URL_FLAT_GROUP})*\]`;
+const URL_GROUP = String.raw`\((?:${URL_CHARACTER}|${URL_FLAT_BRACKET_GROUP})*\)`;
+const BARE_URL = String.raw`https?://(?:${URL_CHARACTER}|${URL_GROUP}|${URL_BRACKET_GROUP})*(?:[^\s<>()\[\]"'\x60.,;:!?${URL_BOUNDARY}]|${URL_GROUP}|${URL_BRACKET_GROUP})`;
 
 const TEXT_PATTERN = createTextPattern(PROSE_PATH);
 // One entry per distinct workspace forge remote; reuse keeps the engine's regex identity stable.

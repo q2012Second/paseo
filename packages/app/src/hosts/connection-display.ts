@@ -1,5 +1,6 @@
 import type { ActiveConnection } from "@/runtime/host-runtime";
 import type { HostConnection } from "@/types/host-connection";
+import { isTailscaleIpv4 } from "@/utils/local-web-address";
 
 export type HostConnectionKind = "local" | "relay" | "tailscale" | "ssh" | "direct" | "routed";
 
@@ -36,17 +37,6 @@ function extractEndpointHost(endpoint: string): string {
     return hostPort.slice(0, firstColon);
   }
   return hostPort;
-}
-
-function isTailscaleIpv4(host: string): boolean {
-  const parts = host.split(".");
-  if (parts.length !== 4) return false;
-  const octets = parts.map((part) => (/^\d+$/.test(part) ? Number(part) : Number.NaN));
-  if (octets.some((octet) => !Number.isInteger(octet) || octet < 0 || octet > 255)) {
-    return false;
-  }
-  // Tailscale assigns addresses from the RFC 6598 CGNAT range 100.64.0.0/10.
-  return octets[0] === 100 && octets[1] >= 64 && octets[1] <= 127;
 }
 
 function isTailscaleIpv6(host: string): boolean {

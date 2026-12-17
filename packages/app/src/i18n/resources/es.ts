@@ -2804,7 +2804,23 @@ export const es: TranslationResources = {
       addRoute: "Añadir ruta",
       activeRoute: "Activa",
     },
-    layout: en.settings.layout,
+    layout: {
+      openInSidePane: {
+        ...en.settings.layout.openInSidePane,
+        sources: {
+          ...en.settings.layout.openInSidePane.sources,
+          webLinks: {
+            label: "Al hacer clic en un enlace web en un chat o un archivo Markdown",
+            hint: "Direcciones locales y privadas: localhost, esta red, Tailscale. Mantén pulsado Command o Ctrl para abrirlo de la otra forma.",
+            options: {
+              browser: "Navegador predeterminado",
+              paseoLocal: "Paseo para direcciones locales y privadas",
+              paseo: "Paseo",
+            },
+          },
+        },
+      },
+    },
     editor: {
       title: "Editor",
       vimKeybindings: "Atajos de Vim",

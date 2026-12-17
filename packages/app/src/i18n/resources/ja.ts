@@ -2771,7 +2771,23 @@ export const ja: TranslationResources = {
       addRoute: "経路を追加",
       activeRoute: "接続中",
     },
-    layout: en.settings.layout,
+    layout: {
+      openInSidePane: {
+        ...en.settings.layout.openInSidePane,
+        sources: {
+          ...en.settings.layout.openInSidePane.sources,
+          webLinks: {
+            label: "チャットや Markdown ファイルでウェブリンクをクリックしたとき",
+            hint: "ローカルおよびプライベートアドレス: localhost、このネットワーク、Tailscale。Command または Ctrl を押しながらクリックすると、もう一方の方法で開きます。",
+            options: {
+              browser: "既定のブラウザ",
+              paseoLocal: "ローカルおよびプライベートアドレスは Paseo",
+              paseo: "Paseo",
+            },
+          },
+        },
+      },
+    },
     editor: {
       title: "エディター",
       vimKeybindings: "Vim キーバインド",

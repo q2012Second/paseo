@@ -4,13 +4,37 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import React, { useCallback, useMemo, useState, type ReactNode } from "react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ToastApi } from "@/components/toast-host";
+import { queryClient as appQueryClient } from "@/data/query-client";
+import { openUrlInWorkspaceBrowser } from "@/desktop/browser/open-url-in-workspace";
+import {
+  APP_SETTINGS_QUERY_KEY,
+  DEFAULT_CLIENT_SETTINGS,
+  type WebLinkOpenLocation,
+} from "@/hooks/use-settings/storage";
+import { openExternalUrl } from "@/utils/open-external-url";
 import type { InlinePathTarget } from "./parse";
 import { AssistantFileLinkResolverProvider } from "./provider";
 import type { DirectorySuggestionResult } from "./resolver";
 import { useAssistantFileLinkActions, useFileLink } from "./use-file-link";
 import type { OpenFileDisposition } from "@/workspace/file-open";
+
+const platform = vi.hoisted(() => ({ electron: false, remoteHostProxy: false }));
+
+vi.mock("@/constants/platform", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/constants/platform")>()),
+  getIsElectron: () => platform.electron,
+}));
+
+vi.mock("@/desktop/browser/proxy", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/desktop/browser/proxy")>()),
+  shouldRouteWorkspaceUrlToProxiedBrowser: () => platform.remoteHostProxy,
+}));
+
+vi.mock("@/desktop/browser/open-url-in-workspace", () => ({
+  openUrlInWorkspaceBrowser: vi.fn(),
+}));
 
 vi.mock("@/utils/open-external-url", () => ({
   openExternalUrl: vi.fn(async () => {}),
@@ -421,6 +445,165 @@ describe("inspecting a link before acting on it", () => {
       variant: "error",
       testID: "assistant-file-link-not-found-toast",
     });
+  });
+});
+
+describe("pressing a web link on desktop", () => {
+  const WORKSPACE = "workspace-1";
+  const LOCAL_URL = "http://localhost:3000/report";
+  const PUBLIC_URL = "https://example.com/report";
+
+  beforeEach(() => {
+    platform.electron = true;
+    vi.mocked(openUrlInWorkspaceBrowser).mockClear();
+    vi.mocked(openExternalUrl).mockClear();
+  });
+
+  afterEach(() => {
+    cleanup();
+    platform.electron = false;
+    platform.remoteHostProxy = false;
+    appQueryClient.removeQueries({ queryKey: APP_SETTINGS_QUERY_KEY });
+  });
+
+  function chooseWebLinkLocation(webLinkOpenLocation: WebLinkOpenLocation) {
+    appQueryClient.setQueryData(APP_SETTINGS_QUERY_KEY, {
+      ...DEFAULT_CLIENT_SETTINGS,
+      webLinkOpenLocation,
+    });
+  }
+
+  function webLinkActions(
+    workspaceId?: string,
+    onOpenBrowserUrl?: (url: string) => void,
+    workspaceRoot: string | undefined = "/Users/test/project",
+  ) {
+    const queryClient = createQueryClient();
+    function Wrapper({ children }: { children: ReactNode }) {
+      return (
+        <QueryClientProvider client={queryClient}>
+          <AssistantFileLinkResolverProvider
+            serverId="server-1"
+            workspaceId={workspaceId}
+            workspaceRoot={workspaceRoot}
+            onOpenBrowserUrl={onOpenBrowserUrl}
+          >
+            {children}
+          </AssistantFileLinkResolverProvider>
+        </QueryClientProvider>
+      );
+    }
+    return renderHook(() => useAssistantFileLinkActions(), { wrapper: Wrapper }).result.current;
+  }
+
+  function press(url: string, invertWebLinkTarget = false) {
+    const links = webLinkActions(WORKSPACE);
+    act(() => {
+      links.open({ href: url }, "preferred", { invertWebLinkTarget });
+    });
+  }
+
+  async function expectOpenedInPaseo(url: string) {
+    await waitFor(() => {
+      expect(openUrlInWorkspaceBrowser).toHaveBeenCalledWith({
+        serverId: "server-1",
+        workspaceId: "workspace-1",
+        url,
+      });
+    });
+    expect(openExternalUrl).not.toHaveBeenCalled();
+  }
+
+  async function expectOpenedInBrowser(url: string) {
+    await waitFor(() => {
+      expect(openExternalUrl).toHaveBeenCalledWith(url);
+    });
+    expect(openUrlInWorkspaceBrowser).not.toHaveBeenCalled();
+  }
+
+  it("opens a local address in a Paseo tab when the setting asks for local addresses", async () => {
+    chooseWebLinkLocation("paseo-local");
+    press(LOCAL_URL);
+    await expectOpenedInPaseo(LOCAL_URL);
+  });
+
+  it("keeps a public address in the browser when the setting asks for local addresses", async () => {
+    chooseWebLinkLocation("paseo-local");
+    press(PUBLIC_URL);
+    await expectOpenedInBrowser(PUBLIC_URL);
+  });
+
+  it("opens the other way while Command or Ctrl is held", async () => {
+    chooseWebLinkLocation("paseo-local");
+    press(LOCAL_URL, true);
+    await expectOpenedInBrowser(LOCAL_URL);
+
+    vi.mocked(openExternalUrl).mockClear();
+    press(PUBLIC_URL, true);
+    await expectOpenedInPaseo(PUBLIC_URL);
+  });
+
+  it("opens in a Paseo tab with Command or Ctrl held under the default setting", async () => {
+    chooseWebLinkLocation("browser");
+    press(PUBLIC_URL, true);
+    await expectOpenedInPaseo(PUBLIC_URL);
+  });
+
+  it("uses the browser under the default setting and before settings load", async () => {
+    chooseWebLinkLocation("browser");
+    press(LOCAL_URL);
+    await expectOpenedInBrowser(LOCAL_URL);
+
+    appQueryClient.removeQueries({ queryKey: APP_SETTINGS_QUERY_KEY });
+    vi.mocked(openExternalUrl).mockClear();
+    press(LOCAL_URL);
+    await expectOpenedInBrowser(LOCAL_URL);
+  });
+
+  it("uses the browser when the Markdown belongs to no workspace", async () => {
+    chooseWebLinkLocation("paseo");
+    const links = webLinkActions();
+    act(() => {
+      links.open({ href: LOCAL_URL }, "preferred");
+    });
+    await expectOpenedInBrowser(LOCAL_URL);
+  });
+
+  it("uses the browser while the workspace has no root, as the link menu does", async () => {
+    chooseWebLinkLocation("paseo");
+    const links = webLinkActions(WORKSPACE, undefined, "");
+    act(() => {
+      links.open({ href: LOCAL_URL }, "preferred");
+    });
+    await expectOpenedInBrowser(LOCAL_URL);
+  });
+
+  it("uses the browser outside the desktop app", async () => {
+    platform.electron = false;
+    chooseWebLinkLocation("paseo");
+    press(LOCAL_URL);
+    await expectOpenedInBrowser(LOCAL_URL);
+  });
+
+  it("keeps sending a remote host's loopback address to its proxied browser", async () => {
+    platform.remoteHostProxy = true;
+    chooseWebLinkLocation("paseo");
+    const proxied: string[] = [];
+    const links = webLinkActions(WORKSPACE, (url) => proxied.push(url));
+    act(() => {
+      links.open({ href: LOCAL_URL }, "preferred");
+    });
+    await waitFor(() => {
+      expect(proxied).toEqual([LOCAL_URL]);
+    });
+    expect(openUrlInWorkspaceBrowser).not.toHaveBeenCalled();
+    expect(openExternalUrl).not.toHaveBeenCalled();
+  });
+
+  it("never opens a non-web scheme in a Paseo tab", async () => {
+    chooseWebLinkLocation("paseo");
+    press("vscode://file/tmp/a.ts", true);
+    await expectOpenedInBrowser("vscode://file/tmp/a.ts");
   });
 });
 

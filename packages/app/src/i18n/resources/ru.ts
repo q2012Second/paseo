@@ -2794,7 +2794,23 @@ export const ru: TranslationResources = {
       addRoute: "Добавить маршрут",
       activeRoute: "Активный",
     },
-    layout: en.settings.layout,
+    layout: {
+      openInSidePane: {
+        ...en.settings.layout.openInSidePane,
+        sources: {
+          ...en.settings.layout.openInSidePane.sources,
+          webLinks: {
+            label: "Нажатие на веб-ссылку в чате или Markdown-файле",
+            hint: "Локальные и частные адреса: localhost, эта сеть, Tailscale. Удерживайте Command или Ctrl, чтобы открыть другим способом.",
+            options: {
+              browser: "Браузер по умолчанию",
+              paseoLocal: "Paseo для локальных и частных адресов",
+              paseo: "Paseo",
+            },
+          },
+        },
+      },
+    },
     editor: {
       title: "Редактор",
       vimKeybindings: "Сочетания клавиш Vim",

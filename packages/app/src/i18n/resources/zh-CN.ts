@@ -2716,7 +2716,23 @@ export const zhCN: TranslationResources = {
       addRoute: "添加路径",
       activeRoute: "当前使用",
     },
-    layout: en.settings.layout,
+    layout: {
+      openInSidePane: {
+        ...en.settings.layout.openInSidePane,
+        sources: {
+          ...en.settings.layout.openInSidePane.sources,
+          webLinks: {
+            label: "在聊天或 Markdown 文件中点击网页链接时",
+            hint: "本地和私有地址：localhost、本网络、Tailscale。按住 Command 或 Ctrl 点击，可改用另一种方式打开。",
+            options: {
+              browser: "默认浏览器",
+              paseoLocal: "本地和私有地址用 Paseo 打开",
+              paseo: "Paseo",
+            },
+          },
+        },
+      },
+    },
     editor: {
       title: "编辑器",
       vimKeybindings: "Vim 键位",

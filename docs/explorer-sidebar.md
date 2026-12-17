@@ -173,13 +173,22 @@ new target and never yanks an existing tab out of a user-selected pane.
 
 ## Routing preferences
 
-Desktop **Settings → Layout → Open location** has independent Main panel or On the side choices for
+Desktop **Settings → Chat & panes → Open location** has independent Main panel or On the side choices for
 Explorer Files, diffs, chat files, files opened from diffs, and subagents. They default to Main
 panel. Mobile ignores them.
 
 Pull requests have a three-way open location: Main panel, On the side, or Explorer sidebar. Explorer
 sidebar is the default. Compact layouts always open pull requests in Explorer regardless of this
 desktop preference.
+
+Web links in chat and Markdown files have their own row: Default browser (the default), Paseo for
+local and private addresses, or Paseo. Paseo opens the link in a new workspace browser tab, the same
+as the link menu's Open in Paseo. Local means this machine, a private network or a tailnet, decided
+from the parsed URL host only (`packages/app/src/utils/local-web-address.ts`). Command-click on Mac,
+Ctrl-click on Windows and Linux, opens the other place, under every value. With the default, a plain click still opens
+the default browser, and a Command- or Ctrl-click opens a Paseo tab. Browser web and mobile ignore
+the row. A remote host whose URLs route through the proxied workspace browser keeps that route
+first.
 
 Panels request an implicit open through the narrow `openPreferredTarget(target, source)` pane
 contract. Entry points outside panels use `openPreferredWorkspaceTarget`. Do not branch on a

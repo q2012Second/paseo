@@ -2786,7 +2786,23 @@ export const ptBR: TranslationResources = {
       addRoute: "Adicionar rota",
       activeRoute: "Ativa",
     },
-    layout: en.settings.layout,
+    layout: {
+      openInSidePane: {
+        ...en.settings.layout.openInSidePane,
+        sources: {
+          ...en.settings.layout.openInSidePane.sources,
+          webLinks: {
+            label: "Ao clicar em um link da web em um chat ou arquivo Markdown",
+            hint: "Endereços locais e privados: localhost, esta rede, Tailscale. Segure Command ou Ctrl para abrir do outro jeito.",
+            options: {
+              browser: "Navegador padrão",
+              paseoLocal: "Paseo para endereços locais e privados",
+              paseo: "Paseo",
+            },
+          },
+        },
+      },
+    },
     editor: {
       title: "Editor",
       vimKeybindings: "Atalhos do Vim",

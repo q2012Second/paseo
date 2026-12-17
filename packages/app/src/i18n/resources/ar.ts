@@ -2797,7 +2797,23 @@ export const ar: TranslationResources = {
       addRoute: "إضافة مسار",
       activeRoute: "نشط",
     },
-    layout: en.settings.layout,
+    layout: {
+      openInSidePane: {
+        ...en.settings.layout.openInSidePane,
+        sources: {
+          ...en.settings.layout.openInSidePane.sources,
+          webLinks: {
+            label: "عند النقر على رابط ويب في محادثة أو ملف Markdown",
+            hint: "العناوين المحلية والخاصة: localhost وهذه الشبكة وTailscale. اضغط مع الاستمرار على Command أو Ctrl لفتحه بالطريقة الأخرى.",
+            options: {
+              browser: "المتصفح الافتراضي",
+              paseoLocal: "Paseo للعناوين المحلية والخاصة",
+              paseo: "Paseo",
+            },
+          },
+        },
+      },
+    },
     editor: {
       title: "المحرر",
       vimKeybindings: "اختصارات Vim",

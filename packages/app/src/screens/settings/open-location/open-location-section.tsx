@@ -6,6 +6,7 @@ import {
   type OpenInSidePanePreferences,
   type PullRequestOpenLocation,
   type ServiceUrlBehavior,
+  type WebLinkOpenLocation,
 } from "@/hooks/use-settings";
 
 const SOURCES = [
@@ -22,6 +23,14 @@ const SERVICE_URL_LABEL_KEYS: Record<ServiceUrlBehavior, string> = {
   ask: "settings.general.serviceUrls.options.ask",
   "in-app": "settings.general.serviceUrls.options.inApp",
   external: "settings.general.serviceUrls.options.external",
+};
+
+const WEB_LINK_OPEN_LOCATIONS: readonly WebLinkOpenLocation[] = ["browser", "paseo-local", "paseo"];
+
+const WEB_LINK_LABEL_KEYS: Record<WebLinkOpenLocation, string> = {
+  browser: "settings.layout.openInSidePane.sources.webLinks.options.browser",
+  "paseo-local": "settings.layout.openInSidePane.sources.webLinks.options.paseoLocal",
+  paseo: "settings.layout.openInSidePane.sources.webLinks.options.paseo",
 };
 
 type OpenLocationSource = keyof OpenInSidePanePreferences | "pullRequests";
@@ -83,7 +92,30 @@ function ServiceUrlRow() {
   );
 }
 
-/** Where things open: files, diffs, subagents, pull requests, and script URLs. Desktop only. */
+function WebLinkRow() {
+  const { t } = useTranslation();
+  const { settings, updateSettings } = useAppSettings();
+  const options = useMemo(
+    () => WEB_LINK_OPEN_LOCATIONS.map((value) => ({ value, label: t(WEB_LINK_LABEL_KEYS[value]) })),
+    [t],
+  );
+  const change = useCallback(
+    (webLinkOpenLocation: WebLinkOpenLocation) => void updateSettings({ webLinkOpenLocation }),
+    [updateSettings],
+  );
+  return (
+    <SettingsSelect
+      label={t("settings.layout.openInSidePane.sources.webLinks.label")}
+      hint={t("settings.layout.openInSidePane.sources.webLinks.hint")}
+      value={settings.webLinkOpenLocation}
+      options={options}
+      onValueChange={change}
+      testID="settings-web-link-open-location"
+    />
+  );
+}
+
+/** Where things open: files, diffs, subagents, pull requests, script URLs and web links. Desktop only. */
 export function OpenLocationSection() {
   const { t } = useTranslation();
   const { settings, updateSettings } = useAppSettings();
@@ -117,6 +149,7 @@ export function OpenLocationSection() {
           onDestinationChange={handleDestinationChange}
         />
         <ServiceUrlRow />
+        <WebLinkRow />
       </SettingsCard>
     </SettingsSection>
   );
