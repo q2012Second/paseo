@@ -1,7 +1,12 @@
 import { useOverlayRegistration, type KeyboardInputEvent } from "@/keyboard";
 import { Modal } from "@/components/ui/modal";
 import { type ReactNode, useCallback, useEffect, useMemo, useState } from "react";
-import { Pressable, Text, View } from "react-native";
+import { Pressable, StyleSheet as RNStyleSheet, Text, View } from "react-native";
+import Animated, {
+  useAnimatedStyle,
+  useSharedValue,
+  type SharedValue,
+} from "react-native-reanimated";
 import { StyleSheet } from "react-native-unistyles";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import X from "lucide-react-native/icons/x";
@@ -44,6 +49,12 @@ export function AttachmentLightbox({ source, onClose }: AttachmentLightboxProps)
   const panelActive = useRetainedPanelActive();
   const open = source !== null && panelActive;
   const modalLayer = useGlobalOverlayLayer("modal", open);
+  const swipeProgress = useSharedValue(0);
+
+  // A swipe-close leaves the progress part-way; the next open starts from 0.
+  useEffect(() => {
+    if (!open) swipeProgress.value = 0;
+  }, [open, swipeProgress]);
 
   useEffect(() => {
     setErrored(false);
@@ -99,13 +110,10 @@ export function AttachmentLightbox({ source, onClose }: AttachmentLightboxProps)
         <WindowSafeArea>
           <WindowChromeRootRegion corners="both">
             <View ref={overlayHandle.ref} tabIndex={isWeb ? -1 : undefined} style={styles.root}>
-              <Pressable
-                testID="attachment-lightbox-backdrop"
-                tabIndex={isWeb ? -1 : undefined}
-                accessibilityRole="button"
-                accessibilityLabel={t("message.attachments.dismissImage")}
+              <LightboxBackdrop
+                label={t("message.attachments.dismissImage")}
                 onPress={onClose}
-                style={styles.backdrop}
+                swipeProgress={swipeProgress}
               />
               <LightboxImageArea>
                 {failed ? (
@@ -119,6 +127,8 @@ export function AttachmentLightbox({ source, onClose }: AttachmentLightboxProps)
                     fit={LIGHTBOX_FIT}
                     onError={handleImageError}
                     onPressOutsideContent={onClose}
+                    onSwipeDismiss={onClose}
+                    swipeDismissProgress={swipeProgress}
                     style={styles.imageViewport}
                     testID="attachment-lightbox"
                     uri={url}
@@ -130,6 +140,31 @@ export function AttachmentLightbox({ source, onClose }: AttachmentLightboxProps)
         </WindowSafeArea>
       </View>
     </Modal>
+  );
+}
+
+// Mounts with each open, so its animated style attaches in the same commit as the view.
+function LightboxBackdrop({
+  label,
+  onPress,
+  swipeProgress,
+}: {
+  label: string;
+  onPress: () => void;
+  swipeProgress: SharedValue<number>;
+}) {
+  const fadeStyle = useAnimatedStyle(() => ({ opacity: 1 - swipeProgress.value }), [swipeProgress]);
+  return (
+    <Animated.View style={[plainStyles.backdropFade, fadeStyle]}>
+      <Pressable
+        testID="attachment-lightbox-backdrop"
+        tabIndex={isWeb ? -1 : undefined}
+        accessibilityRole="button"
+        accessibilityLabel={label}
+        onPress={onPress}
+        style={styles.backdrop}
+      />
+    </Animated.View>
   );
 }
 
@@ -155,6 +190,17 @@ function LightboxImageArea({ children }: { children: ReactNode }) {
     </View>
   );
 }
+
+// Reanimated drives this view, so its style stays out of the themed Unistyles sheet.
+const plainStyles = RNStyleSheet.create({
+  backdropFade: {
+    position: "absolute",
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+  },
+});
 
 const styles = StyleSheet.create((theme) => ({
   root: {

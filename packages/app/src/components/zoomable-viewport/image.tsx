@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Image } from "expo-image";
 import { Platform, View, type StyleProp, type ViewStyle } from "react-native";
+import type { SharedValue } from "react-native-reanimated";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import type { ViewportFitOptions, ViewportSize } from "./geometry";
 import { measureImage } from "./image-size";
@@ -20,6 +21,8 @@ interface ZoomableImageProps {
   minScale?: number;
   onError?: () => void;
   onPressOutsideContent?: () => void;
+  onSwipeDismiss?: () => void;
+  swipeDismissProgress?: SharedValue<number>;
   style?: StyleProp<ViewStyle>;
   testID?: string;
   wheelActivation?: "always" | "modifier";
@@ -35,6 +38,8 @@ export function ZoomableImage({
   minScale = 1,
   onError,
   onPressOutsideContent,
+  onSwipeDismiss,
+  swipeDismissProgress,
   style,
   testID = "zoomable-image",
   wheelActivation = "always",
@@ -77,6 +82,8 @@ export function ZoomableImage({
       maxScale={maxScale}
       minScale={minScale}
       onPressOutsideContent={onPressOutsideContent}
+      onSwipeDismiss={onSwipeDismiss}
+      swipeDismissProgress={swipeDismissProgress}
       style={[style, paintedUri !== uri && styles.loading]}
       testID={testID}
       wheelActivation={wheelActivation}

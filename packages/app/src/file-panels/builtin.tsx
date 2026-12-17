@@ -1,11 +1,14 @@
 import { useWorkspace, useFileUrl } from "@getpaseo/plugin/client";
 import type { BuiltinFilePanelProps } from "./panels";
 import { useCallback, useState } from "react";
-import { ScrollView, Text, View } from "react-native";
+import { ScrollView, StyleSheet as RNStyleSheet, Text, View } from "react-native";
+import Animated, { useAnimatedStyle, useSharedValue } from "react-native-reanimated";
 import { StyleSheet } from "react-native-unistyles";
+import { usePaneContext } from "@/panels/pane-context";
 import { ZoomableImage } from "@/components/zoomable-viewport/image";
 import { useSessionStore } from "@/stores/session-store";
 import { FileHtmlPreview } from "./html-preview";
+import { imageSwipeCloses } from "./image-swipe";
 import { FilePanelLoading } from "./loading";
 import { FileMarkdownPreview } from "./markdown-preview";
 import { TextFilePanel, type TextFilePreviewProps } from "./source/panel";
@@ -59,11 +62,34 @@ function HtmlPreview({ text }: TextFilePreviewProps) {
   );
 }
 
-function ImagePanel({ file }: BuiltinFilePanelProps) {
+/** The image fades by at most this much while a swipe pulls it away. */
+const IMAGE_SWIPE_FADE = 0.6;
+
+function ImagePanel({ file, layout }: BuiltinFilePanelProps) {
   const url = useFileUrl(file);
   if (url.status === "loading") return <FilePanelLoading />;
   if (url.status === "error") return <FilePanelError message={url.error.message} />;
-  return <ZoomableImage uri={url.url} testID="image-file-preview" />;
+  return <FadingImage uri={url.url} compact={layout.compact} />;
+}
+
+function FadingImage({ uri, compact }: { uri: string; compact: boolean }) {
+  const { host, closeCurrentTab } = usePaneContext();
+  const swipeProgress = useSharedValue(0);
+  const fadeStyle = useAnimatedStyle(
+    () => ({ opacity: 1 - IMAGE_SWIPE_FADE * swipeProgress.value }),
+    [swipeProgress],
+  );
+  const swipeCloses = imageSwipeCloses(host, compact);
+  return (
+    <Animated.View style={[plainStyles.fade, fadeStyle]}>
+      <ZoomableImage
+        onSwipeDismiss={swipeCloses ? closeCurrentTab : undefined}
+        swipeDismissProgress={swipeCloses ? swipeProgress : undefined}
+        uri={uri}
+        testID="image-file-preview"
+      />
+    </Animated.View>
+  );
 }
 
 function FilePanelError({ message }: { message: string }) {
@@ -88,6 +114,11 @@ export function BuiltinFilePanelView({
   const Component = components[panel.id];
   return <Component {...props} />;
 }
+
+// Reanimated drives the fade wrapper, so its style stays out of the themed Unistyles sheet.
+const plainStyles = RNStyleSheet.create({
+  fade: { flex: 1, minHeight: 0 },
+});
 
 const styles = StyleSheet.create((theme) => ({
   container: { flex: 1, minHeight: 0 },

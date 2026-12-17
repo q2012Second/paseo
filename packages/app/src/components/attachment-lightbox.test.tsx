@@ -8,7 +8,7 @@ import type { AttachmentPreviewUrl } from "@/attachments/use-attachment-preview-
 import { CoreRegistriesProvider } from "@/core-actions/testing";
 import { AttachmentLightbox, type ImageLightboxSource } from "./attachment-lightbox";
 
-const { theme, imageMetadata, useAttachmentPreviewUrlMock } = vi.hoisted(() => {
+const { theme, imageMetadata, useAttachmentPreviewUrlMock, zoomableImageProps } = vi.hoisted(() => {
   const hoistedTheme = {
     spacing: { 1: 4, 2: 8, 3: 12, 4: 16 },
     iconSize: { sm: 14, md: 18, lg: 22 },
@@ -43,6 +43,7 @@ const { theme, imageMetadata, useAttachmentPreviewUrlMock } = vi.hoisted(() => {
     useAttachmentPreviewUrlMock: vi.fn<
       (metadata: AttachmentMetadata | null) => AttachmentPreviewUrl
     >(() => ({ status: "ready", url: "blob:preview" })),
+    zoomableImageProps: { current: null as Record<string, unknown> | null },
   };
 });
 const attachmentSource: ImageLightboxSource = { type: "attachment", metadata: imageMetadata };
@@ -89,6 +90,7 @@ vi.mock("react-native-gesture-handler", () => ({
 
 vi.mock("@/components/zoomable-viewport/image", () => ({
   ZoomableImage: (props: Record<string, unknown>) => {
+    zoomableImageProps.current = props;
     const actions = props.actions as Array<{
       label: string;
       onPress: () => void;
@@ -149,6 +151,7 @@ beforeEach(() => {
   document.body.appendChild(container);
   root = createRoot(container);
   useAttachmentPreviewUrlMock.mockReturnValue({ status: "ready", url: "blob:preview" });
+  zoomableImageProps.current = null;
 });
 
 afterEach(() => {
@@ -251,5 +254,34 @@ describe("AttachmentLightbox", () => {
     });
 
     expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps the backdrop a labelled button", () => {
+    render(<AttachmentLightbox source={attachmentSource} onClose={vi.fn()} />);
+
+    const backdrop = queryByTestId("attachment-lightbox-backdrop");
+    expect(backdrop?.getAttribute("role")).toBe("button");
+    expect(backdrop?.getAttribute("aria-label")).toBe("Dismiss image");
+  });
+
+  it("passes the close handler to the image as the swipe handler", () => {
+    const onClose = vi.fn();
+    render(<AttachmentLightbox source={attachmentSource} onClose={onClose} />);
+
+    expect(zoomableImageProps.current?.onSwipeDismiss).toBe(onClose);
+  });
+
+  it("starts every open with the backdrop fully shown", () => {
+    const onClose = vi.fn();
+    render(<AttachmentLightbox source={attachmentSource} onClose={onClose} />);
+    const progress = zoomableImageProps.current?.swipeDismissProgress as { value: number };
+    expect(progress.value).toBe(0);
+
+    progress.value = 0.7;
+    render(<AttachmentLightbox source={null} onClose={onClose} />);
+    render(<AttachmentLightbox source={attachmentSource} onClose={onClose} />);
+
+    const reopened = zoomableImageProps.current?.swipeDismissProgress as { value: number };
+    expect(reopened.value).toBe(0);
   });
 });
