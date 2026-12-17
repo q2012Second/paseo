@@ -861,6 +861,8 @@ export const ru: TranslationResources = {
     },
     sheet: {
       openAsTab: "Открыть во вкладке",
+      copyContent: "Копировать содержимое файла",
+      contentCopiedLabel: "Содержимое файла",
     },
     tabs: {
       loading: "Загрузка...",
@@ -3274,6 +3276,7 @@ export const ru: TranslationResources = {
           main: "В основной панели",
           side: "В боковой панели",
           explorer: "В панели проводника",
+          card: "Карточка",
         },
         sources: {
           explorerFiles: {
@@ -3287,6 +3290,7 @@ export const ru: TranslationResources = {
           chatFiles: {
             label: "Нажатие на файл в чате с агентом",
             description: "Открывать ссылки на файлы и файлы из вызовов инструментов рядом с чатом",
+            hint: "Карточка: плавающий предпросмотр поверх чата. Удерживайте Command или Ctrl, чтобы открыть другим способом.",
           },
           diffFiles: {
             label: "Открытие исходного файла из просмотра изменений",

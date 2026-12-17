@@ -14,6 +14,8 @@ Explorer is a dedicated dock/overlay for workspace tools; the side pane is an or
 - Compact sheets render on the app overlay host above both sidebars (`useSheetPaneBridge` stays at the workspace boundary; both hosts forward the same Gorhom queue. See [floating-panels.md Gotcha 7](floating-panels.md#gotcha-7--a-sheet-cannot-read-context-from-its-call-site)).
 - `sheetsByWorkspace` stays in opening order and is never reordered (moving a sheet remounts its panel).
 - A sheet opened for an unseen workspace waits until that workspace arrives on screen.
+- A wide layout gets a sheet only when a caller asks (`asSheet`), and shows only the top one, as a card: stacked cards would hide each other. A covered card, and a card whose workspace is left, is hidden but stays mounted, so no edit is dropped.
+- A card passes `draggable={false}` because `SheetDragArea` calls Gorhom hooks that throw outside a bottom sheet.
 - **Unsaved-work limit:** widening the layout still moves a compact sheet's tab into a pane and drops edits autosave has not started writing.
 
 ## Space Budget & Layout
@@ -30,6 +32,8 @@ Explorer is a dedicated dock/overlay for workspace tools; the side pane is an or
 | `prefer`  | opens in requested pane  | stays where user placed it |
 | `focused` | opens in focused pane    | focuses where it lives     |
 | `ambient` | opens in compatible pane | focuses where it lives     |
+
+Chat files open in the main panel, beside it or in a card; Command/Ctrl-click flips between card and main panel. Older clients read only the side toggle, so the setting also writes `openInSidePane.chatFiles`.
 
 Web links in chat and Markdown files have their own desktop open location; Command/Ctrl-click opens the other place. A remote host that routes URLs through the proxied workspace browser keeps that route.
 

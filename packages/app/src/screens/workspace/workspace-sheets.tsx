@@ -19,6 +19,7 @@ import {
   useSheetPaneHost,
   useSheetPaneHostIfAny,
 } from "@/screens/workspace/sheet-pane";
+import { SheetCards } from "@/screens/workspace/sheet-cards";
 import { useTabPanelRevision } from "@/screens/workspace/workspace-pane-content";
 import { useWorkspaceLayoutStore, type SheetTab } from "@/stores/workspace-layout-store";
 import { useWorkspaceRef, useWorkspaceScreenModel } from "@/workspace/context";
@@ -34,15 +35,16 @@ interface SheetTabSheetProps {
 }
 
 /**
- * The workspace's sheet tabs, one sheet each, on the app-wide sheet stack. Their environment
- * crosses into the app overlay host so compact sheets cover both sidebars, and a sheet opened
- * from another one lands on top of it and uncovers it on close. Only compact layouts have sheet
- * tabs to show.
+ * The workspace's sheet tabs. On compact layouts, one sheet each, on the app-wide sheet stack.
+ * Their environment crosses into the app overlay host so compact sheets cover both sidebars, and
+ * a sheet opened from another one lands on top of it and uncovers it on close. On wide layouts,
+ * which have sheet tabs only when a caller asks for one, the top one as a card.
  */
 export const WorkspaceSheets = memo(function WorkspaceSheets() {
   const isCompact = useIsCompactFormFactor();
   const host = useSheetPaneHostIfAny();
-  return isCompact && host ? <SheetStack /> : null;
+  if (!host) return null;
+  return isCompact ? <SheetStack /> : <SheetCards />;
 });
 
 function SheetStack() {

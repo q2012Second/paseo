@@ -10,8 +10,12 @@ import type { WorkspaceCommandContext } from "./host";
 export interface WorkspaceFileCommands {
   /** Opens a file in the focused pane and reveals it. */
   open(location: WorkspaceFileLocation, parentTabId?: string | null): void;
-  /** Opens a file in the main area or beside it, according to the user's preference. */
-  openPreferred(input: { location: WorkspaceFileLocation; parentTabId?: string | null }): void;
+  /** Opens a file in the main area, beside it or in a card, according to the user's preference. */
+  openPreferred(input: {
+    location: WorkspaceFileLocation;
+    parentTabId?: string | null;
+    press?: WorkspaceFileOpenRequest["press"];
+  }): void;
   /** Opens a file the user asked for from inside a pane's tab. */
   openFromPane(input: {
     request: WorkspaceFileOpenRequest;
@@ -51,11 +55,11 @@ export function createWorkspaceFileCommands(
       if (!target || !screen) {
         return;
       }
-      host.openTarget.preferred({
+      host.openTarget.chatFile({
         workspaceKey,
         target,
-        source: "chatFiles",
-        preferences: screen.openInSidePane,
+        setting: screen.chatFileOpenLocation,
+        press: input.press,
         parentTabId: input.parentTabId,
       });
     },
@@ -72,7 +76,7 @@ export function createWorkspaceFileCommands(
         return;
       }
       if (request.disposition === "preferred") {
-        files.openPreferred({ location: request.location, parentTabId });
+        files.openPreferred({ location: request.location, parentTabId, press: request.press });
         return;
       }
       files.open(request.location, parentTabId);

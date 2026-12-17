@@ -851,6 +851,8 @@ export const zhCN: TranslationResources = {
     },
     sheet: {
       openAsTab: "作为标签页打开",
+      copyContent: "复制文件内容",
+      contentCopiedLabel: "文件内容",
     },
     tabs: {
       loading: "正在加载...",
@@ -3184,6 +3186,7 @@ export const zhCN: TranslationResources = {
           main: "主面板",
           side: "侧边面板",
           explorer: "资源管理器侧边栏",
+          card: "卡片",
         },
         sources: {
           explorerFiles: {
@@ -3197,6 +3200,7 @@ export const zhCN: TranslationResources = {
           chatFiles: {
             label: "点击智能体聊天中的文件",
             description: "在对话旁打开文件链接和工具调用中的文件",
+            hint: "卡片：悬浮在聊天上方的预览。按住 Command 或 Ctrl 点击，可改用另一种方式打开。",
           },
           diffFiles: {
             label: "点击差异中的文件",

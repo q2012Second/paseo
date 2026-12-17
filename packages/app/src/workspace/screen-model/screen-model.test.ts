@@ -91,7 +91,7 @@ function createFakeWorkspaceHost(layout = createTestLayoutStore()) {
   // Each open-target request with the pane that was focused when the host received it.
   const openTargetCalls: Array<
     (
-      | ({ kind: "preferred" } & Parameters<WorkspaceHostPort["openTarget"]["preferred"]>[0])
+      | ({ kind: "chatFile" } & Parameters<WorkspaceHostPort["openTarget"]["chatFile"]>[0])
       | ({ kind: "beside" } & Parameters<WorkspaceHostPort["openTarget"]["beside"]>[0])
       | ({ kind: "preview" } & Parameters<WorkspaceHostPort["openTarget"]["preview"]>[0])
     ) & { focusedPaneId: string | null }
@@ -316,9 +316,9 @@ function createFakeWorkspaceHost(layout = createTestLayoutStore()) {
       openView: (input) => explorerCalls.push({ kind: "view", ...input }),
     },
     openTarget: {
-      preferred(input) {
+      chatFile(input) {
         openTargetCalls.push({
-          kind: "preferred",
+          kind: "chatFile",
           ...input,
           focusedPaneId:
             layout.getState().layoutByWorkspace[input.workspaceKey]?.focusedPaneId ?? null,
@@ -823,6 +823,7 @@ function createBoundModel(
     branchName: "feature/x",
     providers: undefined,
     openInSidePane: { ...DEFAULT_OPEN_IN_SIDE_PANE_PREFERENCES, chatFiles: true },
+    chatFileOpenLocation: "card",
     ...liveOverrides,
   };
   const unbind = model.bindScreen(live);
@@ -999,19 +1000,24 @@ describe("WorkspaceScreenModel files commands", () => {
     expect(layout().parentTabIdByTabId?.[openedTabId]).toBe(parentTabId);
   });
 
-  it("opens preferred files with the bound side-pane preference and ignores empty paths", () => {
-    const { ws, fake, model, live } = createBoundModel();
+  it("opens preferred files at the bound chat file location and ignores empty paths", () => {
+    const { ws, fake, model } = createBoundModel();
+    const press = { invertWebLinkTarget: true };
 
-    model.commands.files.openPreferred({ location: { path: "a.ts" }, parentTabId: "tab-1" });
+    model.commands.files.openPreferred({
+      location: { path: "a.ts" },
+      parentTabId: "tab-1",
+      press,
+    });
     model.commands.files.openPreferred({ location: { path: "" } });
 
     expect(fake.openTargetCalls).toEqual([
       {
-        kind: "preferred",
+        kind: "chatFile",
         workspaceKey: ws.key,
         target: { kind: "file", path: "a.ts" },
-        source: "chatFiles",
-        preferences: live.openInSidePane,
+        setting: "card",
+        press,
         parentTabId: "tab-1",
         focusedPaneId: null,
       },
@@ -1021,6 +1027,7 @@ describe("WorkspaceScreenModel files commands", () => {
   it("focuses the requesting pane before a side or preferred open, and only when asked", () => {
     const { fake, model, rightPaneId, layout } = createTwoPaneModel();
     const location = { path: "a.ts" };
+    const press = { invertWebLinkTarget: true };
 
     model.commands.files.openFromPane({
       request: { location, disposition: "side" },
@@ -1030,7 +1037,7 @@ describe("WorkspaceScreenModel files commands", () => {
     });
     model.commands.panes.focus(DEFAULT_PANE_ID);
     model.commands.files.openFromPane({
-      request: { location, disposition: "preferred" },
+      request: { location, disposition: "preferred", press },
       paneId: rightPaneId,
       parentTabId: "tab-p",
       focusPaneBeforeOpen: true,
@@ -1046,9 +1053,10 @@ describe("WorkspaceScreenModel files commands", () => {
       fake.openTargetCalls.map((call) => [call.kind, call.parentTabId, call.focusedPaneId]),
     ).toEqual([
       ["beside", "tab-p", rightPaneId],
-      ["preferred", "tab-p", rightPaneId],
+      ["chatFile", "tab-p", rightPaneId],
       ["beside", "tab-p", DEFAULT_PANE_ID],
     ]);
+    expect(fake.openTargetCalls[1]).toMatchObject({ press });
     expect(layout().focusedPaneId).toBe(DEFAULT_PANE_ID);
   });
 
@@ -1174,6 +1182,7 @@ describe("WorkspaceScreenModel copy commands", () => {
       branchName: null,
       providers: undefined,
       openInSidePane: DEFAULT_OPEN_IN_SIDE_PANE_PREFERENCES,
+      chatFileOpenLocation: "main",
     });
     await model.commands.copy.branchName();
     unbind();

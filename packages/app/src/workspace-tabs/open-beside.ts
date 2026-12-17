@@ -1,5 +1,6 @@
 import { revealWorkspaceTab } from "./navigation";
-import type { OpenInSidePanePreferences } from "@/hooks/use-settings";
+import type { WebLinkPressOptions } from "@/assistant-file-links/web-link";
+import type { ChatFileOpenLocation, OpenInSidePanePreferences } from "@/hooks/use-settings";
 import {
   collectAllPanes,
   DEFAULT_PANE_ID,
@@ -27,6 +28,11 @@ export interface OpenWorkspaceTargetInput {
 export interface OpenPreferredWorkspaceTargetInput extends OpenWorkspaceTargetInput {
   source: OpenInSidePaneSource;
   preferences: OpenInSidePanePreferences;
+}
+
+export interface OpenChatFileInput extends OpenWorkspaceTargetInput {
+  setting: ChatFileOpenLocation;
+  press?: WebLinkPressOptions;
 }
 
 interface OpenWorkspaceTargetAtLocationInput extends OpenWorkspaceTargetInput {
@@ -90,6 +96,50 @@ export function openPreferredWorkspaceTarget(
     location: input.preferences[input.source] ? "side" : "main",
     parentTabId: input.parentTabId,
   });
+}
+
+/**
+ * Where a press on a chat file opens. Command (Mac) or Ctrl flips between the card and the main
+ * panel, so either is one press away whatever the setting.
+ */
+export function resolveChatFileOpenLocation(input: {
+  setting: ChatFileOpenLocation;
+  invert: boolean;
+}): ChatFileOpenLocation {
+  if (!input.invert) return input.setting;
+  return input.setting === "card" ? "main" : "card";
+}
+
+/**
+ * Opens a file pressed in chat or Markdown at the user's chat file location. Compact layouts
+ * already show a file in a sheet and ignore the desktop setting.
+ */
+export function openChatFile({ setting, press, ...input }: OpenChatFileInput): string | null {
+  const isCompact = useWorkspaceLayoutStore.getState().layoutMode === "compact";
+  const location = isCompact
+    ? "main"
+    : resolveChatFileOpenLocation({ setting, invert: press?.invertWebLinkTarget === true });
+  return location === "card"
+    ? openWorkspaceTargetAsCard(input)
+    : openWorkspaceTargetAtLocation({ ...input, location });
+}
+
+/**
+ * Shows the target in a card over the workspace (a sheet on compact layouts). A target already
+ * open as a tab is revealed there instead.
+ */
+export function openWorkspaceTargetAsCard(input: OpenWorkspaceTargetInput): string | null {
+  if (!input.workspaceKey) return null;
+  return revealWorkspaceTab(
+    input.workspaceKey,
+    useWorkspaceLayoutStore.getState().openTab({
+      workspaceKey: input.workspaceKey,
+      target: input.target,
+      intent: "reveal",
+      asSheet: true,
+      parentTabId: input.parentTabId ?? undefined,
+    }),
+  );
 }
 
 /** Opens an implicit target at the user's preferred main or side location. */

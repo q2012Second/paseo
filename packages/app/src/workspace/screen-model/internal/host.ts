@@ -1,5 +1,5 @@
 import type { CreateTerminalResponse, TerminalProfile } from "@getpaseo/protocol/messages";
-import type { OpenInSidePanePreferences } from "@/hooks/use-settings";
+import type { ChatFileOpenLocation, OpenInSidePanePreferences } from "@/hooks/use-settings";
 import type { WorkspaceDescriptor } from "@/stores/session-store";
 import type { WorkspaceLayoutStore } from "@/stores/workspace-layout-store";
 import type { BulkCloseScope } from "@/workspace-tabs/close";
@@ -9,8 +9,8 @@ import type {
   ExplorerSidebarQuery,
 } from "@/workspace-tabs/explorer-sidebar";
 import type {
+  OpenChatFileInput,
   OpenPreferredWorkspacePreviewInput,
-  OpenPreferredWorkspaceTargetInput,
   OpenWorkspaceTargetInput,
 } from "@/workspace-tabs/open-beside";
 import type { ProviderCommandProviders } from "@/utils/provider-command-templates";
@@ -210,11 +210,12 @@ export interface WorkspaceHostPort {
     toggle(input: ExplorerSidebarCommand): void;
     openView(input: ExplorerSidebarQuery & { view: WorkspaceExplorerView }): void;
   };
-  /** Opens a target in the main area or beside it, according to the user's preference. */
+  /** Opens a target in the main area, beside it or in a card. */
   openTarget: {
-    preferred(input: OpenPreferredWorkspaceTargetInput): string | null;
+    /** Where the user wants files pressed in chat. */
+    chatFile(input: OpenChatFileInput): string | null;
     beside(input: OpenWorkspaceTargetInput): string | null;
-    /** Like `preferred`, reusing the destination pane's unmodified preview tab. */
+    /** Where the user's preference says, reusing that pane's unmodified preview tab. */
     preview(input: OpenPreferredWorkspacePreviewInput): string | null;
   };
 }
@@ -228,6 +229,7 @@ export interface WorkspaceScreenLive {
   branchName: string | null;
   providers: ProviderCommandProviders;
   openInSidePane: OpenInSidePanePreferences;
+  chatFileOpenLocation: ChatFileOpenLocation;
 }
 
 /** What a command group needs from the model that builds it. */

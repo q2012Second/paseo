@@ -6,7 +6,7 @@ import {
   FloatingPanelPortalHostNameProvider,
 } from "@/components/ui/floating-panel-portal";
 import { WorkspaceTabDragScope } from "@/components/workspace-tab-drag-scope";
-import type { InlinePathTarget } from "@/assistant-file-links";
+import type { InlinePathTarget, WebLinkPressOptions } from "@/assistant-file-links";
 import {
   useWorkspaceExplorerControls,
   WorkspaceExplorer,
@@ -33,7 +33,11 @@ export interface WorkspaceShellProps {
   slotKey: string;
   screen: WorkspaceScreenState;
   isFocused: boolean;
-  onOpenMarkdownFile: (target: InlinePathTarget, disposition: OpenFileDisposition) => void;
+  onOpenMarkdownFile: (
+    target: InlinePathTarget,
+    disposition: OpenFileDisposition,
+    press?: WebLinkPressOptions,
+  ) => void;
 }
 
 /**

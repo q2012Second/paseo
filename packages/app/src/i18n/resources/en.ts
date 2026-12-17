@@ -850,6 +850,8 @@ export const en = {
     },
     sheet: {
       openAsTab: "Open as tab",
+      copyContent: "Copy file content",
+      contentCopiedLabel: "File content",
     },
     tabs: {
       loading: "Loading...",
@@ -3216,6 +3218,7 @@ export const en = {
           main: "Main panel",
           side: "On the side",
           explorer: "Explorer sidebar",
+          card: "Card",
         },
         sources: {
           explorerFiles: {
@@ -3229,6 +3232,7 @@ export const en = {
           chatFiles: {
             label: "Clicking a file in an agent chat",
             description: "Open file links and tool-call files beside the conversation",
+            hint: "Card: a floating preview over the chat. Hold Command or Ctrl to open the other way.",
           },
           diffFiles: {
             label: "Clicking a file in a diff",

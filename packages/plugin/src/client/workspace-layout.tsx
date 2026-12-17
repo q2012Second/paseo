@@ -69,7 +69,7 @@ export interface PluginWorkspaceLayoutState {
   readonly tabs: readonly PluginLayoutTab[];
   /** A main pane. The Explorer never takes focus; read its `activeTabId` for what it shows. */
   readonly focusedPaneId: string | null;
-  /** The focused pane's active tab, or the tab shown over the workspace on a phone. */
+  /** The focused pane's active tab, or the card or sheet shown over the workspace. */
   readonly focusedTabId: string | null;
   /** On a phone, the app's one Explorer overlay, whichever workspace is on screen. */
   readonly explorer: { readonly visible: boolean };
@@ -84,7 +84,7 @@ export interface PluginPane {
 
 export interface PluginLayoutTab {
   readonly id: string;
-  /** Null for a tab shown over the workspace on a phone. */
+  /** Null for a tab shown over the workspace (a card, or a sheet on a phone). */
   readonly paneId: string | null;
   /** Always qualified: `paseo/file`, `my-plugin/review`. */
   readonly panelId: string;
@@ -99,7 +99,7 @@ export interface PluginLayoutTab {
 
 export interface PluginTabLocation {
   readonly tabId: string;
-  /** Null for a tab shown over the workspace on a phone. */
+  /** Null for a tab shown over the workspace (a card, or a sheet on a phone). */
   readonly paneId: string | null;
 }
 
@@ -121,7 +121,7 @@ export type PluginPanelTargetParams = Readonly<Record<string, string | number | 
 
 /**
  * Where a tab goes. On phones and touch tablets, which have no splits, `pane`, `beside` and `split`
- * mean the main pane.
+ * mean the main pane, and `card` is a sheet.
  */
 export type PluginTabPlacement =
   /** The default. A panel that cannot live in the focused pane goes to its first location. */
@@ -134,7 +134,14 @@ export type PluginTabPlacement =
    * the split is sized as one made in the UI.
    */
   | { type: "split"; paneId: string; side: "left" | "right" | "top" | "bottom"; size?: number }
-  | { type: "explorer" };
+  | { type: "explorer" }
+  /**
+   * A floating card over the workspace on desktop, a sheet on a phone. Only panels that Paseo can
+   * show in a sheet (`paseo/file`); others throw. The tab's `paneId` is null. A file already open
+   * as a tab is revealed in its pane instead, and that pane's id comes back. With `intent:
+   * "background"` the file opens as a background tab.
+   */
+  | { type: "card" };
 
 export interface PluginOpenTabOptions {
   placement?: PluginTabPlacement;

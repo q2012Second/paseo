@@ -33,17 +33,19 @@ export interface WorkspaceActionsProps {
   openSetupTab(): void;
 }
 
-function readFocusedTabIdNow(workspaceKey: string): string | null {
-  const layoutState = useWorkspaceLayoutStore.getState();
-  const topSheetTabId = layoutState.sheetsByWorkspace[workspaceKey]?.at(-1)?.tab.tabId ?? null;
-  if (topSheetTabId) return topSheetTabId;
-  const layout = layoutState.layoutByWorkspace[workspaceKey];
+function readPaneTabIdNow(workspaceKey: string): string | null {
+  const layout = useWorkspaceLayoutStore.getState().layoutByWorkspace[workspaceKey];
   if (!layout) return null;
   return deriveWorkspacePaneState({
     layout,
     tabs: collectAllTabs(layout.root),
     paneId: layout.focusedPaneId,
   }).activeTabId;
+}
+
+function readFocusedTabIdNow(workspaceKey: string): string | null {
+  const sheets = useWorkspaceLayoutStore.getState().sheetsByWorkspace[workspaceKey];
+  return sheets?.at(-1)?.tab.tabId ?? readPaneTabIdNow(workspaceKey);
 }
 
 function ActionGroupBinding({
@@ -96,6 +98,8 @@ function BoundWorkspaceActions({
 
   const host: WorkspaceActionHost = {
     readFocusedTabId: () => readFocusedTabIdNow(workspaceKey),
+    readTabIdToCloseAround: () =>
+      isCompact ? readFocusedTabIdNow(workspaceKey) : readPaneTabIdNow(workspaceKey),
     canReopenClosedTab: () => canReopenClosedWorkspaceTabNow(workspaceKey),
     openPullRequest: ({ isCompact: compact, destination }) => {
       openWorkspacePullRequest({ isCompact: compact, workspaceKey, destination });

@@ -19,7 +19,7 @@ import { PENDING_MARKDOWN_IMAGE } from "@/components/markdown/source";
 import { ToastApiProvider } from "@/contexts/toast-api-context";
 import { ForgeShorthandProvider } from "@/git/forge-shorthand";
 import { i18n } from "@/i18n/i18next";
-import { saveAppSettings } from "@/hooks/use-settings";
+import { chatFileOpenLocationUpdate, saveAppSettings } from "@/hooks/use-settings";
 import { DEFAULT_OPEN_IN_SIDE_PANE_PREFERENCES } from "@/hooks/use-settings/storage";
 import { TestNavigationRouter } from "@/navigation/route-location/testing";
 import {
@@ -588,6 +588,7 @@ function WorkspaceOnScreen({
       branchName: null,
       providers: undefined,
       openInSidePane: DEFAULT_OPEN_IN_SIDE_PANE_PREFERENCES,
+      chatFileOpenLocation: "main",
     });
     return { workspace: ref, model: screenModel };
   }, [serverId, workspaceId]);
@@ -951,9 +952,7 @@ describe("plugin Markdown workspace", () => {
     await connectHost(serverId, ["ws-a"]);
     await saveAppSettings({
       queryClient,
-      updates: {
-        openInSidePane: { ...DEFAULT_OPEN_IN_SIDE_PANE_PREFERENCES, chatFiles: true },
-      },
+      updates: (current) => chatFileOpenLocationUpdate(current, "side"),
     });
 
     renderInApp(

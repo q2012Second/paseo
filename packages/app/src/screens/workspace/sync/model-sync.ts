@@ -54,9 +54,17 @@ export function useBindWorkspaceScreen(
   const directory = getWorkspaceDirectory(useWorkspace(serverId, workspaceId));
   const providers = useDaemonConfig(serverId).config?.providers;
   const openInSidePane = useSettings((settings) => settings.openInSidePane);
+  const chatFileOpenLocation = useSettings((settings) => settings.chatFileOpenLocation);
   // Layout effect: commands run from other layout effects and must find the screen bound.
   useLayoutEffect(
-    () => model.bindScreen({ directory, branchName, providers, openInSidePane }),
-    [model, directory, branchName, providers, openInSidePane],
+    () =>
+      model.bindScreen({
+        directory,
+        branchName,
+        providers,
+        openInSidePane,
+        chatFileOpenLocation,
+      }),
+    [model, directory, branchName, providers, openInSidePane, chatFileOpenLocation],
   );
 }

@@ -14,12 +14,16 @@ import {
   collectAllPanes,
   collectAllTabs,
   findPaneById,
+  findTabMatching,
   useWorkspaceLayoutStore,
 } from "@/stores/workspace-layout-store";
 import {
+  openChatFile,
   openPreferredWorkspacePreview,
   openPreferredWorkspaceTarget,
+  openWorkspaceTargetAsCard,
   openWorkspaceTargetBeside,
+  resolveChatFileOpenLocation,
 } from "@/workspace-tabs/open-beside";
 import { workspaceRef } from "@/workspace/ref";
 
@@ -120,6 +124,98 @@ describe("previews under a sheet with unsaved work", () => {
     ]);
     const root = state.layoutByWorkspace[WORKSPACE_KEY].root;
     expect(findPaneById(root, "main")?.tabIds).toHaveLength(1);
+  });
+});
+
+describe("resolveChatFileOpenLocation", () => {
+  it.each([
+    ["main", false, "main"],
+    ["side", false, "side"],
+    ["card", false, "card"],
+    ["main", true, "card"],
+    ["side", true, "card"],
+    ["card", true, "main"],
+  ] as const)("opens %s with Command or Ctrl %s in %s", (setting, invert, expected) => {
+    expect(resolveChatFileOpenLocation({ setting, invert })).toBe(expected);
+  });
+});
+
+describe("openChatFile", () => {
+  const target = { kind: "file" as const, path: "src/chat.ts" };
+  const plain = { invertWebLinkTarget: false };
+  const inverted = { invertWebLinkTarget: true };
+
+  function whereShown(): "main" | "side" | "sheet" | null {
+    const state = useWorkspaceLayoutStore.getState();
+    if (state.sheetsByWorkspace[WORKSPACE_KEY]?.length) return "sheet";
+    const root = state.layoutByWorkspace[WORKSPACE_KEY].root;
+    const tab = findTabMatching(root, (candidate) => candidate.target.kind === "file");
+    if (!tab) return null;
+    return findPaneById(root, "main")?.tabIds.includes(tab.tabId) ? "main" : "side";
+  }
+
+  it.each([
+    ["split-panes", "main", undefined, "main"],
+    ["split-panes", "main", plain, "main"],
+    ["split-panes", "main", inverted, "sheet"],
+    ["split-panes", "side", plain, "side"],
+    ["split-panes", "side", inverted, "sheet"],
+    ["split-panes", "card", plain, "sheet"],
+    ["split-panes", "card", inverted, "main"],
+    ["compact", "card", plain, "sheet"],
+    ["compact", "card", inverted, "sheet"],
+    ["compact", "main", inverted, "sheet"],
+    ["compact", "side", undefined, "sheet"],
+  ] as const)("on %s, opens %s with press %j in %s", (layoutMode, setting, press, expected) => {
+    useWorkspaceLayoutStore.getState().setLayoutMode(layoutMode);
+    openChatFile({ workspaceKey: WORKSPACE_KEY, target, setting, press });
+    expect(whereShown()).toBe(expected);
+  });
+});
+
+describe("openWorkspaceTargetAsCard", () => {
+  const fileTarget = { kind: "file" as const, path: "src/card.ts" };
+
+  function mainPaneTabIds(): readonly string[] {
+    const root = useWorkspaceLayoutStore.getState().layoutByWorkspace[WORKSPACE_KEY].root;
+    return findPaneById(root, "main")?.tabIds ?? [];
+  }
+
+  it("shows the file in a card on split panes without adding a tab", () => {
+    useWorkspaceLayoutStore.getState().openTab({
+      workspaceKey: WORKSPACE_KEY,
+      target: { kind: "terminal", terminalId: "term-1" },
+      intent: "reveal",
+    });
+    const before = mainPaneTabIds();
+
+    const tabId = openWorkspaceTargetAsCard({ workspaceKey: WORKSPACE_KEY, target: fileTarget });
+
+    const sheet = useWorkspaceLayoutStore.getState().sheetsByWorkspace[WORKSPACE_KEY]?.at(-1);
+    expect(sheet?.tab).toMatchObject({ tabId, target: fileTarget });
+    expect(mainPaneTabIds()).toEqual(before);
+  });
+
+  it("reveals the file's tab when it is already open", () => {
+    const store = useWorkspaceLayoutStore.getState();
+    const fileTabId = store.openTab({
+      workspaceKey: WORKSPACE_KEY,
+      target: fileTarget,
+      intent: "reveal",
+    });
+    store.openTab({
+      workspaceKey: WORKSPACE_KEY,
+      target: { kind: "terminal", terminalId: "term-1" },
+      intent: "reveal",
+    });
+
+    const tabId = openWorkspaceTargetAsCard({ workspaceKey: WORKSPACE_KEY, target: fileTarget });
+
+    expect(tabId).toBe(fileTabId);
+    const state = useWorkspaceLayoutStore.getState();
+    expect(state.sheetsByWorkspace[WORKSPACE_KEY]).toBeUndefined();
+    const root = state.layoutByWorkspace[WORKSPACE_KEY].root;
+    expect(findPaneById(root, "main")?.focusedTabId).toBe(fileTabId);
   });
 });
 

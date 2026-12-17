@@ -19,6 +19,8 @@ const DECLINED: ActionDeclined = { handled: false };
 export interface WorkspaceActionHost {
   /** The tab that shows now: the top sheet's tab, else the focused pane's active tab. */
   readFocusedTabId(): string | null;
+  /** The tab whose neighbours close. A card on a wide layout has none; the pane under it has. */
+  readTabIdToCloseAround(): string | null;
   openPullRequest(input: { isCompact: boolean; destination: PullRequestOpenLocation }): void;
   openTargetBeside(target: WorkspaceTabTarget): void;
   toggleFocusMode(): void;
@@ -127,7 +129,7 @@ function closeTabsAround(
   close: (commands: WorkspaceActionCommands, tabId: string) => Promise<void>,
 ): WorkspaceActionHandler {
   return ({ commands, host }) => {
-    const currentTabId = host.readFocusedTabId();
+    const currentTabId = host.readTabIdToCloseAround();
     if (!currentTabId) return;
     void close(commands, currentTabId);
   };

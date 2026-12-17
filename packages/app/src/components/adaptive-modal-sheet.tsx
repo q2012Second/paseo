@@ -117,6 +117,9 @@ const styles = StyleSheet.create((theme) => ({
   nativeDialogBackground: {
     backgroundColor: "transparent",
   },
+  retainedHidden: {
+    display: "none",
+  },
   desktopOverlay: {
     ...StyleSheet.absoluteFill,
     pointerEvents: "auto" as const,
@@ -658,7 +661,9 @@ interface AdaptiveModalSheetBaseProps {
   header?: SheetHeader;
   /**
    * Leave out the header's close button when `header.back` is the only way out, as for a sheet
-   * that stands in for a page of the surface beneath it. Escape still closes the sheet.
+   * that stands in for a page of the surface beneath it. Escape still closes the sheet. With no
+   * `header`, it also leaves out the desktop card's floating close button, for a body whose own
+   * chrome closes it.
    */
   showCloseButton?: boolean;
   visible: boolean;
@@ -670,7 +675,16 @@ interface AdaptiveModalSheetBaseProps {
   dismissible?: boolean;
   /** Disable swipe-down and auto backdrop/Back dismiss so `onClose` can confirm before dismissal. */
   preventAutoDismiss?: boolean;
+  /**
+   * Pass false for a sheet whose owner keeps it open while its retained panel is hidden, such as
+   * a workspace's card. On web, once shown, it then stays mounted while hidden (the panel goes
+   * inactive or `visible` turns false), the way pane tabs stay mounted, so its body keeps its
+   * state. It takes no keys, focus or dismissal while hidden.
+   */
+  closeWhenPanelHides?: boolean;
   onDismiss?: () => void;
+  /** The desktop card's accessible name, for a body without a header title. */
+  accessibilityLabel?: string;
   children: ReactNode;
   /** Sticky footer rendered below the scrollable content. */
   footer?: ReactNode;
@@ -861,6 +875,41 @@ export function getDialogPresentation({
 }
 
 export function AdaptiveModalSheet(props: AdaptiveModalSheetProps) {
+  if (isWeb && props.closeWhenPanelHides === false) return <RetainedModalSheet {...props} />;
+  return <ClosingModalSheet {...props} />;
+}
+
+/**
+ * Renders nothing until first shown, then only hides: its body stays mounted until the owner
+ * removes the sheet.
+ */
+function RetainedModalSheet(props: AdaptiveModalSheetProps) {
+  const panelActive = useRetainedPanelActive();
+  const isCompact = useIsCompactFormFactor();
+  const visible = props.visible && panelActive;
+  const layout = getDialogPresentation({ isCompact, hasDom: typeof document !== "undefined" });
+  const [hasShown, setHasShown] = useState(visible);
+  if (visible && !hasShown) setHasShown(true);
+  const dialog = useDialogLifetime({
+    visible,
+    // Hidden, it hides at once: no fade, and no hold on the dim of another screen's dialogs.
+    enabled: layout.surface === "dialog" && visible,
+  });
+  return hasShown ? (
+    <AdaptiveModalSheetPresentation
+      {...props}
+      visible={visible}
+      layout={layout}
+      dialog={dialog}
+      onSheetDismissed={props.onDismiss ?? noop}
+      retained
+    />
+  ) : null;
+}
+
+function noop() {}
+
+function ClosingModalSheet(props: AdaptiveModalSheetProps) {
   // Only a web portal escapes a hidden panel, so only web has a presentation to take down.
   const panelActive = useRetainedPanelActive({ subscribe: isWeb });
   const isCompact = useIsCompactFormFactor();
@@ -965,6 +1014,14 @@ function DesktopTopSpace({ anchor }: { anchor: DesktopAnchor | undefined }) {
   return anchor === "top" ? <View style={styles.desktopTopSpace} /> : null;
 }
 
+/**
+ * A headerless card floats its own Close, unless its body closes it. Kept out of
+ * `AdaptiveModalSheetPresentation`, which sits at the complexity cap.
+ */
+function hasFloatingClose(header: SheetHeader | undefined, showCloseButton: boolean): boolean {
+  return !header && showCloseButton;
+}
+
 function AdaptiveModalSheetPresentation({
   header,
   showCloseButton: requestedShowCloseButton,
@@ -991,10 +1048,14 @@ function AdaptiveModalSheetPresentation({
   contextBridge = null,
   keyboard,
   initialFocus,
+  accessibilityLabel,
+  retained = false,
 }: AdaptiveModalSheetProps & {
   layout: DialogPresentation;
   dialog: DialogLifetime;
   onSheetDismissed: () => void;
+  /** Hide instead of fading out and unmounting when `visible` turns false (web desktop card). */
+  retained?: boolean;
 }) {
   const { t } = useTranslation();
   const { dismissible, onClose, showCloseButton, autoDismissible, onBackdropPress } =
@@ -1044,7 +1105,8 @@ function AdaptiveModalSheetPresentation({
     onClose,
     onBack: handleBack,
   });
-  const modalLayer = useGlobalOverlayLayer("modal", dialog.present);
+  // A hidden retained card gives up its layer, so it opens above whatever is on top when shown.
+  const modalLayer = useGlobalOverlayLayer("modal", retained ? visible : dialog.present);
   const handleDismiss = useCallback(() => {
     handleSheetDismiss();
     onSheetDismissed();
@@ -1060,8 +1122,12 @@ function AdaptiveModalSheetPresentation({
     [desktopMaxWidth, desktopHeight, hasFixedDesktopHeight],
   );
   const desktopOverlayStyle = useMemo(
-    () => [styles.desktopOverlay, host === "portal" && { zIndex: modalLayer }],
-    [host, modalLayer],
+    () => [
+      styles.desktopOverlay,
+      host === "portal" && { zIndex: modalLayer },
+      retained && !visible && styles.retainedHidden,
+    ],
+    [host, modalLayer, retained, visible],
   );
 
   const handleOverlayKeyDown = useCallback(
@@ -1183,7 +1249,7 @@ function AdaptiveModalSheetPresentation({
         )}
       </View>
       {footerView}
-      {header || !dismissible ? null : (
+      {hasFloatingClose(header, showCloseButton) ? (
         <IconButtonChromeProvider value="header-island">
           <View style={styles.floatingClose}>
             <ToolbarPill floating={false} testID="sheet-header-close-pill">
@@ -1195,7 +1261,7 @@ function AdaptiveModalSheetPresentation({
             </ToolbarPill>
           </View>
         </IconButtonChromeProvider>
-      )}
+      ) : null}
     </OverlayLayerProvider>
   );
 
@@ -1211,7 +1277,14 @@ function AdaptiveModalSheetPresentation({
     >
       <DismissBackdrop label={t("common.actions.dismiss")} onPress={onClose} />
       <DesktopTopSpace anchor={desktopAnchor} />
-      <View ref={overlayHandle.ref} style={desktopCardStyle} role="dialog" aria-modal tabIndex={-1}>
+      <View
+        ref={overlayHandle.ref}
+        style={desktopCardStyle}
+        role="dialog"
+        aria-modal
+        aria-label={accessibilityLabel}
+        tabIndex={-1}
+      >
         <ActionScope activation={overlayHandle.actionScope}>{cardInner}</ActionScope>
       </View>
     </DialogFadeOverlay>
@@ -1219,7 +1292,7 @@ function AdaptiveModalSheetPresentation({
 
   // On web, use portal to overlay root for consistent stacking with toasts
   if (host === "portal") {
-    if (!dialog.present) return null;
+    if (!dialog.present && !retained) return null;
     return createPortal(desktopContent, getOverlayRoot());
   }
 

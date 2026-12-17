@@ -27,8 +27,8 @@ import {
 import { openExplorerSidebarView, toggleExplorerSidebar } from "@/workspace-tabs/explorer-sidebar";
 import { revealWorkspaceTab } from "@/workspace-tabs/navigation";
 import {
+  openChatFile,
   openPreferredWorkspacePreview,
-  openPreferredWorkspaceTarget,
   openWorkspaceTargetBeside,
 } from "@/workspace-tabs/open-beside";
 import type { WorkspaceHostPort, WorkspaceTerminalListTarget } from "./host";
@@ -236,7 +236,7 @@ export function createWorkspaceHostPort(input: {
     browsers: { isSupported: getIsElectron, create: createBrowser },
     explorer: { toggle: toggleExplorerSidebar, openView: openExplorerSidebarView },
     openTarget: {
-      preferred: openPreferredWorkspaceTarget,
+      chatFile: openChatFile,
       beside: openWorkspaceTargetBeside,
       preview: openPreferredWorkspacePreview,
     },

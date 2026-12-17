@@ -2,20 +2,28 @@ import { useCallback, useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import { SettingsSection, SettingsCard, SettingsSelect } from "@/components/settings";
 import {
+  chatFileOpenLocationUpdate,
   useAppSettings,
+  type ChatFileOpenLocation,
   type OpenInSidePanePreferences,
   type PullRequestOpenLocation,
   type ServiceUrlBehavior,
   type WebLinkOpenLocation,
 } from "@/hooks/use-settings";
 
-const SOURCES = [
+type MainOrSideSource = Exclude<keyof OpenInSidePanePreferences, "chatFiles">;
+
+// Chat files have their own row, drawn between these two groups.
+const SOURCES_BEFORE_CHAT_FILES = [
   "explorerFiles",
   "diffs",
-  "chatFiles",
+] as const satisfies readonly MainOrSideSource[];
+const SOURCES_AFTER_CHAT_FILES = [
   "diffFiles",
   "subagents",
-] as const satisfies readonly (keyof OpenInSidePanePreferences)[];
+] as const satisfies readonly MainOrSideSource[];
+
+const CHAT_FILE_OPEN_LOCATIONS: readonly ChatFileOpenLocation[] = ["main", "side", "card"];
 
 const SERVICE_URL_BEHAVIORS: readonly ServiceUrlBehavior[] = ["ask", "in-app", "external"];
 
@@ -33,7 +41,7 @@ const WEB_LINK_LABEL_KEYS: Record<WebLinkOpenLocation, string> = {
   paseo: "settings.layout.openInSidePane.sources.webLinks.options.paseo",
 };
 
-type OpenLocationSource = keyof OpenInSidePanePreferences | "pullRequests";
+type OpenLocationSource = MainOrSideSource | "pullRequests";
 
 function OpenLocationRow({
   source,
@@ -66,6 +74,34 @@ function OpenLocationRow({
       value={destination}
       options={options}
       onValueChange={change}
+    />
+  );
+}
+
+function ChatFileRow() {
+  const { t } = useTranslation();
+  const { settings, updateSettings } = useAppSettings();
+  const options = useMemo(
+    () =>
+      CHAT_FILE_OPEN_LOCATIONS.map((value) => ({
+        value,
+        label: t(`settings.layout.openInSidePane.destinations.${value}`),
+      })),
+    [t],
+  );
+  const change = useCallback(
+    (chatFileOpenLocation: ChatFileOpenLocation) =>
+      void updateSettings((current) => chatFileOpenLocationUpdate(current, chatFileOpenLocation)),
+    [updateSettings],
+  );
+  return (
+    <SettingsSelect
+      label={t("settings.layout.openInSidePane.sources.chatFiles.label")}
+      hint={t("settings.layout.openInSidePane.sources.chatFiles.hint")}
+      value={settings.chatFileOpenLocation}
+      options={options}
+      onValueChange={change}
+      testID="settings-chat-file-open-location"
     />
   );
 }
@@ -131,17 +167,20 @@ export function OpenLocationSection() {
     },
     [settings.openInSidePane, updateSettings],
   );
+  const renderMainOrSideRow = (source: MainOrSideSource) => (
+    <OpenLocationRow
+      key={source}
+      source={source}
+      destination={settings.openInSidePane[source] ? "side" : "main"}
+      onDestinationChange={handleDestinationChange}
+    />
+  );
   return (
     <SettingsSection title={t("settings.layout.openInSidePane.title")}>
       <SettingsCard>
-        {SOURCES.map((source) => (
-          <OpenLocationRow
-            key={source}
-            source={source}
-            destination={settings.openInSidePane[source] ? "side" : "main"}
-            onDestinationChange={handleDestinationChange}
-          />
-        ))}
+        {SOURCES_BEFORE_CHAT_FILES.map(renderMainOrSideRow)}
+        <ChatFileRow />
+        {SOURCES_AFTER_CHAT_FILES.map(renderMainOrSideRow)}
         <OpenLocationRow
           source="pullRequests"
           destination={settings.pullRequestOpenLocation}

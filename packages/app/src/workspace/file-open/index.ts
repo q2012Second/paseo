@@ -1,3 +1,4 @@
+import type { WebLinkPressOptions } from "@/assistant-file-links/web-link";
 import { buildAbsoluteExplorerPath } from "@/utils/explorer-paths";
 import { isAbsolutePath } from "@/utils/path";
 
@@ -14,6 +15,8 @@ export type WorkspaceFileTabTarget = { kind: "file" } & WorkspaceFileLocation;
 export interface WorkspaceFileOpenRequest {
   location: WorkspaceFileLocation;
   disposition: OpenFileDisposition;
+  /** The `invertWebLinkTarget` flag also flips where a `"preferred"` file opens. */
+  press?: WebLinkPressOptions;
 }
 
 export function normalizeWorkspaceFileLocation(

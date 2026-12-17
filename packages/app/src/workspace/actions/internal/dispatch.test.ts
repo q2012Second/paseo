@@ -135,6 +135,7 @@ function setup(overrides: Partial<WorkspaceActionContext> = {}) {
   const sidebarState = { agentList: true, explorer: true };
   const host: WorkspaceActionHost = {
     readFocusedTabId: () => "focused-tab",
+    readTabIdToCloseAround: () => "pane-tab",
     canReopenClosedTab: () => true,
     openPullRequest: record("host.openPullRequest"),
     openTargetBeside: record("host.openTargetBeside"),
@@ -218,10 +219,10 @@ describe("workspace actions", () => {
       ["paseo.workspace.tab.close-left", "tabs.closeToLeft"],
       ["paseo.workspace.tab.close-right", "tabs.closeToRight"],
       ["paseo.workspace.tab.close-others", "tabs.closeOthers"],
-    ])("%s closes around the focused tab", (actionId, command) => {
+    ])("%s closes around the tab that has neighbours", (actionId, command) => {
       const { ctx, run } = setup();
-      expect(run(actionId).calls).toEqual([{ name: command, args: ["focused-tab"] }]);
-      ctx.host.readFocusedTabId = () => null;
+      expect(run(actionId).calls).toEqual([{ name: command, args: ["pane-tab"] }]);
+      ctx.host.readTabIdToCloseAround = () => null;
       expect(run(actionId).calls).toEqual([]);
     });
 

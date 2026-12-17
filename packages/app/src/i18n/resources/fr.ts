@@ -857,6 +857,8 @@ export const fr: TranslationResources = {
     },
     sheet: {
       openAsTab: "Ouvrir dans un onglet",
+      copyContent: "Copier le contenu du fichier",
+      contentCopiedLabel: "Contenu du fichier",
     },
     tabs: {
       loading: "Chargement…",
@@ -3282,6 +3284,7 @@ export const fr: TranslationResources = {
           main: "Panneau principal",
           side: "Sur le côté",
           explorer: "Barre latérale de l’explorateur",
+          card: "Carte",
         },
         sources: {
           explorerFiles: {
@@ -3298,6 +3301,7 @@ export const fr: TranslationResources = {
             label: "Clic sur un fichier dans une conversation d’agent",
             description:
               "Ouvrir les liens de fichiers et les fichiers des appels d’outils à côté de la conversation",
+            hint: "Carte : un aperçu flottant au-dessus de la discussion. Maintenez Commande ou Ctrl pour l'ouvrir de l'autre façon.",
           },
           diffFiles: {
             label: "Clic sur un fichier dans un diff",

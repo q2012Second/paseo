@@ -189,7 +189,7 @@ export function WorkspaceCenter({
     desktopFocusModeEnabled,
     compactHeaderFloating,
   });
-  // Renders nothing where panes own their sheets, so the column's topology never changes.
+  // Renders nothing while no sheet or card is open, so the column's topology never changes.
   const sheets = useMemo(() => <WorkspaceSheets key={workspaceKey} />, [workspaceKey]);
   const tabsNode = useMemo(
     () =>
@@ -239,7 +239,7 @@ export function WorkspaceCenter({
     tabsNode,
   ]);
 
-  // Compact sheets escape to the app overlay host, above both sidebars.
+  // Sheets and cards escape to the app overlay host, above both sidebars.
   return (
     <WorkspaceCenterColumn
       corners={chromeState.corners}

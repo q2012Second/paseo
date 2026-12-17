@@ -4,6 +4,7 @@ import {
   AssistantFileLinkResolverProvider,
   createInlinePathOpener,
   type InlinePathTarget,
+  type WebLinkPressOptions,
 } from "@/assistant-file-links";
 import { useIsCompactFormFactor } from "@/constants/layout";
 import { useOptionalToast } from "@/contexts/toast-context";
@@ -31,7 +32,11 @@ export function useWorkspacePathOpener({
   serverId: string;
   workspaceId: string;
   /** Pass a stable callback; a new one replaces the opener. */
-  openFile: (location: WorkspaceFileLocation, disposition: OpenFileDisposition) => void;
+  openFile: (
+    location: WorkspaceFileLocation,
+    disposition: OpenFileDisposition,
+    press?: WebLinkPressOptions,
+  ) => void;
   beforeOpenDirectory?: () => void;
 }) {
   const isCompact = useIsCompactFormFactor();
@@ -76,17 +81,23 @@ export function useWorkspaceMarkdownPathOpener({
   const { serverId, workspaceId } = useWorkspaceRef();
   const { commands } = useWorkspaceScreenModel();
   const openFile = useStableEvent(
-    (location: WorkspaceFileLocation, disposition: OpenFileDisposition) => {
+    (
+      location: WorkspaceFileLocation,
+      disposition: OpenFileDisposition,
+      press?: WebLinkPressOptions,
+    ) => {
       commands.files.openFromPane({
-        request: { location, disposition },
+        request: { location, disposition, press },
         parentTabId: activeTabId,
       });
     },
   );
   const opener = useWorkspacePathOpener({ serverId, workspaceId, openFile });
-  const openPath = useStableEvent((target: InlinePathTarget, disposition: OpenFileDisposition) => {
-    if (isFocused) void opener.open(target, disposition);
-  });
+  const openPath = useStableEvent(
+    (target: InlinePathTarget, disposition: OpenFileDisposition, press?: WebLinkPressOptions) => {
+      if (isFocused) void opener.open(target, disposition, press);
+    },
+  );
   return { opener, openPath };
 }
 
@@ -103,7 +114,11 @@ export function WorkspaceLinkEnvironment({
   workspaceId: string;
   /** Set where the workspace's panes are on screen, to offer the link actions that change them. */
   paneWorkspace?: WorkspaceRef;
-  onOpenWorkspaceFile?: (target: InlinePathTarget, disposition: OpenFileDisposition) => void;
+  onOpenWorkspaceFile?: (
+    target: InlinePathTarget,
+    disposition: OpenFileDisposition,
+    press?: WebLinkPressOptions,
+  ) => void;
   onOpenBrowserUrl?: (url: string) => void;
   children: ReactNode;
 }) {
@@ -135,7 +150,11 @@ export function WorkspaceMarkdownLinks({
   onOpenWorkspaceFile,
   children,
 }: {
-  onOpenWorkspaceFile: (target: InlinePathTarget, disposition: OpenFileDisposition) => void;
+  onOpenWorkspaceFile: (
+    target: InlinePathTarget,
+    disposition: OpenFileDisposition,
+    press?: WebLinkPressOptions,
+  ) => void;
   children: ReactNode;
 }) {
   const workspace = useWorkspaceRef();

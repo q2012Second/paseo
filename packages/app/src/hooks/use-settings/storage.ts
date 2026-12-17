@@ -56,6 +56,8 @@ export type ServiceUrlBehavior = "ask" | "in-app" | "external";
 export type WebLinkOpenLocation = "browser" | "paseo-local" | "paseo";
 export type WorkspaceTitleSource = "title" | "branch";
 export type PullRequestOpenLocation = "main" | "side" | "explorer";
+/** Where a plain press on a file in agent text opens. Desktop only. */
+export type ChatFileOpenLocation = "main" | "side" | "card";
 /** What a sidebar workspace row shows in the space to the right of its title. */
 export type SidebarWorkspaceTrailing = "diff" | "timestamp" | "none";
 /** How much of an agent's work the chat shows between the user's message and the reply. */
@@ -142,6 +144,8 @@ export interface AppSettings {
   /** Desktop-only preferences for implicit opens into the ordinary side pane. */
   openInSidePane: OpenInSidePanePreferences;
   pullRequestOpenLocation: PullRequestOpenLocation;
+  /** Written together with `openInSidePane.chatFiles`, which older readers still use. */
+  chatFileOpenLocation: ChatFileOpenLocation;
   notifications: NotificationPreferences;
 }
 
@@ -204,6 +208,7 @@ export const DEFAULT_CLIENT_SETTINGS: AppSettings = {
   filePanelAssociations: {},
   openInSidePane: DEFAULT_OPEN_IN_SIDE_PANE_PREFERENCES,
   pullRequestOpenLocation: "explorer",
+  chatFileOpenLocation: "main",
   notifications: DEFAULT_NOTIFICATION_PREFERENCES,
 };
 
@@ -340,6 +345,7 @@ const StoredAppSettingsSchema = z
         legacyPullRequestsInSidePane: undefined,
       }),
     pullRequestOpenLocation: z.enum(["main", "side", "explorer"]).optional(),
+    chatFileOpenLocation: z.enum(["main", "side", "card"]).optional().catch(undefined),
     notifications: z
       .unknown()
       .transform((value) => normalizeNotificationPreferences(value))
@@ -376,6 +382,8 @@ const StoredAppSettingsSchema = z
       openInSidePane,
       pullRequestOpenLocation:
         stored.pullRequestOpenLocation ?? (legacyPullRequestsInSidePane ? "side" : "explorer"),
+      chatFileOpenLocation:
+        stored.chatFileOpenLocation ?? (openInSidePane.chatFiles ? "side" : "main"),
       uiBaseFontSize,
       contentFontSize: stored.contentFontSize ?? uiBaseFontSize,
       sidebarChecksDisplay,
@@ -508,6 +516,17 @@ export async function loadSettingsFromStorage(deps: SettingsDeps): Promise<Setti
     ...appSettings,
     manageBuiltInDaemon: desktopSettings.daemon.manageBuiltInDaemon,
     releaseChannel: desktopSettings.releaseChannel,
+  };
+}
+
+/** The settings a chat file open location writes. Older clients read only the side toggle. */
+export function chatFileOpenLocationUpdate(
+  current: AppSettings,
+  chatFileOpenLocation: ChatFileOpenLocation,
+): Pick<AppSettings, "chatFileOpenLocation" | "openInSidePane"> {
+  return {
+    chatFileOpenLocation,
+    openInSidePane: { ...current.openInSidePane, chatFiles: chatFileOpenLocation === "side" },
   };
 }
 

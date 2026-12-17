@@ -1,8 +1,12 @@
 import type { MarkdownProps } from "@getpaseo/plugin/client/ui";
 import { useEffect, type ReactNode } from "react";
-import { useAssistantFileLinkEnvironment, type InlinePathTarget } from "@/assistant-file-links";
+import {
+  useAssistantFileLinkEnvironment,
+  type InlinePathTarget,
+  type WebLinkPressOptions,
+} from "@/assistant-file-links";
 import { MarkdownRenderer } from "@/components/markdown/renderer";
-import { useAppSettings, type OpenInSidePanePreferences } from "@/hooks/use-settings";
+import { useAppSettings, type ChatFileOpenLocation } from "@/hooks/use-settings";
 import { useStableEvent } from "@/hooks/use-stable-event";
 import { useHostRuntimeClient } from "@/runtime/host-runtime";
 import {
@@ -19,7 +23,7 @@ import {
 } from "@/workspace/file-open";
 import { workspaceRef } from "@/workspace/ref";
 import {
-  openPreferredWorkspaceTarget,
+  openChatFile,
   openWorkspaceTargetAtLocation,
   openWorkspaceTargetBeside,
   type OpenWorkspaceTargetInput,
@@ -81,12 +85,12 @@ function HostMarkdown({
 function openFileTab(
   input: OpenWorkspaceTargetInput,
   disposition: OpenFileDisposition,
-  preferences: OpenInSidePanePreferences,
+  chatFile: { setting: ChatFileOpenLocation; press?: WebLinkPressOptions },
 ) {
   if (disposition === "side") {
     openWorkspaceTargetBeside(input);
   } else if (disposition === "preferred") {
-    openPreferredWorkspaceTarget({ ...input, source: "chatFiles", preferences });
+    openChatFile({ ...input, ...chatFile });
   } else {
     openWorkspaceTargetAtLocation({ ...input, location: "main" });
   }
@@ -119,9 +123,13 @@ function NamedWorkspaceMarkdown({
     leaveOverlay();
     navigateToWorkspace({ serverId, workspaceId: id });
   });
-  const { openInSidePane } = useAppSettings().settings;
+  const { chatFileOpenLocation } = useAppSettings().settings;
   const openFile = useStableEvent(
-    (location: WorkspaceFileLocation, disposition: OpenFileDisposition) => {
+    (
+      location: WorkspaceFileLocation,
+      disposition: OpenFileDisposition,
+      press?: WebLinkPressOptions,
+    ) => {
       // The workspace goes on screen first, so a first visit's own tabs stay behind the file.
       showWorkspace();
       openFileTab(
@@ -130,7 +138,7 @@ function NamedWorkspaceMarkdown({
           target: createWorkspaceFileTabTarget(location),
         },
         disposition,
-        openInSidePane,
+        { setting: chatFileOpenLocation, press },
       );
     },
   );
@@ -141,14 +149,16 @@ function NamedWorkspaceMarkdown({
     beforeOpenDirectory: showWorkspace,
   });
   useEffect(() => () => opener.cancel(), [opener]);
-  const openPath = useStableEvent((target: InlinePathTarget, disposition: OpenFileDisposition) => {
-    if (!panes?.onOpenWorkspaceFile) {
-      void opener.open(target, disposition);
-      return;
-    }
-    leaveOverlay();
-    panes.onOpenWorkspaceFile(target, disposition);
-  });
+  const openPath = useStableEvent(
+    (target: InlinePathTarget, disposition: OpenFileDisposition, press?: WebLinkPressOptions) => {
+      if (!panes?.onOpenWorkspaceFile) {
+        void opener.open(target, disposition, press);
+        return;
+      }
+      leaveOverlay();
+      panes.onOpenWorkspaceFile(target, disposition, press);
+    },
+  );
 
   const { openBrowser } = usePluginHostNavigation(serverId);
   const openBrowserUrl = useStableEvent((url: string) => {
