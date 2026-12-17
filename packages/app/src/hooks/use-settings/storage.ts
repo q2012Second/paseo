@@ -52,6 +52,8 @@ export type SendBehavior = ActiveTurnBehavior | "queue";
 // A stored "beta" from before Nightly reads as Stable until the user chooses Nightly.
 export type ReleaseChannel = "stable" | "nightly";
 export type ServiceUrlBehavior = "ask" | "in-app" | "external";
+/** Where a plain press on a web link in agent text opens. Desktop only. */
+export type WebLinkOpenLocation = "browser" | "paseo-local" | "paseo";
 export type WorkspaceTitleSource = "title" | "branch";
 export type PullRequestOpenLocation = "main" | "side" | "explorer";
 /** What a sidebar workspace row shows in the space to the right of its title. */
@@ -106,6 +108,7 @@ export interface AppSettings {
   language: AppLanguage;
   sendBehavior: SendBehavior;
   serviceUrlBehavior: ServiceUrlBehavior;
+  webLinkOpenLocation: WebLinkOpenLocation;
   terminalScrollbackLines: number;
   uiFontFamily: string; // "" = platform default UI stack
   monoFontFamily: string; // "" = platform default mono stack
@@ -174,6 +177,7 @@ export const DEFAULT_CLIENT_SETTINGS: AppSettings = {
   language: "system",
   sendBehavior: "steer",
   serviceUrlBehavior: "ask",
+  webLinkOpenLocation: "browser",
   terminalScrollbackLines: DEFAULT_TERMINAL_SCROLLBACK_LINES,
   uiFontFamily: "",
   monoFontFamily: "",
@@ -261,6 +265,7 @@ const StoredAppSettingsSchema = z
       .catch("system"),
     sendBehavior: z.enum(["interrupt", "steer", "queue"]).catch("steer"),
     serviceUrlBehavior: z.enum(["ask", "in-app", "external"]).catch("ask"),
+    webLinkOpenLocation: z.enum(["browser", "paseo-local", "paseo"]).catch("browser"),
     terminalScrollbackLines: clampedNumber(
       MIN_TERMINAL_SCROLLBACK_LINES,
       MAX_TERMINAL_SCROLLBACK_LINES,

@@ -3303,6 +3303,15 @@ export const ru: TranslationResources = {
           serviceUrls: {
             label: "Нажатие на URL сервиса скрипта",
           },
+          webLinks: {
+            label: "Нажатие на веб-ссылку в чате или Markdown-файле",
+            hint: "Локальные и частные адреса: localhost, эта сеть, Tailscale. Удерживайте Command или Ctrl, чтобы открыть другим способом.",
+            options: {
+              browser: "Браузер по умолчанию",
+              paseoLocal: "Paseo для локальных и частных адресов",
+              paseo: "Paseo для всех адресов",
+            },
+          },
         },
       },
     },

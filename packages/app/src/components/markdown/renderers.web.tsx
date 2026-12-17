@@ -31,6 +31,7 @@ import { Tooltip, TooltipTrigger, TooltipContent } from "@/components/ui/tooltip
 import { useStableEvent } from "@/hooks/use-stable-event";
 import { useOpenLinkMenu } from "./link-menu";
 import { LinkModeContext } from "./link-mode";
+import { MarkdownLinkModifierContext } from "./link-modifier-context";
 import { FencedCodeBlock, useRenderedCodeFence } from "./fence";
 import { isRecognizedLink, markdownLinkSource } from "./source";
 import { WebBlockquote } from "./quote-block.web";
@@ -262,6 +263,19 @@ function NavigableWebLink({ link, anchorProps, plainText, children }: LinkRender
     return recognized ? { ...base, [MARKDOWN_COPY_RECOGNIZED_LINK_ATTRIBUTE]: "true" } : base;
   }, [anchorProps, hasTooltipContent, recognized]);
   const openLinkMenu = useOpenLinkMenu();
+  const modifierRef = useContext(MarkdownLinkModifierContext);
+  const handleClick = useStableEvent((event: MouseEvent<HTMLAnchorElement>) => {
+    if (!modifierRef) {
+      anchorProps.onClick?.(event);
+      return;
+    }
+    modifierRef.current = event.metaKey || event.ctrlKey;
+    try {
+      anchorProps.onClick?.(event);
+    } finally {
+      modifierRef.current = false;
+    }
+  });
   const handleContextMenu = useStableEvent((event: MouseEvent) => {
     const point = { x: event.pageX, y: event.pageY };
     if (!openLinkMenu?.({ url: link.url, sourceType: link.sourceType }, point)) return;
@@ -276,6 +290,7 @@ function NavigableWebLink({ link, anchorProps, plainText, children }: LinkRender
       {...copyAnchorProps}
       {...pressableProps}
       href={resolvedHref}
+      onClick={handleClick}
       onContextMenu={handleContextMenu}
     >
       {children}

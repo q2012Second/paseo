@@ -11,7 +11,10 @@ import { MARKDOWN_COPY_RECOGNIZED_LINK_ATTRIBUTE } from "@/assistant-selection-c
 import { ToastApiProvider } from "@/contexts/toast-api-context";
 import { AgentCommandsProvider } from "@/agent-commands";
 import { ComposerEditingSession, useComposerEditingSession } from "@/composer/editing-session";
+import { queryClient as appQueryClient } from "@/data/query-client";
+import { openUrlInWorkspaceBrowser } from "@/desktop/browser/open-url-in-workspace";
 import { ForgeShorthandProvider } from "@/git/forge-shorthand";
+import { APP_SETTINGS_QUERY_KEY, DEFAULT_CLIENT_SETTINGS } from "@/hooks/use-settings/storage";
 import { i18n } from "@/i18n/i18next";
 import { compileMarkdownMatcherPattern } from "@/markdown-matchers/pattern";
 import {
@@ -27,7 +30,25 @@ import {
 } from "@/test/connected-host";
 import { LinkModeContext } from "./link-mode";
 import { MarkdownRenderer, type MarkdownMatchers } from "./renderer";
+import { openExternalUrl } from "@/utils/open-external-url";
+import { getShortcutOs } from "@/utils/shortcut-platform";
+import { workspaceRef, type WorkspaceRef } from "@/workspace/ref";
 import { WEB_RENDERERS } from "./renderers.web";
+
+const platform = vi.hoisted(() => ({ electron: false }));
+
+vi.mock("@/constants/platform", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/constants/platform")>()),
+  getIsElectron: () => platform.electron,
+}));
+
+vi.mock("@/desktop/browser/open-url-in-workspace", () => ({
+  openUrlInWorkspaceBrowser: vi.fn(),
+}));
+
+vi.mock("@/utils/open-external-url", () => ({
+  openExternalUrl: vi.fn(async () => {}),
+}));
 
 const Link = WEB_RENDERERS.link;
 const LINK_TEXT = "src/index.ts";
@@ -178,6 +199,7 @@ function renderMarkdownWithProviders(
     agentCommands?: boolean;
     onOpenWorkspaceFile?: (target: { path: string }) => void;
     wrap?: (content: ReactNode) => ReactNode;
+    workspace?: WorkspaceRef;
   } = {},
 ) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -202,6 +224,8 @@ function renderMarkdownWithProviders(
       <AssistantFileLinkResolverProvider
         workspaceRoot={options.workspaceRoot}
         onOpenWorkspaceFile={options.onOpenWorkspaceFile}
+        serverId={options.workspace?.serverId}
+        workspace={options.workspace}
       >
         {content}
       </AssistantFileLinkResolverProvider>
@@ -509,6 +533,107 @@ describe("web Markdown block spacing", () => {
       trailingMargins.push(`${element.tagName} ${getComputedStyle(element).marginBottom}`);
     }
     expect(trailingMargins.filter((margin) => !margin.endsWith(" 0px"))).toEqual([]);
+  });
+});
+
+describe("web link clicks with Command or Ctrl held", () => {
+  const WORKSPACE = workspaceRef("server-1", "workspace-1");
+  const MOD_KEY = getShortcutOs() === "mac" ? "Meta" : "Control";
+
+  beforeEach(async () => {
+    await preloadMarkdownParser();
+    platform.electron = true;
+    appQueryClient.setQueryData(APP_SETTINGS_QUERY_KEY, {
+      ...DEFAULT_CLIENT_SETTINGS,
+      webLinkOpenLocation: "paseo-local",
+    });
+    vi.mocked(openUrlInWorkspaceBrowser).mockClear();
+    vi.mocked(openExternalUrl).mockClear();
+  });
+
+  afterEach(() => {
+    platform.electron = false;
+    appQueryClient.removeQueries({ queryKey: APP_SETTINGS_QUERY_KEY });
+  });
+
+  it("opens the other way only for the click that held the key", async () => {
+    renderMarkdownWithProviders("See https://example.com/report now.", {
+      workspaceRoot: "/repo",
+      workspace: WORKSPACE,
+    });
+    const link = page.getByRole("link", { name: "https://example.com/report", exact: true });
+
+    await userEvent.click(link, { modifiers: [MOD_KEY] });
+    await expect
+      .poll(() => vi.mocked(openUrlInWorkspaceBrowser).mock.calls)
+      .toEqual([
+        [{ serverId: "server-1", workspaceId: "workspace-1", url: "https://example.com/report" }],
+      ]);
+    expect(openExternalUrl).not.toHaveBeenCalled();
+
+    await userEvent.click(link);
+    await expect
+      .poll(() => vi.mocked(openExternalUrl).mock.calls)
+      .toEqual([["https://example.com/report"]]);
+    expect(openUrlInWorkspaceBrowser).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("web link clicks with web links set to open in Paseo", () => {
+  const WORKSPACE = workspaceRef("server-1", "workspace-1");
+
+  beforeEach(async () => {
+    await preloadMarkdownParser();
+    platform.electron = true;
+    appQueryClient.setQueryData(APP_SETTINGS_QUERY_KEY, {
+      ...DEFAULT_CLIENT_SETTINGS,
+      webLinkOpenLocation: "paseo",
+    });
+    vi.mocked(openUrlInWorkspaceBrowser).mockClear();
+    vi.mocked(openExternalUrl).mockClear();
+  });
+
+  afterEach(() => {
+    platform.electron = false;
+    appQueryClient.removeQueries({ queryKey: APP_SETTINGS_QUERY_KEY });
+  });
+
+  it("keeps third-party https-only text in the default browser", async () => {
+    renderMarkdownWithProviders("See https://example.com/report now.", {
+      workspaceRoot: "/repo",
+      workspace: WORKSPACE,
+      destinations: "https",
+    });
+
+    await userEvent.click(
+      page.getByRole("link", { name: "https://example.com/report", exact: true }),
+    );
+    await expect
+      .poll(() => vi.mocked(openExternalUrl).mock.calls)
+      .toEqual([["https://example.com/report"]]);
+    expect(openUrlInWorkspaceBrowser).not.toHaveBeenCalled();
+  });
+
+  it("opens a forge reference in a Paseo tab", async () => {
+    renderMarkdownWithProviders("Fixed in #123.", {
+      workspaceRoot: "/repo",
+      workspace: WORKSPACE,
+      forgeShorthand: true,
+    });
+
+    await userEvent.click(page.getByRole("link", { name: "#123", exact: true }));
+    await expect
+      .poll(() => vi.mocked(openUrlInWorkspaceBrowser).mock.calls)
+      .toEqual([
+        [
+          {
+            serverId: "server-1",
+            workspaceId: "workspace-1",
+            url: "https://github.com/paseo-app/paseo/issues/123",
+          },
+        ],
+      ]);
+    expect(openExternalUrl).not.toHaveBeenCalled();
   });
 });
 

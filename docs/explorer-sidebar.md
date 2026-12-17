@@ -31,4 +31,6 @@ Explorer is a dedicated dock/overlay for workspace tools; the side pane is an or
 | `focused` | opens in focused pane    | focuses where it lives     |
 | `ambient` | opens in compatible pane | focuses where it lives     |
 
+Web links in chat and Markdown files have their own desktop open location; Command/Ctrl-click opens the other place. A remote host that routes URLs through the proxied workspace browser keeps that route.
+
 Implicit opens use `prefer` so they never yank an existing tab out of a user-chosen pane. Closing an auto-opened PR tab opts that workspace out of future automatic PR opens.

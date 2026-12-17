@@ -18,3 +18,4 @@ export {
 } from "./use-file-link";
 
 export { createInlinePathOpener } from "./path-open";
+export { openWebLinkInPaseo, type WebLinkPressOptions } from "./web-link";

@@ -3315,6 +3315,15 @@ export const fr: TranslationResources = {
           serviceUrls: {
             label: "Clic sur l’URL de service d’un script",
           },
+          webLinks: {
+            label: "Clic sur un lien web dans une discussion ou un fichier Markdown",
+            hint: "Adresses locales et privées : localhost, ce réseau, Tailscale. Maintenez Commande ou Ctrl pour l'ouvrir de l'autre façon.",
+            options: {
+              browser: "Navigateur par défaut",
+              paseoLocal: "Paseo pour les adresses locales et privées",
+              paseo: "Paseo",
+            },
+          },
         },
       },
     },

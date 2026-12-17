@@ -52,6 +52,7 @@ import {
   type Settings,
   type SidebarWorkspaceTrailing,
   type SettingsDeps,
+  type WebLinkOpenLocation,
   type WorkspaceTitleSource,
 } from "./storage";
 
@@ -98,6 +99,7 @@ export type {
   Settings,
   SettingsDeps,
   SidebarWorkspaceTrailing,
+  WebLinkOpenLocation,
   WorkspaceTitleSource,
 };
 

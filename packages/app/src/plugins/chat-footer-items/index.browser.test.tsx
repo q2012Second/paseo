@@ -507,6 +507,7 @@ describe("AgentStreamView plugin timeline rows and chat footers", () => {
       expect(onOpenWorkspaceFile).toHaveBeenCalledWith({
         location: expect.objectContaining({ path: "docs/report.md" }),
         disposition: expect.any(String),
+        press: { invertWebLinkTarget: false },
       }),
     );
   });

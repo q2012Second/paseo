@@ -19,6 +19,7 @@ import {
 } from "react-native-enriched-markdown";
 import { withUnistyles } from "react-native-unistyles";
 import {
+  openWebLinkInPaseo,
   useAssistantFileLinkActions,
   useAssistantFileLinkEnvironment,
   type AssistantFileLinkSource,
@@ -70,6 +71,7 @@ import { useMarkdownOccurrenceContext } from "./occurrence-context";
 import { CodeFenceDocument, CodeFenceRegistryContext, useCodeFenceSegments } from "./fence";
 import { HostMarkdownMatchersContext } from "./host-matchers";
 import { LinkModeContext, type LinkMode } from "./link-mode";
+import { MarkdownLinkModifierContext } from "./link-modifier-context";
 
 export type { MarkdownDestinations };
 export type MarkdownSoftBreaks = "break" | "join";
@@ -466,9 +468,23 @@ function MarkdownPartBody({
     ],
   );
   const linkMode = useCallback((link: LinkPressEvent) => linkModeOf(readLink(link)), [readLink]);
+  const linkModifierRef = useRef(false);
   const pressLink = useStableEvent((event: LinkPressEvent) => {
+    const press = { invertWebLinkTarget: linkModifierRef.current };
     const link = readLink(event);
     if (link.kind === "web") {
+      // https-only surfaces show third-party text, not agent output: they keep the browser.
+      if (
+        !httpsOnly &&
+        openWebLinkInPaseo({
+          url: link.url,
+          workspace: environment.workspace,
+          workspaceRoot: environment.workspaceRoot,
+          press,
+        })
+      ) {
+        return;
+      }
       void openExternalUrl(link.url).catch((error) => {
         console.warn("[MarkdownRenderer] Failed to open external URL", error);
         toast?.error(t("workspace.linkActions.openFailed"));
@@ -476,7 +492,7 @@ function MarkdownPartBody({
     } else if (link.kind === "command") {
       commandHints?.insert(link.command);
     } else if (link.kind === "source") {
-      actions.open(link.source, "preferred");
+      actions.open(link.source, "preferred", press);
     } else if (link.kind === "matcher") {
       // Pressed synchronously, so the matcher can still open a browser tab.
       void (async () => link.press(leaveOverlay))().catch((error) => {
@@ -515,6 +531,7 @@ function MarkdownPartBody({
   return (
     <LinkModeContext.Provider value={linkMode}>
       <CodeFenceDocument markdown={markdown} streaming={streaming} messagePhase={messagePhase}>
+        <MarkdownLinkModifierContext.Provider value={linkModifierRef}>
         <LinkMenu describeLink={describeLink}>
           <MarkdownBlockStack imageSources={imageSources}>
             {segments.map((segment) =>
@@ -542,6 +559,7 @@ function MarkdownPartBody({
             )}
           </MarkdownBlockStack>
         </LinkMenu>
+        </MarkdownLinkModifierContext.Provider>
       </CodeFenceDocument>
     </LinkModeContext.Provider>
   );
