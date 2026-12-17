@@ -89,7 +89,7 @@ function createWorkspaceAutoNameStub(): WorkspaceAutoName {
   });
 }
 
-function createTerminalManager() {
+function createTerminalManager(backgroundTerminalIds: ReadonlySet<string> = new Set()) {
   let listener: TerminalActivityListener | null = null;
 
   const manager = createStub<TerminalManager>({
@@ -99,6 +99,7 @@ function createTerminalManager() {
         listener = null;
       };
     }),
+    isBackgroundTerminal: (id: string) => backgroundTerminalIds.has(id),
   });
 
   function emit(event: TerminalActivityTransitionEvent): void {
@@ -494,6 +495,38 @@ describe("VoiceAssistantWebSocketServer terminal attention notifications", () =>
     const payload = readTerminalAttentionMessage(ws);
     expect(payload.reason).toBe("needs_input");
     expect(payload.title).toBe("Terminal needs input");
+  });
+
+  it("raises no attention and sends no push for a background terminal", async () => {
+    const { manager, emit } = createTerminalManager(new Set(["term-run"]));
+    const { server, pushNotifications } = createServer(
+      manager,
+      createWorkspaceRegistry([workspaceRecord()]),
+    );
+    const ws = connectClient(server);
+
+    emit(
+      transition({
+        previousState: "working",
+        previousChangedAt: 1000,
+        state: "idle",
+        changedAt: 11001,
+        id: "term-run",
+      }),
+    );
+    emit(
+      transition({
+        previousState: "working",
+        previousChangedAt: 1000,
+        state: "attention",
+        changedAt: 15000,
+        id: "term-run",
+      }),
+    );
+    await flushAsync();
+
+    expectNoTerminalAttentionMessage(ws);
+    expect(pushNotifications.sent).toHaveLength(0);
   });
 
   it("sends push notification when no clients are present", async () => {

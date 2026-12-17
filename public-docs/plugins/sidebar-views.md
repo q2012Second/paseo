@@ -134,7 +134,8 @@ terminal through its handle. `useTerminals({ hosts: [hostId] })` requires a host
 host; other entity hooks continue working. Keep host selection outside an error boundary so the
 user can select another host. Omit `hosts` to require the capability on every connected host.
 
-Terminal snapshots contain `workspace`, `title`, `isScript` and `createdAt`. A terminal kept alive
+Terminal snapshots contain `workspace`, `title`, `isScript`, `background` and `createdAt`.
+`background` marks a helper terminal that the app opens no tab for. A terminal kept alive
 by a worker from before timestamp tracking has `createdAt: null`. Script ownership follows
 workspace script runtime entries. The host observation follows terminal creation, closure, title
 changes and reconnects, and releases when its last plugin subscriber leaves.

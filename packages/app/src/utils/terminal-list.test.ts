@@ -64,4 +64,13 @@ describe("terminal-list", () => {
 
     expect(result).toEqual([{ id: "term-3", name: "Terminal 3", title: "Build Output" }]);
   });
+
+  it("keeps the background mark from create responses", () => {
+    const result = upsertTerminalListEntry({
+      terminals: [],
+      terminal: { id: "term-run", name: "run", cwd: "/tmp/project", background: true },
+    });
+
+    expect(result).toEqual([{ id: "term-run", name: "run", background: true }]);
+  });
 });

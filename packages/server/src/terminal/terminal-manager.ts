@@ -72,9 +72,13 @@ export interface TerminalManager {
    */
   getUnavailableError?(): Error | null;
   getTerminals(cwd: string, options?: { workspaceId?: string }): Promise<TerminalSession[]>;
+  /** Set by `withBackgroundTerminals`; without it no terminal is background. */
+  isBackgroundTerminal?(id: string): boolean;
   createTerminal(options: {
     /** Where the terminal comes from, for plugins' `terminal.create.before` hooks. */
     origin?: TerminalOrigin;
+    /** Keeps the terminal out of discovery; see `withBackgroundTerminals`. */
+    background?: boolean;
     id?: string;
     cwd: string;
     workspaceId: string;

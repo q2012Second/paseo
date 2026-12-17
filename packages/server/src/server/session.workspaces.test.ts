@@ -9166,8 +9166,13 @@ async function createSessionWithTerminalManager(options: {
   workspaces: PersistedWorkspaceRecord[];
   projects: PersistedProjectRecord[];
   onMessage?: (message: SessionOutboundMessage) => void;
+  backgroundTerminalIds?: ReadonlySet<string>;
 }): Promise<{ session: TestSession; terminalManager: TerminalManager }> {
-  const terminalManager = createTerminalManager();
+  const backgroundTerminalIds = options.backgroundTerminalIds ?? new Set<string>();
+  const terminalManager: TerminalManager = {
+    ...createTerminalManager(),
+    isBackgroundTerminal: (id) => backgroundTerminalIds.has(id),
+  };
   terminalManagers.push(terminalManager);
 
   const projectRegistry: SessionOptions["projectRegistry"] = {
@@ -9407,6 +9412,54 @@ test("terminal activity contribution change updates the correct workspace", asyn
       status: "running",
     },
   });
+});
+
+test("background terminal activity adds nothing to the workspace status", async () => {
+  const emitted: SessionOutboundMessage[] = [];
+  const cwd = mkdtempSync(path.join(tmpdir(), "paseo-session-background-activity-"));
+  const workspace = createPersistedWorkspaceRecord({
+    workspaceId: "ws-background-activity",
+    projectId: "proj-background-activity",
+    cwd,
+    kind: "directory",
+    displayName: "background-activity",
+    createdAt: "2026-03-01T12:00:00.000Z",
+    updatedAt: "2026-03-01T12:00:00.000Z",
+  });
+  const project = createPersistedProjectRecord({
+    projectId: "proj-background-activity",
+    rootPath: cwd,
+    kind: "non_git",
+    displayName: "background-activity",
+    createdAt: "2026-03-01T12:00:00.000Z",
+    updatedAt: "2026-03-01T12:00:00.000Z",
+  });
+  const { terminalManager } = await createSessionWithTerminalManager({
+    workspaces: [workspace],
+    projects: [project],
+    onMessage: (message) => emitted.push(message),
+    backgroundTerminalIds: new Set(["term-run"]),
+  });
+
+  const isRunningUpdate = (
+    message: Extract<SessionOutboundMessage, { type: "workspace_update" }>,
+  ) =>
+    message.payload.kind === "upsert" &&
+    message.payload.workspace.id === workspace.workspaceId &&
+    message.payload.workspace.status === "running";
+  const run = await terminalManager.createTerminal({
+    id: "term-run",
+    cwd,
+    workspaceId: workspace.workspaceId,
+  });
+  await terminalManager.setTerminalActivity(run.id, "working");
+  await flushTerminalContributionWork();
+
+  expect(filterByType(emitted, "workspace_update").filter(isRunningUpdate)).toEqual([]);
+
+  const shell = await terminalManager.createTerminal({ cwd, workspaceId: workspace.workspaceId });
+  await terminalManager.setTerminalActivity(shell.id, "working");
+  await waitForWorkspaceUpdate(emitted, isRunningUpdate, "a plain terminal marks it running");
 });
 
 async function createWorkspaceWithTerminals(name: string) {

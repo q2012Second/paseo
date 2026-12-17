@@ -194,9 +194,10 @@ Creation options:
 | `name`            | Optional terminal name.                                                                                                  |
 | `command`, `args` | Optional executable and argument array. Omit them to start the default shell.                                            |
 | `size`            | Optional initial viewport: `{ rows, cols }`.                                                                             |
+| `background`      | Optional. `true` opens no tab in the app. Requires `features.backgroundTerminals`; older hosts throw.                    |
 | `requestId`       | Optional request correlation ID.                                                                                         |
 
-List options are `workspaceId`, `cwd`, and `requestId`. `workspaceId` selects ownership, including terminals started outside the workspace directory. When it is present, `cwd` does not restrict the results. Without an ID, `cwd` filters by workspace root directory. Each entry contains `id`, `workspaceId`, `cwd`, and `name`; `cwd` is the terminal's actual starting directory.
+List options are `workspaceId`, `cwd`, and `requestId`. `workspaceId` selects ownership, including terminals started outside the workspace directory. When it is present, `cwd` does not restrict the results. Without an ID, `cwd` filters by workspace root directory. Each entry contains `id`, `workspaceId`, `cwd`, `name`, and `background`; `cwd` is the terminal's actual starting directory. The SDK lists background terminals with `background: true`. Apps older than background terminals never list them, because they would give each one a tab.
 
 Terminal handles expose:
 

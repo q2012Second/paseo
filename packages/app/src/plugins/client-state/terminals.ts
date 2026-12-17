@@ -46,16 +46,18 @@ export function createPluginTerminalsSource(hosts: TerminalHostsSource): PluginT
         const title = terminal.title ?? terminal.name;
         const createdAt = terminal.createdAt ?? null;
         const isScript = terminal.isScript === true;
+        const background = terminal.background === true;
         const cached = previous.get(terminal.id);
         if (
           cached &&
           cached.workspace === workspace &&
           cached.title === title &&
           cached.createdAt === createdAt &&
-          cached.isScript === isScript
+          cached.isScript === isScript &&
+          cached.background === background
         )
           return [cached];
-        return [Object.freeze({ ref, hostId, workspace, title, createdAt, isScript })];
+        return [Object.freeze({ ref, hostId, workspace, title, createdAt, isScript, background })];
       }),
     );
     errors = new Map([...errors].filter(([id]) => id !== hostId));

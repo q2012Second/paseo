@@ -2819,7 +2819,11 @@ async onSelect({ paseo, workspace, workspaceLayout }) {
 
 Paseo adds a tab by itself for a new terminal and for a new agent that has no parent. That can
 happen before your `open` runs, and `open` leaves an open tab where it is. Call `move` to put such a
-tab in its place. A child agent, created with `parent`, gets no tab by itself.
+tab in its place. A child agent, created with `parent`, gets no tab by itself. Neither does a
+terminal created with `background: true`: open its tab by id when the user asks for it. That tab
+closes when the terminal ends. An app older than background terminals ignores the option, and the
+terminal gets a tab. To be sure, create the terminal from your plugin's server; see
+[the SDK terminal options](/docs/sdk/reference#clientterminals).
 
 ## File panels
 

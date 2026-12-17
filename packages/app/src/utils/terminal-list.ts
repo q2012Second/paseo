@@ -8,6 +8,7 @@ function toTerminalListEntry(input: { terminal: CreatedTerminal }): TerminalList
     id: input.terminal.id,
     name: input.terminal.name,
     ...(input.terminal.title ? { title: input.terminal.title } : {}),
+    ...(input.terminal.background ? { background: true } : {}),
   };
 }
 

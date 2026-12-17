@@ -1434,6 +1434,8 @@ export class Session {
       hasBinaryChannel: () => this.onBinaryMessage !== null,
       supportsChunkedReplay: (source) =>
         this.supportsForSource(CLIENT_CAPS.terminalChunkedReplay, source),
+      supportsBackgroundTerminals: (source) =>
+        this.supportsForSource(CLIENT_CAPS.backgroundTerminals, source),
       isPathWithinRoot: (rootPath, candidatePath) => this.isPathWithinRoot(rootPath, candidatePath),
       sessionLogger: this.sessionLogger,
       listTerminalWorkspaceRefs: () => this.listActiveWorkspaceRefs(),
@@ -6388,7 +6390,8 @@ export class Session {
   private async listTerminalActivityContributions(): Promise<
     Array<{ cwd: string; workspaceId?: string; activity: TerminalActivity | null }>
   > {
-    return (await this.listAllTerminals()).map((session) => {
+    return (await this.listAllTerminals()).flatMap((session) => {
+      if (this.terminalManager?.isBackgroundTerminal?.(session.id)) return [];
       const contribution: { cwd: string; workspaceId?: string; activity: TerminalActivity | null } =
         {
           cwd: session.cwd,
@@ -6397,7 +6400,7 @@ export class Session {
       if (session.workspaceId) {
         contribution.workspaceId = session.workspaceId;
       }
-      return contribution;
+      return [contribution];
     });
   }
 

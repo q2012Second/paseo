@@ -3210,6 +3210,52 @@ describe("create_agent MCP tool", () => {
     });
   });
 
+  it("inspect_workspace counts a working terminal but not a background one", async () => {
+    const { agentManager, agentStorage } = createTestDeps();
+    const workspace = createPersistedWorkspaceRecord({
+      workspaceId: "ws-inspect-terminals",
+      projectId: "project-1",
+      cwd: REPO_CWD,
+      kind: "directory",
+      displayName: "Terminal Workspace",
+      createdAt: "2026-07-17T00:00:00.000Z",
+      updatedAt: "2026-07-17T00:00:00.000Z",
+    });
+    const workingTerminal = (id: string) => ({
+      id,
+      cwd: REPO_CWD,
+      workspaceId: workspace.workspaceId,
+      getActivity: () => ({ state: "working" as const, changedAt: 1_000 }),
+    });
+    const backgroundIds = new Set(["term-run"]);
+    let terminals = [workingTerminal("term-run")];
+    const server = await createAgentMcpServer({
+      agentManager,
+      agentStorage,
+      providerSnapshotManager: createOpenCodeManager().manager,
+      terminalManager: createTerminalManagerStub({
+        listDirectories: vi.fn(() => [REPO_CWD]),
+        getTerminals: vi.fn(async () => terminals) as unknown as TerminalManager["getTerminals"],
+        isBackgroundTerminal: (id) => backgroundIds.has(id),
+      }),
+      workspaceRegistry: {
+        get: vi.fn(async (id) => (id === workspace.workspaceId ? workspace : null)),
+        listActive: vi.fn(async () => [workspace]),
+        upsert: vi.fn(async () => undefined),
+      },
+      logger,
+    });
+    const inspect = () =>
+      invokeToolWithParsedInput(registeredTool(server, "inspect_workspace"), {
+        workspaceId: workspace.workspaceId,
+      });
+
+    expect((await inspect()).structuredContent).toMatchObject({ status: "done" });
+
+    terminals = [workingTerminal("term-run"), workingTerminal("term-user")];
+    expect((await inspect()).structuredContent).toMatchObject({ status: "running" });
+  });
+
   it("passes initial metadata through create_workspace for local and worktree isolation", async () => {
     const { agentManager, agentStorage } = createTestDeps();
     const directoryCalls: Array<{

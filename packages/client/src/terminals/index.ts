@@ -5,6 +5,8 @@ export interface PaseoTerminal {
   workspaceId: string;
   cwd: string;
   name: string;
+  /** A helper that apps open no tab for. Fixed at creation. */
+  background: boolean;
 }
 
 function parseTerminal(value: unknown): PaseoTerminal {
@@ -25,6 +27,7 @@ function parseTerminal(value: unknown): PaseoTerminal {
     workspaceId: record.workspaceId,
     cwd: record.cwd,
     name: record.name,
+    background: record.background === true,
   };
 }
 
@@ -36,6 +39,11 @@ export interface PaseoTerminalCreateOptions {
   command?: string;
   args?: string[];
   size?: { rows: number; cols: number };
+  /**
+   * `true` keeps the terminal out of discovery: apps open no tab for it and only clients that know
+   * background terminals list it. Requires a host with `features.backgroundTerminals`.
+   */
+  background?: boolean;
   requestId?: string;
 }
 

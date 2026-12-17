@@ -176,6 +176,8 @@ export interface PluginTerminalSnapshot {
   readonly workspace: WorkspaceRef;
   readonly title: string;
   readonly isScript: boolean;
+  /** A helper the app opens no tab for. Fixed at creation. */
+  readonly background: boolean;
   /** Null for terminals owned by workers started before timestamps were tracked. */
   readonly createdAt: string | null;
 }

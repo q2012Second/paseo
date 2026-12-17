@@ -88,6 +88,7 @@ export interface TerminalSessionControllerOptions {
   emit: (msg: SessionOutboundMessage) => void;
   hasBinaryChannel: () => boolean;
   supportsChunkedReplay?: (source: object) => boolean;
+  supportsBackgroundTerminals?: (source: object) => boolean;
   isPathWithinRoot: (rootPath: string, candidatePath: string) => boolean;
   sessionLogger: pino.Logger;
   isScriptTerminal?: (terminal: TerminalSession) => boolean;
@@ -221,7 +222,7 @@ export class TerminalSessionController {
           `terminal-directory:${terminalSubscriptionKey(msg.cwd, msg.workspaceId)}`,
         );
       case "list_terminals_request":
-        return this.handleListTerminalsRequest(msg);
+        return this.handleListTerminalsRequest(msg, ownership.currentSource);
       case "create_terminal_request":
         return this.handleCreateTerminalRequest(msg, ownership);
       case "subscribe_terminal_request":
@@ -316,6 +317,17 @@ export class TerminalSessionController {
     }
   }
 
+  private isBackgroundTerminal(terminal: TerminalSession): boolean {
+    return this.terminalManager?.isBackgroundTerminal?.(terminal.id) === true;
+  }
+
+  // COMPAT(backgroundTerminals): added in v0.22.0, remove after 2027-06-17 once client floor >= v0.22.0.
+  // Older apps open a tab for every listed terminal, so they never see background terminals.
+  private listableTerminals(terminals: TerminalSession[], source?: object): TerminalSession[] {
+    if (source && this.options.supportsBackgroundTerminals?.(source) === true) return terminals;
+    return terminals.filter((terminal) => !this.isBackgroundTerminal(terminal));
+  }
+
   private toTerminalInfo(terminal: TerminalSession) {
     const title = terminal.getTitle();
     const activity = terminal.getActivity();
@@ -327,6 +339,7 @@ export class TerminalSessionController {
       activity,
       createdAt: terminal.createdAt ?? null,
       isScript: this.options.isScriptTerminal?.(terminal) ?? false,
+      ...(this.isBackgroundTerminal(terminal) ? { background: true } : {}),
     };
   }
 
@@ -397,14 +410,16 @@ export class TerminalSessionController {
       try {
         do {
           subscription.pending = false;
-          const terminals =
+          const terminals = this.listableTerminals(
             subscription.cwd === undefined
               ? (await this.getAllTerminalSessions()).filter(
                   (terminal) =>
                     subscription.workspaceId === undefined ||
                     terminal.workspaceId === subscription.workspaceId,
                 )
-              : await this.getTerminalsForWorkspaceRoot(subscription.cwd, subscription.workspaceId);
+              : await this.getTerminalsForWorkspaceRoot(subscription.cwd, subscription.workspaceId),
+            subscription.owner.source,
+          );
           if (subscription.owner.signal.aborted) return;
           subscription.owner.emit({
             type: "terminals_changed",
@@ -432,7 +447,10 @@ export class TerminalSessionController {
     return refresh;
   }
 
-  private async handleListTerminalsRequest(msg: ListTerminalsRequest): Promise<void> {
+  private async handleListTerminalsRequest(
+    msg: ListTerminalsRequest,
+    source: object | undefined,
+  ): Promise<void> {
     if (!this.terminalManager) {
       this.emit({
         type: "list_terminals_response",
@@ -462,7 +480,7 @@ export class TerminalSessionController {
         type: "list_terminals_response",
         payload: {
           ...(msg.cwd ? { cwd: msg.cwd } : {}),
-          terminals: terminals.map((terminal) =>
+          terminals: this.listableTerminals(terminals, source).map((terminal) =>
             Object.assign(this.toTerminalInfo(terminal), { cwd: terminal.cwd }),
           ),
           requestId: msg.requestId,
@@ -631,6 +649,7 @@ export class TerminalSessionController {
         defaultColors: msg.defaultColors,
         rows: msg.size?.rows,
         cols: msg.size?.cols,
+        background: msg.background,
       });
       if (msg.defaultColors && ownership.currentSource) {
         claimInitialTerminalPaletteOwner(session, ownership.currentSource);
@@ -645,6 +664,7 @@ export class TerminalSessionController {
             workspaceId: session.workspaceId,
             ...(session.getTitle() ? { title: session.getTitle() } : {}),
             activity: session.getActivity(),
+            ...(this.isBackgroundTerminal(session) ? { background: true } : {}),
           },
           error: null,
           requestId: msg.requestId,

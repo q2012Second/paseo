@@ -1,6 +1,9 @@
 import type { TerminalReplayOptions } from "./terminal-replay.js";
 import type { TerminalRestoreOptions } from "./terminal-restore.js";
 import type { TerminalReplayMetadata } from "./terminal-replay.js";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { describe, expect, test, vi } from "vitest";
 import pino from "pino";
 
@@ -20,6 +23,8 @@ import type { TerminalManager, TerminalsChangedEvent } from "./terminal-manager.
 import { isSameOrDescendantPath } from "../server/path-utils.js";
 import { PluginSessionSocket } from "../server/plugins/session-socket.js";
 import { TerminalWorkerIncompatibleError } from "./terminal-worker-pool.js";
+import { withBackgroundTerminals } from "./background-terminals.js";
+import type { DaemonTerminalManager } from "./worker-terminal-manager.js";
 
 interface ReplayFixture {
   data: Uint8Array;
@@ -793,6 +798,226 @@ describe("terminal-session-controller script ownership", () => {
     await flushMicrotasks();
 
     expect(reported.at(-1)).toBe(true);
+  });
+});
+
+describe("terminal-session-controller background terminals", () => {
+  const cwd = "/work/repo";
+  const userTerminal = listSession({ id: "user", name: "zsh", cwd, workspaceId: "ws-a" });
+  const runTerminal = listSession({ id: "run", name: "run", cwd, workspaceId: "ws-a" });
+
+  function setup(input: { supportsBackgroundTerminals: boolean }) {
+    const outboundMessages: SessionOutboundMessage[] = [];
+    const terminalManager: TerminalManager = {
+      getTerminals: vi.fn(async () => [userTerminal, runTerminal]),
+      isBackgroundTerminal: (id) => id === runTerminal.id,
+      createTerminal: vi.fn(),
+      registerCwdEnv: vi.fn(),
+      validateTerminalActivityToken: vi.fn(() => "unknown"),
+      getTerminal: vi.fn((id: string) => [userTerminal, runTerminal].find((t) => t.id === id)),
+      replayTerminal: async () => null,
+      setTerminalTitle: vi.fn(),
+      setTerminalActivity: vi.fn(),
+      clearTerminalAttention: vi.fn(),
+      killTerminal: vi.fn(),
+      killTerminalAndWait: vi.fn(async () => {}),
+      captureTerminal: vi.fn(async () => ({ lines: ["done"], totalLines: 1 })),
+      listDirectories: vi.fn(() => [cwd]),
+      killAll: vi.fn(),
+      subscribeTerminalsChanged: vi.fn(() => vi.fn()),
+      subscribeTerminalActivity: vi.fn(() => vi.fn()),
+      subscribeTerminalWorkspaceContributionChanged: vi.fn(() => vi.fn()),
+    };
+    const controller = createController({
+      terminalManager,
+      emit: (message) => outboundMessages.push(message),
+      emitBinary: vi.fn(),
+      hasBinaryChannel: () => true,
+      supportsBackgroundTerminals: () => input.supportsBackgroundTerminals,
+      isPathWithinRoot: isSameOrDescendantPath,
+      sessionLogger: createLogger(),
+      listTerminalWorkspaceRefs: async () => [{ workspaceId: "ws-a", cwd }],
+    });
+    return { controller, outboundMessages, terminalManager };
+  }
+
+  function listedIds(
+    outboundMessages: SessionOutboundMessage[],
+    type: "list_terminals_response" | "terminals_changed",
+  ): string[][] {
+    return outboundMessages.flatMap((message) =>
+      message.type === type &&
+      (message.type === "list_terminals_response" || message.type === "terminals_changed")
+        ? [message.payload.terminals.map((terminal) => terminal.id)]
+        : [],
+    );
+  }
+
+  test("hides background terminals from lists and subscriptions of a source without the capability", async () => {
+    const { controller, outboundMessages } = setup({ supportsBackgroundTerminals: false });
+
+    await controller.dispatch({ type: "list_terminals_request", requestId: "req-list" });
+    await controller.dispatch({ type: "list_terminals_request", cwd, requestId: "req-cwd" });
+    await controller.dispatch({ type: "subscribe_terminals_request", cwd, workspaceId: "ws-a" });
+    await flushMicrotasks();
+
+    expect(listedIds(outboundMessages, "list_terminals_response")).toEqual([["user"], ["user"]]);
+    expect(listedIds(outboundMessages, "terminals_changed")).toEqual([["user"]]);
+  });
+
+  test("lists background terminals with the flag to a source with the capability", async () => {
+    const { controller, outboundMessages } = setup({ supportsBackgroundTerminals: true });
+
+    await controller.dispatch({ type: "list_terminals_request", cwd, requestId: "req-cwd" });
+    await controller.dispatch({ type: "subscribe_terminals_request", cwd, workspaceId: "ws-a" });
+    await flushMicrotasks();
+
+    const lists = outboundMessages.flatMap((message) =>
+      message.type === "list_terminals_response" || message.type === "terminals_changed"
+        ? [message.payload.terminals]
+        : [],
+    );
+    expect(lists).toHaveLength(2);
+    for (const terminals of lists) {
+      expect(terminals.map((terminal) => [terminal.id, terminal.background])).toEqual([
+        ["user", undefined],
+        ["run", true],
+      ]);
+    }
+  });
+
+  test("captures and kills a background terminal by id from a source without the capability", async () => {
+    const { controller, outboundMessages, terminalManager } = setup({
+      supportsBackgroundTerminals: false,
+    });
+
+    await controller.dispatch({
+      type: "capture_terminal_request",
+      terminalId: "run",
+      requestId: "req-capture",
+    });
+    await controller.dispatch({
+      type: "kill_terminal_request",
+      terminalId: "run",
+      requestId: "req-kill",
+    });
+
+    expect(outboundMessages).toContainEqual({
+      type: "capture_terminal_response",
+      payload: { terminalId: "run", lines: ["done"], totalLines: 1, requestId: "req-capture" },
+    });
+    expect(terminalManager.killTerminalAndWait).toHaveBeenCalledWith("run");
+    expect(outboundMessages).toContainEqual({
+      type: "kill_terminal_response",
+      payload: { terminalId: "run", success: true, requestId: "req-kill" },
+    });
+  });
+
+  test("sends input to a background terminal by id from a source without the capability", async () => {
+    const { controller } = setup({ supportsBackgroundTerminals: false });
+
+    await controller.dispatch({
+      type: "terminal_input",
+      terminalId: "run",
+      message: { type: "input", data: "ls\r" },
+    });
+
+    expect(runTerminal.send).toHaveBeenCalledWith({ type: "input", data: "ls\r" });
+  });
+
+  test("attaches a stream to a background terminal by id from a source without the capability", async () => {
+    const { controller, outboundMessages } = setup({ supportsBackgroundTerminals: false });
+
+    await controller.dispatch({
+      type: "subscribe_terminal_request",
+      terminalId: "run",
+      requestId: "req-attach",
+    });
+
+    expect(outboundMessages).toContainEqual({
+      type: "subscribe_terminal_response",
+      payload: expect.objectContaining({
+        terminalId: "run",
+        slot: expect.any(Number),
+        error: null,
+        requestId: "req-attach",
+      }),
+    });
+  });
+
+  test("marks only the terminal created with background in the create response", async () => {
+    const paseoHome = mkdtempSync(path.join(tmpdir(), "paseo-controller-background-"));
+    try {
+      const outboundMessages: SessionOutboundMessage[] = [];
+      const inner: DaemonTerminalManager = {
+        getTerminals: vi.fn(async () => []),
+        createTerminal: vi.fn(async (options) =>
+          listSession({
+            id: options.id ?? "plain",
+            name: options.name ?? "zsh",
+            cwd: options.cwd,
+            workspaceId: options.workspaceId,
+          }),
+        ),
+        registerCwdEnv: vi.fn(),
+        validateTerminalActivityToken: vi.fn(() => "unknown" as const),
+        getTerminal: vi.fn(() => undefined),
+        replayTerminal: async () => null,
+        setTerminalTitle: vi.fn(() => true),
+        setTerminalActivity: vi.fn(async () => true),
+        clearTerminalAttention: vi.fn(async () => true),
+        killTerminal: vi.fn(),
+        killTerminalAndWait: vi.fn(async () => {}),
+        captureTerminal: vi.fn(async () => ({ lines: [], totalLines: 0 })),
+        listDirectories: vi.fn(() => [cwd]),
+        killAll: vi.fn(),
+        subscribeTerminalsChanged: vi.fn(() => vi.fn()),
+        subscribeTerminalActivity: vi.fn(() => vi.fn()),
+        subscribeTerminalWorkspaceContributionChanged: vi.fn(() => vi.fn()),
+        adoptTerminals: vi.fn(async () => 0),
+        closeTerminals: vi.fn(async () => {}),
+        detach: vi.fn(async () => {}),
+      };
+      const controller = createController({
+        terminalManager: await withBackgroundTerminals(inner, {
+          paseoHome,
+          logger: createLogger(),
+        }),
+        emit: (message) => outboundMessages.push(message),
+        emitBinary: vi.fn(),
+        hasBinaryChannel: () => true,
+        supportsBackgroundTerminals: () => false,
+        isPathWithinRoot: isSameOrDescendantPath,
+        sessionLogger: createLogger(),
+        listTerminalWorkspaceRefs: async () => [{ workspaceId: "ws-a", cwd }],
+      });
+
+      for (const [requestId, background] of [
+        ["req-run", true],
+        ["req-shell", undefined],
+      ] as const) {
+        await controller.dispatch({
+          type: "create_terminal_request",
+          cwd,
+          workspaceId: "ws-a",
+          name: requestId,
+          ...(background ? { background } : {}),
+          requestId,
+        });
+      }
+
+      const created = outboundMessages.flatMap((message) =>
+        message.type === "create_terminal_response" && message.payload.terminal
+          ? [[message.payload.requestId, message.payload.terminal.background]]
+          : [],
+      );
+      expect(created).toEqual([
+        ["req-run", true],
+        ["req-shell", undefined],
+      ]);
+    } finally {
+      rmSync(paseoHome, { recursive: true, force: true });
+    }
   });
 });
 

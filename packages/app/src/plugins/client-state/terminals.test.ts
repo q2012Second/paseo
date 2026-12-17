@@ -50,8 +50,45 @@ function createTerminalClient(name: string) {
     client,
     releases: () => releases,
     active: () => active,
+    update: (terminals: unknown[]) =>
+      listener?.update({
+        type: "terminals_changed",
+        payload: { terminals },
+      } as SessionOutboundMessage),
   };
 }
+
+function singleHost(client: DaemonClient): TerminalHostsSource {
+  return {
+    getSnapshot: () => [{ serverId: "host-a", client, epoch: 1 }],
+    subscribe: () => () => {},
+  };
+}
+
+it("reports background terminals and refreshes a snapshot when the flag changes", () => {
+  const host = createTerminalClient("bg");
+  const source = createPluginTerminalsSource(singleHost(host.client));
+  const stop = source.subscribe(() => {});
+  const terminal = {
+    id: "t-run",
+    workspaceId: "ws-1",
+    name: "run",
+    createdAt: "2026-01-01T00:00:00.000Z",
+  };
+
+  expect(source.getSnapshot().map((t) => t.background)).toEqual([false]);
+
+  host.update([{ ...terminal, background: true }]);
+  const [marked] = source.getSnapshot();
+  expect(marked?.background).toBe(true);
+
+  host.update([{ ...terminal, background: true }]);
+  expect(source.getSnapshot()[0]).toBe(marked);
+
+  host.update([terminal]);
+  expect(source.getSnapshot()[0]?.background).toBe(false);
+  stop();
+});
 
 it("releases C1 and re-observes C2 cleanly across C1 -> null -> C2 and C1 -> C2 swaps without leaking", () => {
   const c1 = createTerminalClient("c1");

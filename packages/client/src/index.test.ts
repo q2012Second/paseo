@@ -852,6 +852,99 @@ test("a background agent in an existing workspace is sent to a host with backgro
   await client.close();
 });
 
+test("a background terminal fails before sending on a host without background terminals", async () => {
+  const { client, ws } = await connectClient({
+    providerUsageList: true,
+    providersSnapshotCwd: true,
+    ownedSubscriptions: true,
+    workspaceTerminals: true,
+  });
+  const sentBefore = ws.sent.length;
+
+  await expect(
+    client.terminals.create({ workspaceId: "workspace_sdk", cwd: "/repo/sdk", background: true }),
+  ).rejects.toThrow("Update the host to use background terminals.");
+  expect(ws.sent).toHaveLength(sentBefore);
+  await client.close();
+});
+
+test("background false creates a plain terminal on a host without background terminals", async () => {
+  const { client, ws } = await connectClient({
+    providerUsageList: true,
+    providersSnapshotCwd: true,
+    ownedSubscriptions: true,
+    workspaceTerminals: true,
+  });
+
+  const creating = client.terminals.create({
+    workspaceId: "workspace_sdk",
+    cwd: "/repo/sdk",
+    name: "shell",
+    background: false,
+  });
+  const request = parseSentSessionMessage(ws.sent.at(-1));
+  expect(request).toMatchObject({ type: "create_terminal_request", workspaceId: "workspace_sdk" });
+  expect(Object.keys(request)).not.toContain("background");
+  ws.message(
+    sessionMessage({
+      type: "create_terminal_response",
+      payload: {
+        requestId: request.requestId,
+        terminal: {
+          id: "terminal_shell",
+          name: "shell",
+          cwd: "/repo/sdk",
+          workspaceId: "workspace_sdk",
+        },
+        error: null,
+      },
+    }),
+  );
+  expect((await creating).id).toBe("terminal_shell");
+  await client.close();
+});
+
+test("a background terminal is sent to a host with background terminals", async () => {
+  const { client, ws } = await connectClient({
+    providerUsageList: true,
+    providersSnapshotCwd: true,
+    ownedSubscriptions: true,
+    workspaceTerminals: true,
+    backgroundTerminals: true,
+  });
+
+  const creating = client.terminals.create({
+    workspaceId: "workspace_sdk",
+    cwd: "/repo/sdk",
+    name: "run",
+    background: true,
+  });
+  const request = parseSentSessionMessage(ws.sent.at(-1));
+  expect(request).toMatchObject({
+    type: "create_terminal_request",
+    workspaceId: "workspace_sdk",
+    background: true,
+  });
+  ws.message(
+    sessionMessage({
+      type: "create_terminal_response",
+      payload: {
+        requestId: request.requestId,
+        terminal: {
+          id: "terminal_run",
+          name: "run",
+          cwd: "/repo/sdk",
+          workspaceId: "workspace_sdk",
+          background: true,
+        },
+        error: null,
+      },
+    }),
+  );
+  expect((await creating).id).toBe("terminal_run");
+  await client.close();
+});
+
 test("agent handles delegate create, send, timeline refetch, archive, and local updates", async () => {
   const { client, ws } = await connectClient();
   const createdAgent = createAgent();

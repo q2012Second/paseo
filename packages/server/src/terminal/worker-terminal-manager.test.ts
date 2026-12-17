@@ -1623,6 +1623,34 @@ it("replays the exit to a listener attached after a create that lost the race", 
   expect(observedExits).toEqual([{ exitCode: 0 }]);
 });
 
+it("never sends background to the worker", async () => {
+  const worker = new FakeTerminalWorker();
+  manager = createWorkerTerminalManager({
+    requestTimeoutMs: 50,
+    worker,
+  });
+
+  const created = manager.createTerminal({
+    id: "terminal-a",
+    cwd: "/workspace",
+    workspaceId: "ws-test",
+    background: true,
+  });
+  const request = worker.sentMessages.find((message) => message.type === "createTerminal");
+  if (!request || request.type !== "createTerminal") {
+    throw new Error("createTerminal request not sent");
+  }
+  worker.emitWorkerMessage({
+    type: "response",
+    requestId: request.requestId,
+    ok: false,
+    error: "stopped by the test",
+  });
+
+  await expect(created).rejects.toThrow("stopped by the test");
+  expect(Object.keys(request.options)).not.toContain("background");
+});
+
 it("rejects createTerminal and registers nothing when the worker cannot start the command", async () => {
   const worker = new FakeTerminalWorker();
   manager = createWorkerTerminalManager({

@@ -2329,6 +2329,9 @@ async onSelect({ paseo, workspace, workspaceLayout }) {
 
 对于新终端和没有父级的新 Agent，Paseo 会自行添加标签页。这可能发生在你的 `open` 运行之前，而 `open` 会让已打开的标签页留在原处。
 要把这样的标签页放到指定位置，请调用 `move`。用 `parent` 创建的子 Agent 不会自动获得标签页。
+用 `background: true` 创建的终端也不会：在用户需要时按 ID 打开它的标签页。终端结束时该标签页随之关闭。
+早于后台终端的应用会忽略该选项，终端仍会获得标签页。为确保生效，请从插件的服务端创建终端；见
+[SDK 终端选项](/docs/sdk/reference#clientterminals)。
 
 ## 文件面板 {#file-panels}
 

@@ -72,6 +72,7 @@ $PASEO_HOME/
 ├── plugins/
 │   ├── sources.json                      # Managed kind and Git acquisition remote
 │   └── {pluginId}/{uuid}/                # Git checkout or npm package/lockfile/dependency tree
+├── background-terminals.json            # Ids of live background terminals
 └── push-tokens.json                     # Expo push notification tokens
 ```
 
@@ -179,6 +180,8 @@ Each agent is stored as a separate JSON file, grouped by project directory.
 Terminals are live daemon state, not persisted JSON records. A terminal carries a `workspaceId` while it is running; workspace-scoped terminal lists include only terminals with the matching `workspaceId`. Legacy live terminals without an owner remain visible to unscoped terminal reads but contribute to no workspace status.
 
 Terminal activity contributes to the workspace status bucket **per `workspaceId`**: a working terminal drives `running` onto the workspace it carries only. Same-`cwd` siblings are untouched; terminal visibility is likewise `workspaceId`-scoped.
+
+Background terminal ids are kept in `$PASEO_HOME/background-terminals.json`: a JSON array of the ids of live [background terminals](agent-lifecycle.md#background-visibility). The daemon writes it atomically when a background terminal starts or ends. At startup it keeps only the ids that an adopted terminal still has, unless a worker from a newer Paseo runs unadopted. A worker that does not answer at startup loses its ids, and its background terminals get tabs once a later daemon adopts it. A missing or invalid file means no background terminals.
 
 ---
 

@@ -4038,6 +4038,13 @@ export class DaemonClientCore {
     }
   }
 
+  // COMPAT(backgroundTerminals): added in v0.22.0, remove gate after 2027-06-17.
+  private requireBackgroundTerminals(): void {
+    if (this.lastServerInfoMessage?.features?.backgroundTerminals !== true) {
+      throw new Error("Update the host to use background terminals.");
+    }
+  }
+
   supportsBackgroundWorkspaces(): boolean {
     return this.lastServerInfoMessage?.features?.backgroundWorkspaces === true;
   }
@@ -8093,8 +8100,11 @@ export class DaemonClientCore {
       workspaceId?: string;
       size?: { rows: number; cols: number };
       defaultColors?: TerminalDefaultColors;
+      background?: boolean;
     },
   ): Promise<CreateTerminalPayload> {
+    // `false` and an omitted flag both mean a plain terminal, which every host makes.
+    if (options?.background === true) this.requireBackgroundTerminals();
     const resolvedRequestId = this.createRequestId(requestId);
     const message = this.codec.parseInbound({
       type: "create_terminal_request",
@@ -8106,6 +8116,7 @@ export class DaemonClientCore {
       ...(options?.workspaceId !== undefined ? { workspaceId: options.workspaceId } : {}),
       ...(options?.size !== undefined ? { size: options.size } : {}),
       ...(options?.defaultColors !== undefined ? { defaultColors: options.defaultColors } : {}),
+      ...(options?.background === true ? { background: true } : {}),
       requestId: resolvedRequestId,
     });
     return this.sendCorrelatedRequest({

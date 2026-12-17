@@ -287,6 +287,12 @@ normal behavior. Both flags are fixed at creation.
   caller's own `background`. A new workspace takes the caller's effective background. A request
   that creates its workspace applies `background` to both the agent and the workspace. Explicit
   true or false always wins.
+- **Terminal.** `create_terminal_request.background` marks a helper terminal, such as a plugin's
+  command runner. A background terminal never raises attention, adds nothing to its workspace's
+  status bucket, and gets no tab in the app. A tab opened by id still works and closes when the
+  terminal ends. The daemon owns the mark and never sends it to the terminal worker, so the worker
+  protocol does not change. It keeps the ids in `background-terminals.json`, so a terminal adopted
+  after a daemon restart stays background.
 
 `AgentDirectory` (`packages/server/src/server/agent/directory.ts`) owns visibility for lists.
 Default workspace and agent lists, including History requests, exclude background work;
@@ -297,13 +303,15 @@ Sources without the `background_agents` hello capability get workspace-only visi
 inclusive reads and subscriptions: agents in background workspaces, but no agent-level background
 agents. Older apps replicate inclusively and auto-open a tab for every root agent, so a classifier
 run would otherwise open a tab each turn. That visibility has its own directory sync generation.
+For the same reason, sources without `background_terminals` never get background terminals in
+`list_terminals_response` or `terminals_changed`.
 
 Sequenced directories keep complete canonical collections. A filtered read must never replace
 those collections with its subset. Inclusive and default observations have distinct cursor
 scopes, so changing scope requires a fresh snapshot rather than reusing an incomplete cache.
 Clients gate background workspaces and inclusive discovery on `features.backgroundWorkspaces`.
 They gate a background agent placed in an existing workspace or under a caller on
-`features.backgroundAgents`.
+`features.backgroundAgents`, and a background terminal on `features.backgroundTerminals`.
 
 ### Private daemon helpers
 
