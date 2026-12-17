@@ -25,6 +25,7 @@ import {
   type AssistantFileLinkSource,
 } from "@/assistant-file-links";
 import type { MarkdownPhase } from "@/hooks/use-revealed-text";
+import { isRasterImagePath } from "@/attachments/file-types";
 import { useStableEvent } from "@/hooks/use-stable-event";
 import { useLeavePluginOverlay } from "@/plugins/overlay-leave";
 import { matchCommandLink, useAgentCommandHints, type CommandHints } from "@/agent-commands";
@@ -72,6 +73,8 @@ import { CodeFenceDocument, CodeFenceRegistryContext, useCodeFenceSegments } fro
 import { HostMarkdownMatchersContext } from "./host-matchers";
 import { LinkModeContext, type LinkMode } from "./link-mode";
 import { MarkdownLinkModifierContext } from "./link-modifier-context";
+import { MarkdownLinkPreviewContext, type MarkdownLinkPreview } from "./link-preview-context";
+import { loadFileLinkPreview, type FileLinkPreview } from "./file-link-preview-load";
 
 export type { MarkdownDestinations };
 export type MarkdownSoftBreaks = "break" | "join";
@@ -103,6 +106,7 @@ export interface MarkdownLinkVariantOptions {
 }
 
 const ThemedMarkdown = withUnistyles(EnrichedMarkdownText);
+const UNREADABLE_PREVIEW: FileLinkPreview = { kind: "message", path: null, reason: "failed" };
 const MD4C_FLAGS = { latexMath: true, hardSoftBreaks: true, admonitions: true };
 const JOINED_SOFT_BREAKS_MD4C_FLAGS = { ...MD4C_FLAGS, hardSoftBreaks: false };
 
@@ -521,6 +525,48 @@ function MarkdownPartBody({
     if (!inspection || !linkWorkspace) return null;
     return { kind: "path", source: link.source, inspection, workspace: linkWorkspace };
   });
+  const { client: environmentClient, serverId, workspaceRoot, relativePathBase } = environment;
+  // Preview exactly the links a click opens as a file, and only where the host can read one.
+  const previewSourceOf = useCallback(
+    (pressed: LinkPressEvent) => {
+      if (!environmentClient?.readFileConditional) return null;
+      const link = readLink(pressed);
+      if (link.kind !== "source" || !actions.canResolveFile(link.source)) return null;
+      return link.source;
+    },
+    [actions, environmentClient, readLink],
+  );
+  const readPreview = useStableEvent(
+    async (source: AssistantFileLinkSource): Promise<FileLinkPreview> => {
+      const { client } = environment;
+      if (!client?.readFileConditional) return UNREADABLE_PREVIEW;
+      try {
+        return await loadFileLinkPreview({
+          inspection: actions.inspect(source),
+          workspaceRoot: environment.workspaceRoot,
+          client: { readFileConditional: client.readFileConditional.bind(client) },
+        });
+      } catch {
+        return UNREADABLE_PREVIEW;
+      }
+    },
+  );
+  // The loader picks the image read from the written path, so this does too: `a.png:12` is an image.
+  const previewIsImage = useStableEvent((source: AssistantFileLinkSource) => {
+    const inspection = actions.inspect(source);
+    return inspection?.kind === "path" && isRasterImagePath(inspection.written.path);
+  });
+  const linkPreview = useMemo<MarkdownLinkPreview>(
+    () => ({
+      serverId,
+      workspaceRoot,
+      relativePathBase,
+      sourceOf: previewSourceOf,
+      isImage: previewIsImage,
+      read: readPreview,
+    }),
+    [previewIsImage, previewSourceOf, readPreview, relativePathBase, serverId, workspaceRoot],
+  );
   const isCompactLayout = useIsCompactFormFactor();
   const textStyle = useMatcherStyle(
     pickMarkdownStyle({ compact, muted, isCompactLayout }),
@@ -532,6 +578,7 @@ function MarkdownPartBody({
     <LinkModeContext.Provider value={linkMode}>
       <CodeFenceDocument markdown={markdown} streaming={streaming} messagePhase={messagePhase}>
         <MarkdownLinkModifierContext.Provider value={linkModifierRef}>
+        <MarkdownLinkPreviewContext.Provider value={linkPreview}>
         <LinkMenu describeLink={describeLink}>
           <MarkdownBlockStack imageSources={imageSources}>
             {segments.map((segment) =>
@@ -559,6 +606,7 @@ function MarkdownPartBody({
             )}
           </MarkdownBlockStack>
         </LinkMenu>
+        </MarkdownLinkPreviewContext.Provider>
         </MarkdownLinkModifierContext.Provider>
       </CodeFenceDocument>
     </LinkModeContext.Provider>

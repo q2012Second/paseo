@@ -50,10 +50,10 @@ test("chat and file preview share the library renderer and resolve file links", 
     await expect(preview.locator(".enrm-text")).toContainText("Second paragraph.");
     await expect(preview.getByRole("table")).toContainText("42");
     await returnToSharedMarkdownChat(page);
-    await expectFileLinkTooltip(
+    await expectFileLinkPreview(
       page,
       message.getByRole("link", { name: "src/说明.md:2-3", exact: true }),
-      "packages/app/src/说明.md:2-3",
+      "Unicode suffix lookup succeeded.",
     );
     await openSharedMarkdownFile(page, "src/说明.md:2-3");
     await expect(page.getByText("Unicode suffix lookup succeeded.", { exact: true })).toBeVisible();
@@ -73,9 +73,11 @@ test("chat and file preview share the library renderer and resolve file links", 
     });
   });
 });
-async function expectFileLinkTooltip(page: Page, link: Locator, path: string) {
+// The preview card takes the place of the path tooltip on a link that opens a file.
+async function expectFileLinkPreview(page: Page, link: Locator, text: string) {
   await link.hover();
-  await expect(page.getByRole("tooltip")).toHaveText(path);
+  await expect(page.getByTestId("file-link-preview")).toContainText(text);
+  await expect(page.getByRole("tooltip")).toHaveCount(0);
 }
 
 async function withSharedMarkdownFiles(page: Page, run: () => Promise<void>) {

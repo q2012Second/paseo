@@ -26,3 +26,7 @@ Use `useRevealsWithoutHover()` (`@/hooks/hover-reveal`), never `isNative`: iPad 
 ## Real Gaps With Floating Panels
 
 When revealed content portals into another layer and the user must point at it, use `HoverCard` (`useHoverSafeZone`). It owns the pointer bridge, single-open-card replacement, and keyboard-focus scroll behavior. Do not roll custom gap timers.
+
+- A card that costs a read, or covers text the user is reading, sets `openDelay`. Over a control that the user presses it sets `closeOnPress`.
+- In prose, spread `useHoverCardTrigger()` onto a `<span>`. `HoverCardTrigger` renders a `div`, which is invalid inside a paragraph.
+- Put what only an open card needs (reads, translations, sizes) inside `HoverCardContent`. It mounts with the card, so a page with hundreds of triggers stays cheap.

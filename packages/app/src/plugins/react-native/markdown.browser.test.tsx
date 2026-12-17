@@ -634,9 +634,11 @@ function recordShownWorkspace(selection: ActiveWorkspaceSelection) {
 function AppScreen({ children }: { children: ReactNode }) {
   return (
     <QueryClientProvider client={queryClient}>
-      <TestNavigationRouter onCommitActiveWorkspace={recordShownWorkspace}>
-        {children}
-      </TestNavigationRouter>
+      <ActionRegistryProvider actions={actions} scopes={actionScopes}>
+        <TestNavigationRouter onCommitActiveWorkspace={recordShownWorkspace}>
+          {children}
+        </TestNavigationRouter>
+      </ActionRegistryProvider>
     </QueryClientProvider>
   );
 }

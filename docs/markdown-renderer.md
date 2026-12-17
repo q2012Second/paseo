@@ -11,6 +11,7 @@ All Markdown surfaces use one engine, `MarkdownRenderer`. Callers supply Markdow
 - Workspace images are read over session RPC. Relay, SSH and local sockets expose no HTTP endpoint.
 - Keep native link variants color-only. Other styles stop paths from wrapping.
 - The library's anchor click drops the mouse event, so Command/Ctrl state reaches `onLinkPress` only through `MarkdownLinkModifierContext`.
+- The file preview card renders in a portal, and `@gorhom/portal` drops React context. Bind what it needs in `MarkdownLinkPreviewContext`, and read that at the link.
 - `destinations="https"` surfaces show third-party text. Their web links always open the system browser, whatever the [open location](explorer-sidebar.md#placement-intent) is.
 
 ## Native selection limits

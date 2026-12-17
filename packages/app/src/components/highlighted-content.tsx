@@ -11,12 +11,21 @@ import type { KeyedLine, KeyedToken } from "@/utils/highlight-cache";
 // fallback and blank lines keep their height.
 const CODE_LINE_HEIGHT = 18;
 const ZERO_WIDTH = "​";
+// Lets a caller find the marked rows, e.g. to scroll them into view.
+const MARKED_LINE_DATASET = { markedLine: "true" } as const;
+
+export interface MarkedLineRange {
+  start: number;
+  end: number;
+}
 
 interface HighlightedLinesProps {
   lines: KeyedLine[];
   // 1-based line number of the first line; when set, a line-number gutter is
   // rendered (used by Read, which carries a server-normalized offset).
   startLine?: number;
+  /** 1-based line numbers to tint, both ends included. Needs `startLine`. */
+  markedLines?: MarkedLineRange;
 }
 
 function ContentLine({ line }: { line: KeyedLine }) {
@@ -37,13 +46,18 @@ const GutteredLine = React.memo(function GutteredLine({
   line,
   lineNumber,
   digits,
+  marked,
 }: {
   line: KeyedLine;
   lineNumber: number;
   digits: number;
+  marked: boolean;
 }) {
   return (
-    <View style={styles.row}>
+    <View
+      style={marked ? styles.markedRow : styles.row}
+      dataSet={marked ? MARKED_LINE_DATASET : undefined}
+    >
       <Text style={styles.gutterText}>{String(lineNumber).padStart(digits)} </Text>
       <ContentLine line={line} />
     </View>
@@ -53,7 +67,7 @@ const GutteredLine = React.memo(function GutteredLine({
 // Renders pre-tokenized lines (from the shared highlight cache), optionally with
 // a line-number gutter. Callers decide whether to highlight at all, so the
 // expensive size-cap / unsupported-language fallback stays a single plain Text.
-export function HighlightedLines({ lines, startLine }: HighlightedLinesProps) {
+export function HighlightedLines({ lines, startLine, markedLines }: HighlightedLinesProps) {
   if (startLine === undefined) {
     return (
       <View dataSet={CODE_SURFACE_DATASET}>
@@ -68,9 +82,22 @@ export function HighlightedLines({ lines, startLine }: HighlightedLinesProps) {
   const digits = Math.max(2, String(lastLineNumber).length);
   return (
     <View dataSet={CODE_SURFACE_DATASET}>
-      {lines.map((line, index) => (
-        <GutteredLine key={line.key} line={line} lineNumber={startLine + index} digits={digits} />
-      ))}
+      {lines.map((line, index) => {
+        const lineNumber = startLine + index;
+        const marked =
+          markedLines !== undefined &&
+          lineNumber >= markedLines.start &&
+          lineNumber <= markedLines.end;
+        return (
+          <GutteredLine
+            key={line.key}
+            line={line}
+            lineNumber={lineNumber}
+            digits={digits}
+            marked={marked}
+          />
+        );
+      })}
     </View>
   );
 }
@@ -79,6 +106,11 @@ const styles = StyleSheet.create((theme) => ({
   row: {
     flexDirection: "row",
     minHeight: CODE_LINE_HEIGHT,
+  },
+  markedRow: {
+    flexDirection: "row",
+    minHeight: CODE_LINE_HEIGHT,
+    backgroundColor: theme.colors.surfaceSelected,
   },
   gutterText: {
     fontFamily: theme.fontFamily.mono,

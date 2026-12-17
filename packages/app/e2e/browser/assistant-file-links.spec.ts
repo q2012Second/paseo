@@ -259,17 +259,21 @@ test.describe("Assistant file links", () => {
     }
   });
 
-  test("shows an absolute POSIX assistant file link relative to the workspace on hover", async ({
-    page,
-  }) => {
+  test("previews the file of an absolute POSIX assistant file link on hover", async ({ page }) => {
     const workspace = await seedWorkspace({ repoPrefix: "file-link-tooltip-" });
     const filePath = path.join(workspace.repoPath, "src", "target.ts");
     try {
+      const lines = Array.from(
+        { length: 60 },
+        (_, index) => `const line${index + 1} = ${index + 1};`,
+      );
+      await mkdir(path.dirname(filePath), { recursive: true });
+      await writeFile(filePath, lines.join("\n"), "utf8");
       const agent = await workspace.client.createAgent({
         provider: "mock",
         cwd: workspace.repoPath,
         workspaceId: workspace.workspaceId,
-        title: "Absolute file link tooltip",
+        title: "Absolute file link preview",
         modeId: "load-test",
         model: "e2e-fast-stream",
         initialPrompt: "Show the file link",
@@ -284,7 +288,10 @@ test.describe("Assistant file links", () => {
       await expect(fileLink).toBeVisible({ timeout: 15_000 });
       await expect(fileLink).not.toHaveAttribute("title");
       await fileLink.hover();
-      await expect(page.getByRole("tooltip")).toContainText("src/target.ts:42-45");
+      const preview = page.getByTestId("file-link-preview");
+      await expect(preview).toContainText("target.ts");
+      await expect(preview).toContainText("const line42 = 42;");
+      await expect(page.getByRole("tooltip")).toHaveCount(0);
     } finally {
       await workspace.cleanup();
     }

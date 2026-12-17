@@ -4,10 +4,12 @@ import path from "node:path";
 import { test, expect, type Page } from "../support/fixtures";
 import { openAgentRoute, seedMockAgentWorkspace } from "../support/helpers/mock-agent";
 
-async function readFileLinkTooltip(page: Page): Promise<void> {
+// The preview card takes the place of the path tooltip on a link that opens a file.
+async function readFileLinkPreview(page: Page): Promise<void> {
   const link = page.getByRole("link", { name: "the guide", exact: true });
   await link.hover();
-  await expect(page.getByRole("tooltip")).toContainText("guide.md");
+  await expect(page.getByTestId("file-link-preview")).toContainText("guide.md");
+  await expect(page.getByRole("tooltip")).toHaveCount(0);
 }
 
 async function expectLinkTooltipOnHover(
@@ -41,6 +43,7 @@ async function expectOnlyTooltip(page: Page, text: string): Promise<void> {
 async function leaveFileLink(page: Page): Promise<void> {
   await page.mouse.move(5, 5);
   await expect(page.getByRole("tooltip")).toHaveCount(0);
+  await expect(page.getByTestId("file-link-preview")).toHaveCount(0);
 }
 
 async function openLinkedFile(page: Page): Promise<void> {
@@ -61,7 +64,7 @@ async function switchToFileTab(page: Page): Promise<void> {
   await leaveFileLink(page);
 }
 
-test("opening an assistant file link dismisses its tooltip over the file tab", async ({
+test("opening an assistant file link dismisses its preview card over the file tab", async ({
   page,
 }, testInfo) => {
   testInfo.setTimeout(120_000);
@@ -82,15 +85,15 @@ test("opening an assistant file link dismisses its tooltip over the file tab", a
     await agent.client.sendAgentMessage(agent.agentId, "Show the file link.");
     await agent.client.waitForFinish(agent.agentId, 30_000);
 
-    await readFileLinkTooltip(page);
+    await readFileLinkPreview(page);
     await leaveFileLink(page);
-    await readFileLinkTooltip(page);
+    await readFileLinkPreview(page);
     await openLinkedFile(page);
     await returnToAgent(page);
-    await readFileLinkTooltip(page);
+    await readFileLinkPreview(page);
     await switchToFileTab(page);
     await returnToAgent(page);
-    await readFileLinkTooltip(page);
+    await readFileLinkPreview(page);
     await leaveFileLink(page);
   } finally {
     await agent.cleanup();
@@ -174,7 +177,7 @@ test("chat Markdown links show destination and title tooltips on hover and keybo
     await agent.client.waitForFinish(agent.agentId, 30_000);
     await expect(page.getByRole("textbox", { name: "Message agent..." }).first()).toBeEnabled();
 
-    await test.step("aliased external, titled, custom-scheme, paseo://, and file links show tooltips on hover", async () => {
+    await test.step("aliased external, titled, custom-scheme, and paseo:// links show tooltips on hover, a file link its preview card", async () => {
       await expectLinkTooltipOnHover(page, "Paseo Docs", ["https://paseo.sh/docs"]);
       await leaveFileLink(page);
 
@@ -187,7 +190,7 @@ test("chat Markdown links show destination and title tooltips on hover and keybo
       await expectLinkTooltipOnHover(page, "worker", ["paseo://h/srv-1/agent/agent-2"]);
       await leaveFileLink(page);
 
-      await expectLinkTooltipOnHover(page, "the guide", ["guide.md"]);
+      await readFileLinkPreview(page);
       await leaveFileLink(page);
     });
 
