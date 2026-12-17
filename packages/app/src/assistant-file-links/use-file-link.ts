@@ -49,6 +49,9 @@ export interface AssistantFileLinkPath {
   /** Workspace-relative inside the workspace, absolute or `~/` outside it. */
   path: string;
   kind: "file" | "directory";
+  /** The line range a file link names, as `src/a.ts:12-14` does. */
+  lineStart?: number;
+  lineEnd?: number;
 }
 
 export type AssistantFileLinkInspection =
@@ -266,9 +269,14 @@ function inspectAssistantFileLink(input: {
           : null,
       });
       if (!destination) return null;
-      return destination.kind === "file"
-        ? { path: destination.location.path, kind: "file" }
-        : { path: destination.path, kind: "directory" };
+      if (destination.kind !== "file") return { path: destination.path, kind: "directory" };
+      const { path, lineStart, lineEnd } = destination.location;
+      return {
+        path,
+        kind: "file",
+        ...(lineStart === undefined ? null : { lineStart }),
+        ...(lineEnd === undefined ? null : { lineEnd }),
+      };
     } catch {
       return null;
     }

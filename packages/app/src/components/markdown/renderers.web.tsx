@@ -7,6 +7,7 @@ import {
   useState,
   type ComponentProps,
   type MouseEvent,
+  type ReactElement,
 } from "react";
 import {
   registerKaTeXStyleLoader,
@@ -26,11 +27,14 @@ import {
 import { getIsElectron } from "@/constants/platform";
 import { useForgeShorthand } from "@/git/forge-shorthand";
 import { Tooltip, TooltipTrigger, TooltipContent } from "@/components/ui/tooltip";
+import { useHoverCardEngaged } from "@/components/ui/hover-card";
 import { HighlightedCodeBlock } from "@/components/highlighted-code-block";
 import type { Theme } from "@/styles/theme";
 import { useStableEvent } from "@/hooks/use-stable-event";
 import { useOpenLinkMenu } from "./link-menu";
 import { MarkdownLinkModifierContext } from "./link-modifier-context";
+import { MarkdownLinkPreviewContext } from "./link-preview-context";
+import { FileLinkHoverPreview } from "./file-link-preview.web";
 import { MermaidFence } from "./fence/mermaid";
 import { isRecognizedLink, markdownLinkSource } from "./source";
 import { PENDING_MARKDOWN_LINK } from "./streaming";
@@ -227,6 +231,12 @@ function InteractiveWebLink({ link, anchorProps, plainText, children }: LinkRend
   }, [anchorProps, hasTooltipContent, recognized]);
   const openLinkMenu = useOpenLinkMenu();
   const modifierRef = useContext(MarkdownLinkModifierContext);
+  const linkPreview = useContext(MarkdownLinkPreviewContext);
+  // The context changes with whatever decides the link's target, so this follows it.
+  const previewSource = useMemo(
+    () => linkPreview?.sourceOf({ url: link.url, sourceType: link.sourceType }) ?? null,
+    [link.sourceType, link.url, linkPreview],
+  );
   const handleClick = useStableEvent((event: MouseEvent<HTMLAnchorElement>) => {
     if (!modifierRef) {
       anchorProps.onClick?.(event);
@@ -261,15 +271,46 @@ function InteractiveWebLink({ link, anchorProps, plainText, children }: LinkRend
       {children}
     </a>
   );
-  if (tooltipState.skipTooltip) {
-    return anchor;
-  }
+  const content = tooltipState.skipTooltip ? (
+    anchor
+  ) : (
+    <WebLinkTooltip
+      tooltipState={tooltipState}
+      hasTooltipContent={hasTooltipContent}
+      onHoverIn={onHoverIn}
+    >
+      {anchor}
+    </WebLinkTooltip>
+  );
+  return previewSource && linkPreview ? (
+    <FileLinkHoverPreview source={previewSource} preview={linkPreview}>
+      {content}
+    </FileLinkHoverPreview>
+  ) : (
+    content
+  );
+}
+
+function WebLinkTooltip({
+  tooltipState,
+  hasTooltipContent,
+  onHoverIn,
+  children,
+}: {
+  tooltipState: WebLinkTooltipState;
+  hasTooltipContent: boolean;
+  onHoverIn: () => void;
+  children: ReactElement;
+}) {
+  // The file preview card shows the path. The tooltip waits while the card is about to open, too,
+  // so a rested pointer never sees it pop up and then vanish.
+  const previewEngaged = useHoverCardEngaged();
   return (
     <Tooltip delayDuration={400}>
       <TooltipTrigger asChild onHoverIn={onHoverIn} onFocus={onHoverIn}>
-        <InlineLinkTrigger>{anchor}</InlineLinkTrigger>
+        <InlineLinkTrigger>{children}</InlineLinkTrigger>
       </TooltipTrigger>
-      {hasTooltipContent ? (
+      {hasTooltipContent && !previewEngaged ? (
         <TooltipContent side="top" align="start" maxWidth={520}>
           <WebLinkTooltipBody title={tooltipState.title} destination={tooltipState.destination} />
         </TooltipContent>

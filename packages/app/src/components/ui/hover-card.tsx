@@ -43,16 +43,28 @@ const FADE_OUT = FadeOut.duration(FADE_MS);
 // a second one beside it for the grace period. Nested cards open on a higher layer.
 const openCardCloseByLayer = new Map<number, () => void>();
 
+/** Makes an element the card's trigger; see `useHoverCardTrigger`. */
+export interface HoverCardInlineTrigger {
+  ref: (node: HTMLElement | null) => void;
+  onPointerEnter: () => void;
+  onPointerLeave: () => void;
+  onPointerDown: (() => void) | undefined;
+}
+
+// The trigger is a View, or on the web an inline element that a View cannot render as.
+type TriggerNode = View | HTMLElement;
+
 interface HoverCardContextValue {
   open: boolean;
+  /** Open, or waiting out its open delay. */
+  engaged: boolean;
   layer: number;
-  setTriggerRef: (node: View | null) => void;
-  triggerRef: RefObject<View | null>;
+  setTriggerRef: (node: TriggerNode | null) => void;
+  triggerRef: RefObject<TriggerNode | null>;
   contentRef: RefObject<View | null>;
   closing: boolean;
   finishClose: () => void;
-  openNow: () => void;
-  scheduleClose: () => void;
+  trigger: HoverCardInlineTrigger;
   /** Keeps the card open while the pointer is on it, where no DOM safe zone tracks the pointer. */
   contentPointerHandlers: { onPointerEnter: () => void; onPointerLeave: () => void } | null;
 }
@@ -73,15 +85,37 @@ const HoverCardContext = createContext<HoverCardContextValue | null>(null);
  */
 export function HoverCard({
   disabled = false,
+  openDelay = 0,
+  closeDelay = CLOSE_GRACE_MS,
+  openOnFocus = true,
+  closeOnPress = false,
   children,
 }: {
   /** Closes the card and keeps it closed, e.g. while its trigger is dragged. */
   disabled?: boolean;
+  /** How long the pointer rests on the trigger before the card opens, in ms. */
+  openDelay?: number;
+  /** How long the card stays after the pointer leaves it, in ms. */
+  closeDelay?: number;
+  /** Off for a trigger that a click focuses, such as a link. */
+  openOnFocus?: boolean;
+  /** A press on the trigger closes the card, and it stays closed until the pointer leaves. */
+  closeOnPress?: boolean;
   children: ReactNode;
 }): ReactNode {
   const { finePointer } = usePointerCapabilities();
   if (!finePointer) return children;
-  return <PointerHoverCard disabled={disabled}>{children}</PointerHoverCard>;
+  return (
+    <PointerHoverCard
+      disabled={disabled}
+      openDelay={openDelay}
+      closeDelay={closeDelay}
+      openOnFocus={openOnFocus}
+      closeOnPress={closeOnPress}
+    >
+      {children}
+    </PointerHoverCard>
+  );
 }
 
 // The focus tracking, keyboard opening, scroll detaching and safe zone below read the DOM, so they
@@ -89,21 +123,33 @@ export function HoverCard({
 // closes it with Escape.
 function PointerHoverCard({
   disabled,
+  openDelay,
+  closeDelay,
+  openOnFocus,
+  closeOnPress,
   children,
 }: {
   disabled: boolean;
+  openDelay: number;
+  closeDelay: number;
+  openOnFocus: boolean;
+  closeOnPress: boolean;
   children: ReactNode;
 }): ReactElement {
   const layer = useOverlayLayer("floating");
   const panelActive = useRetainedPanelActive();
   const enabled = !disabled && panelActive;
-  const triggerRef = useRef<View>(null);
+  const triggerRef = useRef<TriggerNode>(null);
   const contentRef = useRef<View>(null);
   const [phase, setPhase] = useState<"closed" | "open" | "closing">("closed");
   // Remove the portal in the inactive commit before the retained tab freezes.
   const isOpen = enabled && phase === "open";
   const isClosing = isWeb && enabled && phase === "closing";
   const graceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const openTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [openPending, setOpenPending] = useState(false);
+  // Set by a press on the trigger; the pointer must leave before the card opens again.
+  const pressedRef = useRef(false);
   // Read when focus arrives: by focusout the element losing focus no longer matches :focus-visible.
   const keyboardFocusedRef = useRef(false);
 
@@ -111,6 +157,14 @@ function PointerHoverCard({
     if (graceTimerRef.current) {
       clearTimeout(graceTimerRef.current);
       graceTimerRef.current = null;
+    }
+  }, []);
+
+  const cancelOpen = useCallback(() => {
+    if (openTimerRef.current) {
+      clearTimeout(openTimerRef.current);
+      openTimerRef.current = null;
+      setOpenPending(false);
     }
   }, []);
 
@@ -146,8 +200,8 @@ function PointerHoverCard({
     graceTimerRef.current = setTimeout(() => {
       graceTimerRef.current = null;
       if (!keyboardFocusInside()) closeWithFade();
-    }, CLOSE_GRACE_MS);
-  }, [closeWithFade, keyboardFocusInside]);
+    }, closeDelay);
+  }, [closeDelay, closeWithFade, keyboardFocusInside]);
 
   const closeNow = useCallback(() => {
     clearGraceTimer();
@@ -168,6 +222,39 @@ function PointerHoverCard({
     openCardCloseByLayer.set(layer, closeWithFade);
     setPhase("open");
   }, [clearGraceTimer, closeWithFade, enabled, layer]);
+
+  const pointerEntered = useCallback(() => {
+    if (pressedRef.current) return;
+    if (openDelay <= 0) {
+      openNow();
+      return;
+    }
+    clearGraceTimer();
+    if (openTimerRef.current || isOpen) return;
+    setOpenPending(true);
+    openTimerRef.current = setTimeout(() => {
+      openTimerRef.current = null;
+      setOpenPending(false);
+      openNow();
+    }, openDelay);
+  }, [clearGraceTimer, isOpen, openDelay, openNow]);
+
+  const pointerLeft = useCallback(() => {
+    pressedRef.current = false;
+    cancelOpen();
+    scheduleClose();
+  }, [cancelOpen, scheduleClose]);
+
+  const pressed = useCallback(() => {
+    pressedRef.current = true;
+    cancelOpen();
+    closeNow();
+  }, [cancelOpen, closeNow]);
+
+  const dismiss = useCallback(() => {
+    cancelOpen();
+    closeWithFade();
+  }, [cancelOpen, closeWithFade]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -214,22 +301,25 @@ function PointerHoverCard({
     manageFocus: false,
   });
   const setTriggerRef = useCallback(
-    (node: View | null) => {
+    (node: TriggerNode | null) => {
       triggerRef.current = node;
       setOverlayScope(node);
     },
     [setOverlayScope],
   );
 
+  // A card that focus does not open needs no focus or key listeners until it is open.
+  const tracksFocus = openOnFocus || isOpen;
   useEffect(() => {
-    if (!isWeb || !enabled) return;
+    if (!isWeb || !enabled || !tracksFocus) return;
     const trigger = triggerRef.current as unknown as HTMLElement | null;
     if (!trigger) return;
     const focusEntered = (event: FocusEvent) => {
       const target = event.target as Element;
       keyboardFocusedRef.current = target.matches(":focus-visible");
       if (trigger.contains(target)) {
-        openNow();
+        // The focus a press gives the trigger must not undo the press.
+        if (openOnFocus && !pressedRef.current) openNow();
       } else if ((contentRef.current as unknown as HTMLElement | null)?.contains(target)) {
         clearGraceTimer();
       }
@@ -246,8 +336,10 @@ function PointerHoverCard({
         scheduleClose();
       }
     };
+    // Enter on a link trigger follows the link; only a card that focus opens takes the key.
     const activateClosedTrigger = (event: KeyboardEvent) => {
       if (
+        openOnFocus &&
         !isOpen &&
         !event.defaultPrevented &&
         !event.isComposing &&
@@ -255,23 +347,51 @@ function PointerHoverCard({
       )
         keyPressed(event);
     };
-    // Only a scroll that moves the trigger detaches the card. A streaming chat beside it does not.
-    const scrolled = (event: Event) => {
-      if ((event.target as Node).contains(trigger)) closeWithFade();
-    };
     document.addEventListener("focusin", focusEntered);
     document.addEventListener("focusout", focusLeft);
     trigger.addEventListener("keydown", activateClosedTrigger);
-    document.addEventListener("scroll", scrolled, true);
-    window.addEventListener("resize", closeWithFade);
     return () => {
       document.removeEventListener("focusin", focusEntered);
       document.removeEventListener("focusout", focusLeft);
       trigger.removeEventListener("keydown", activateClosedTrigger);
-      document.removeEventListener("scroll", scrolled, true);
-      window.removeEventListener("resize", closeWithFade);
     };
-  }, [clearGraceTimer, closeWithFade, enabled, isOpen, keyPressed, openNow, scheduleClose]);
+  }, [
+    clearGraceTimer,
+    enabled,
+    isOpen,
+    keyPressed,
+    openNow,
+    openOnFocus,
+    scheduleClose,
+    tracksFocus,
+  ]);
+
+  // A closed card has nothing to detach, so these listeners run only while it is open or opening.
+  const tracksLayout = isOpen || openPending;
+  useEffect(() => {
+    if (!isWeb || !enabled || !tracksLayout) return;
+    const trigger = triggerRef.current as unknown as HTMLElement | null;
+    if (!trigger) return;
+    // Only a scroll that moves the trigger detaches the card. A streaming chat beside it does not.
+    const scrolled = (event: Event) => {
+      if ((event.target as Node).contains(trigger)) dismiss();
+    };
+    document.addEventListener("scroll", scrolled, true);
+    window.addEventListener("resize", dismiss);
+    return () => {
+      document.removeEventListener("scroll", scrolled, true);
+      window.removeEventListener("resize", dismiss);
+    };
+  }, [dismiss, enabled, tracksLayout]);
+
+  // Enter on a focused link clicks it with no pointer press, and that click is a press too.
+  useEffect(() => {
+    if (!isWeb || !closeOnPress || !tracksLayout) return;
+    const trigger = triggerRef.current as unknown as HTMLElement | null;
+    if (!trigger) return;
+    trigger.addEventListener("click", pressed);
+    return () => trigger.removeEventListener("click", pressed);
+  }, [closeOnPress, pressed, tracksLayout]);
 
   // While open, the safe zone covers trigger + content + the bridge between
   // them. Close only fires when the pointer leaves the safe zone; re-entering
@@ -289,16 +409,20 @@ function PointerHoverCard({
   useEffect(() => {
     if (!enabled) {
       keyboardFocusedRef.current = false;
+      // A hidden trigger gets no pointerleave, so a press must not outlive the panel hiding.
+      pressedRef.current = false;
+      cancelOpen();
       closeNow();
       releaseLayer();
     }
-  }, [closeNow, enabled, releaseLayer]);
+  }, [cancelOpen, closeNow, enabled, releaseLayer]);
 
   const releaseLayerRef = useRef(releaseLayer);
   releaseLayerRef.current = releaseLayer;
   useEffect(
     () => () => {
       clearGraceTimer();
+      if (openTimerRef.current) clearTimeout(openTimerRef.current);
       releaseLayerRef.current();
     },
     [clearGraceTimer],
@@ -309,27 +433,38 @@ function PointerHoverCard({
     [clearGraceTimer, scheduleClose],
   );
 
+  const trigger = useMemo<HoverCardInlineTrigger>(
+    () => ({
+      ref: setTriggerRef,
+      onPointerEnter: pointerEntered,
+      onPointerLeave: pointerLeft,
+      onPointerDown: closeOnPress ? pressed : undefined,
+    }),
+    [closeOnPress, pointerEntered, pointerLeft, pressed, setTriggerRef],
+  );
+
   const value = useMemo<HoverCardContextValue>(
     () => ({
       open: isOpen,
+      engaged: isOpen || (enabled && openPending),
       layer,
       setTriggerRef,
       triggerRef,
       contentRef,
       closing: isClosing,
       finishClose,
-      openNow,
-      scheduleClose,
+      trigger,
       contentPointerHandlers,
     }),
     [
       isOpen,
+      enabled,
+      openPending,
       isClosing,
       layer,
       setTriggerRef,
       finishClose,
-      openNow,
-      scheduleClose,
+      trigger,
       contentPointerHandlers,
     ],
   );
@@ -344,6 +479,19 @@ function PointerHoverCard({
 /** Whether the enclosing card is open, so its trigger can look active while it is. */
 export function useHoverCardOpen(): boolean {
   return useContext(HoverCardContext)?.open ?? false;
+}
+
+/** Whether the enclosing card is open or about to open, so other popups on the trigger can wait. */
+export function useHoverCardEngaged(): boolean {
+  return useContext(HoverCardContext)?.engaged ?? false;
+}
+
+/**
+ * The trigger's ref and pointer handlers, for an element that cannot be a `HoverCardTrigger`
+ * View, such as an inline span inside prose on the web. Null where the card does not open.
+ */
+export function useHoverCardTrigger(): HoverCardInlineTrigger | null {
+  return useContext(HoverCardContext)?.trigger ?? null;
 }
 
 export function HoverCardTrigger({
@@ -364,8 +512,9 @@ export function HoverCardTrigger({
       accessibilityRole={focusable ? "button" : undefined}
       accessibilityLabel={accessibilityLabel}
       collapsable={false}
-      onPointerEnter={ctx.openNow}
-      onPointerLeave={ctx.scheduleClose}
+      onPointerEnter={ctx.trigger.onPointerEnter}
+      onPointerLeave={ctx.trigger.onPointerLeave}
+      onPointerDown={ctx.trigger.onPointerDown}
     >
       {children}
     </View>
@@ -453,7 +602,11 @@ interface CardLayout {
   content: Size;
 }
 
-function readDomRect(view: View): Rect {
+function isMeasurableView(node: TriggerNode): node is View {
+  return "measureInWindow" in node;
+}
+
+function readDomRect(view: TriggerNode): Rect {
   const { x, y, width, height } = (view as unknown as HTMLElement).getBoundingClientRect();
   return { x, y, width, height };
 }
@@ -461,7 +614,7 @@ function readDomRect(view: View): Rect {
 // The web reads the DOM synchronously, so the card is placed in the commit that mounts it.
 // Elsewhere the runtime measures asynchronously and the card waits off-screen until it lands.
 function measureCardLayout(
-  trigger: View,
+  trigger: TriggerNode,
   overlay: View,
   content: View,
   measured: (layout: CardLayout) => void,
@@ -475,6 +628,7 @@ function measureCardLayout(
     });
     return;
   }
+  if (!isMeasurableView(trigger)) return;
   void Promise.all([
     measureElement(trigger),
     measureElement(overlay),
@@ -515,7 +669,7 @@ function HoverCardSurface({
   children,
 }: HoverCardContentProps & {
   layer: number;
-  triggerRef: RefObject<View | null>;
+  triggerRef: RefObject<TriggerNode | null>;
   contentRef: RefObject<View | null>;
   closing: boolean;
   finishClose: () => void;

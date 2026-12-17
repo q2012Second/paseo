@@ -1,4 +1,13 @@
-import { useEffect, memo, useId, useMemo, useRef, useState, type ComponentProps } from "react";
+import {
+  useCallback,
+  useEffect,
+  memo,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  type ComponentProps,
+} from "react";
 import { useTranslation } from "react-i18next";
 import { EnrichedMarkdownText, type LinkPressEvent } from "react-native-enriched-markdown";
 import { withUnistyles } from "react-native-unistyles";
@@ -8,6 +17,7 @@ import {
   useAssistantFileLinkEnvironment,
   type AssistantFileLinkSource,
 } from "@/assistant-file-links";
+import { isRasterImagePath } from "@/attachments/file-types";
 import { useStableEvent } from "@/hooks/use-stable-event";
 import { matchCommandLink, useAgentCommandHints, type CommandHints } from "@/agent-commands";
 import { useForgeShorthand } from "@/git/forge-shorthand";
@@ -32,6 +42,8 @@ import {
 } from "./streaming";
 import { MarkdownStreamingContext } from "./streaming-context";
 import { MarkdownLinkModifierContext } from "./link-modifier-context";
+import { MarkdownLinkPreviewContext, type MarkdownLinkPreview } from "./link-preview-context";
+import { loadFileLinkPreview, type FileLinkPreview } from "./file-link-preview-load";
 import {
   retainEphemeralMarkdownOccurrence,
   useMarkdownSource,
@@ -45,6 +57,7 @@ export type { MarkdownDestinations };
 export type MarkdownSoftBreaks = "break" | "join";
 
 const ThemedMarkdown = withUnistyles(EnrichedMarkdownText);
+const UNREADABLE_PREVIEW: FileLinkPreview = { kind: "message", path: null, reason: "failed" };
 const MD4C_FLAGS = { latexMath: true, hardSoftBreaks: true, admonitions: true };
 const JOINED_SOFT_BREAKS_MD4C_FLAGS = { ...MD4C_FLAGS, hardSoftBreaks: false };
 
@@ -331,6 +344,54 @@ const MarkdownPart = memo(function MarkdownPart({
     if (!inspection || !workspace) return null;
     return { kind: "path", source: link.source, inspection, workspace };
   });
+  const { client: environmentClient, serverId, workspaceRoot, relativePathBase } = environment;
+  const commandNames = commandHints?.names;
+  // Preview exactly the links a click opens as a file, and only where the host can read one.
+  // `readLink` is stable, so the inputs that change its answer are checked here as deps: command
+  // names load after the text, and a link that turns into a command must lose its card.
+  const previewSourceOf = useCallback(
+    (pressed: LinkPressEvent) => {
+      if (httpsOnly || !environmentClient?.readFileConditional) return null;
+      if (commandNames && matchCommandLink(pressed.url, pressed.sourceType, commandNames)) {
+        return null;
+      }
+      const link = readLink(pressed);
+      if (link.kind !== "source" || !actions.canResolveFile(link.source)) return null;
+      return link.source;
+    },
+    [actions, commandNames, environmentClient, httpsOnly, readLink],
+  );
+  const readPreview = useStableEvent(
+    async (source: AssistantFileLinkSource): Promise<FileLinkPreview> => {
+      const { client } = environment;
+      if (!client?.readFileConditional) return UNREADABLE_PREVIEW;
+      try {
+        return await loadFileLinkPreview({
+          inspection: actions.inspect(source),
+          workspaceRoot: environment.workspaceRoot,
+          client: { readFileConditional: client.readFileConditional.bind(client) },
+        });
+      } catch {
+        return UNREADABLE_PREVIEW;
+      }
+    },
+  );
+  // The loader picks the image read from the written path, so this does too: `a.png:12` is an image.
+  const previewIsImage = useStableEvent((source: AssistantFileLinkSource) => {
+    const inspection = actions.inspect(source);
+    return inspection?.kind === "path" && isRasterImagePath(inspection.written.path);
+  });
+  const linkPreview = useMemo<MarkdownLinkPreview>(
+    () => ({
+      serverId,
+      workspaceRoot,
+      relativePathBase,
+      sourceOf: previewSourceOf,
+      isImage: previewIsImage,
+      read: readPreview,
+    }),
+    [previewIsImage, previewSourceOf, readPreview, relativePathBase, serverId, workspaceRoot],
+  );
   const pressImage = useStableEvent(({ url }: { url: string }) => {
     if (url !== PENDING_MARKDOWN_IMAGE) setImage({ type: "uri", uri: url });
   });
@@ -344,33 +405,35 @@ const MarkdownPart = memo(function MarkdownPart({
   return (
     <MarkdownStreamingContext.Provider value={streaming}>
       <MarkdownLinkModifierContext.Provider value={linkModifierRef}>
-        <LinkMenu describeLink={describeLink}>
-          <MarkdownBlockStack imageSources={imageSources}>
-            {segments.map((segment) =>
-              segment.kind === "mermaid" ? (
-                <MermaidFence key={`${segment.kind}:${segment.id}`} code={segment.source} />
-              ) : (
-                <MarkdownText
-                  key={`${segment.kind}:${segment.id}`}
-                  markdown={segment.source}
-                  uniProps={pickMarkdownStyle({ compact, muted, isCompactLayout })}
-                  flavor="github"
-                  selectable={selectable}
-                  md4cFlags={softBreaks === "join" ? JOINED_SOFT_BREAKS_MD4C_FLAGS : MD4C_FLAGS}
-                  linkRecognition={linkRecognition}
-                  enableTaskListItemToggle={false}
-                  enableLinkPreview={false}
-                  enableBlockContextMenu={false}
-                  // JS reveal owns pacing; native fade animation is a separate experiment.
-                  streamingAnimation={false}
-                  onLinkPress={pressLink}
-                  onImagePress={pressImage}
-                  renderers={isWeb ? WEB_RENDERERS : undefined}
-                />
-              ),
-            )}
-          </MarkdownBlockStack>
-        </LinkMenu>
+        <MarkdownLinkPreviewContext.Provider value={linkPreview}>
+          <LinkMenu describeLink={describeLink}>
+            <MarkdownBlockStack imageSources={imageSources}>
+              {segments.map((segment) =>
+                segment.kind === "mermaid" ? (
+                  <MermaidFence key={`${segment.kind}:${segment.id}`} code={segment.source} />
+                ) : (
+                  <MarkdownText
+                    key={`${segment.kind}:${segment.id}`}
+                    markdown={segment.source}
+                    uniProps={pickMarkdownStyle({ compact, muted, isCompactLayout })}
+                    flavor="github"
+                    selectable={selectable}
+                    md4cFlags={softBreaks === "join" ? JOINED_SOFT_BREAKS_MD4C_FLAGS : MD4C_FLAGS}
+                    linkRecognition={linkRecognition}
+                    enableTaskListItemToggle={false}
+                    enableLinkPreview={false}
+                    enableBlockContextMenu={false}
+                    // JS reveal owns pacing; native fade animation is a separate experiment.
+                    streamingAnimation={false}
+                    onLinkPress={pressLink}
+                    onImagePress={pressImage}
+                    renderers={isWeb ? WEB_RENDERERS : undefined}
+                  />
+                ),
+              )}
+            </MarkdownBlockStack>
+          </LinkMenu>
+        </MarkdownLinkPreviewContext.Provider>
       </MarkdownLinkModifierContext.Provider>
       {image ? <AttachmentLightbox source={image} onClose={closeImage} /> : null}
     </MarkdownStreamingContext.Provider>
