@@ -242,6 +242,8 @@ interface WebSocketConnectionIdentity {
   peer: "loopback" | "local_ipc" | "external";
   browserOrigin: boolean;
   host?: string;
+  forwarded: boolean;
+  funnel: boolean;
   origin?: string;
   userAgent?: string;
   remoteAddress?: string;
@@ -2057,7 +2059,13 @@ export class VoiceAssistantWebSocketServer {
     if (this.pluginSocketIds.has(ws)) return UNKNOWN_PLUGIN_CALLER;
     if (identity.transport !== "direct")
       return { transport: identity.transport, peer: "external", host: null };
-    return { transport: "direct", peer: identity.peer, host: identity.host ?? null };
+    return {
+      transport: "direct",
+      peer: identity.peer,
+      host: identity.host ?? null,
+      forwarded: identity.forwarded,
+      funnel: identity.funnel,
+    };
   }
 
   private createSocketSession(options: SocketSessionOptions): Session {
@@ -4143,6 +4151,8 @@ export class VoiceAssistantWebSocketServer {
 interface SocketRequestMetadata {
   localEndpoint?: string;
   host?: string;
+  forwarded: boolean;
+  funnel: boolean;
   origin?: string;
   userAgent?: string;
   remoteAddress?: string;
@@ -4158,6 +4168,8 @@ function createWebSocketConnectionIdentity(
     peer: resolveConnectionPeer(requestMetadata, metadata),
     browserOrigin: requestMetadata.origin !== undefined,
     ...(requestMetadata.host ? { host: requestMetadata.host } : {}),
+    forwarded: requestMetadata.forwarded,
+    funnel: requestMetadata.funnel,
     ...(requestMetadata.origin ? { origin: requestMetadata.origin } : {}),
     ...(requestMetadata.userAgent ? { userAgent: requestMetadata.userAgent } : {}),
     ...(requestMetadata.remoteAddress ? { remoteAddress: requestMetadata.remoteAddress } : {}),
@@ -4216,6 +4228,8 @@ function toConnectionLogFields(identity: WebSocketConnectionIdentity): Record<st
     transport: identity.transport,
     peer: identity.peer,
     ...(identity.host ? { host: identity.host } : {}),
+    ...(identity.forwarded ? { forwarded: "true" } : {}),
+    ...(identity.funnel ? { funnel: "true" } : {}),
     ...(identity.origin ? { origin: identity.origin } : {}),
     ...(identity.userAgent ? { userAgent: identity.userAgent } : {}),
     ...(identity.remoteAddress ? { remoteAddress: identity.remoteAddress } : {}),
@@ -4244,17 +4258,20 @@ function isLoopbackAddress(address: string): boolean {
   return ipv4.startsWith("127.");
 }
 
+const FORWARDED_HEADERS = [
+  "x-forwarded-for",
+  "x-forwarded-host",
+  "x-forwarded-proto",
+  "forwarded",
+] as const;
+
 function extractSocketRequestMetadata(request: unknown): SocketRequestMetadata {
   if (!request || typeof request !== "object") {
-    return {};
+    return { forwarded: false, funnel: false };
   }
 
   const record = request as {
-    headers?: {
-      host?: unknown;
-      origin?: unknown;
-      "user-agent"?: unknown;
-    };
+    headers?: Record<string, unknown>;
     url?: unknown;
     socket?: {
       remoteAddress?: unknown;
@@ -4263,10 +4280,10 @@ function extractSocketRequestMetadata(request: unknown): SocketRequestMetadata {
     };
   };
 
-  const host = typeof record.headers?.host === "string" ? record.headers.host : undefined;
-  const origin = typeof record.headers?.origin === "string" ? record.headers.origin : undefined;
-  const userAgent =
-    typeof record.headers?.["user-agent"] === "string" ? record.headers["user-agent"] : undefined;
+  const headers = record.headers ?? {};
+  const host = typeof headers.host === "string" ? headers.host : undefined;
+  const origin = typeof headers.origin === "string" ? headers.origin : undefined;
+  const userAgent = typeof headers["user-agent"] === "string" ? headers["user-agent"] : undefined;
   const remoteAddress =
     typeof record.socket?.remoteAddress === "string" ? record.socket.remoteAddress : undefined;
 
@@ -4276,6 +4293,10 @@ function extractSocketRequestMetadata(request: unknown): SocketRequestMetadata {
       ? { localEndpoint: `${record.socket.localAddress}:${record.socket.localPort}` }
       : {}),
     ...(host ? { host } : {}),
+    // Presence is the key alone: Node lowercases names and keeps an empty value as "". The daemon
+    // lifts the header-count cap, so padding cannot drop a proxy header.
+    forwarded: FORWARDED_HEADERS.some((name) => headers[name] !== undefined),
+    funnel: headers["tailscale-funnel-request"] !== undefined,
     ...(origin ? { origin } : {}),
     ...(userAgent ? { userAgent } : {}),
     ...(remoteAddress ? { remoteAddress } : {}),

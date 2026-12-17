@@ -3376,20 +3376,26 @@ RPC 和订阅处理函数还会收到 `caller`：daemon 从发送请求的连接
 
 ```ts
 type PluginCaller =
-  | { transport: "direct"; peer: "loopback" | "local_ipc" | "external"; host: string | null }
+  | {
+      transport: "direct";
+      peer: "loopback" | "local_ipc" | "external";
+      host: string | null;
+      forwarded: boolean;
+      funnel: boolean;
+    }
   | { transport: "relay"; peer: "external"; host: null }
   | { transport: "hub"; peer: "external"; host: null }
   | { transport: "routed"; peer: "external"; host: null }
   | { transport: "unknown"; peer: "unknown"; host: null };
 ```
 
-| `transport` | 请求来自                                                                      |
-| ----------- | ----------------------------------------------------------------------------- |
-| `direct`    | 到这个 daemon 的 WebSocket。`peer` 为 `loopback`、`local_ipc` 或 `external`。 |
-| `relay`     | 中继，例如离开家时使用的移动端应用。                                          |
-| `hub`       | [Paseo Hub](/docs/hub)，代表 Hub 用户在这个 daemon 上运行工作。               |
-| `routed`    | 把这个 daemon 作为已连接主机访问的另一个 daemon。                             |
-| `unknown`   | 没有客户端连接，或者 daemon 无法描述的连接，例如另一个插件的会话。            |
+| `transport` | 请求来自                                                                                                      |
+| ----------- | ------------------------------------------------------------------------------------------------------------- |
+| `direct`    | 到这个 daemon 的 WebSocket。`peer` 为 `loopback`、`local_ipc` 或 `external`。还带有 `forwarded` 和 `funnel`。 |
+| `relay`     | 中继，例如离开家时使用的移动端应用。                                                                          |
+| `hub`       | [Paseo Hub](/docs/hub)，代表 Hub 用户在这个 daemon 上运行工作。                                               |
+| `routed`    | 把这个 daemon 作为已连接主机访问的另一个 daemon。                                                             |
+| `unknown`   | 没有客户端连接，或者 daemon 无法描述的连接，例如另一个插件的会话。                                            |
 
 对于 `direct`，127.0.0.0/8 或 `::1` 的 `peer` 为 `loopback`，daemon 自己的 unix socket 或命名管道为 `local_ipc`，其他地址为 `external`。`transport` 和 `peer` 来自 socket。
 
@@ -3397,15 +3403,23 @@ type PluginCaller =
 
 `host` 是请求的 `Host` 头，由客户端发送。daemon 接受 IP 地址、`localhost` 或主机名允许列表中的名称。设置 `hostnames: true` 时，它接受任何 `Host`。没有 `Host` 头的请求得到 `host: null`。`host` 只能作为提示，不能作为证明。
 
+WebSocket 升级请求带有 `X-Forwarded-For`、`X-Forwarded-Host`、`X-Forwarded-Proto` 或 `Forwarded` 头时，`forwarded` 为 `true`。带有 `Tailscale-Funnel-Request` 头时，`funnel` 为 `true`。daemon 按实际看到的头报告每个字段，任何值都算，也不会从一个字段推出另一个字段。有这个头，说明有代理转发了请求，或者客户端自己写了这个头。没有这个头，只有在你的本地代理总是设置它时才算证明。Tailscale Serve 或 Funnel 的 HTTP 代理处理器（`tailscale serve` 或 `tailscale funnel` 指向 `http://` 目标）会设置 `X-Forwarded-Host` 和 `X-Forwarded-For`，Funnel 还会加上 `Tailscale-Funnel-Request`。在 TCP 模式下（`--tcp`、`--tls-terminated-tcp`），Serve 和 Funnel 不会添加任何头，因此来自 tailnet 或互联网的客户端得到 `forwarded: false` 和 `funnel: false`。其他转发方式不同：原始 TCP 转发器或隧道，例如 SSH 端口转发、socat，或 TCP 模式下的 cloudflared 或 ngrok，不会添加任何头。`false` 从不表示有人坐在 daemon 所在的机器前。
+
 把 `unknown` 当作远程调用方处理。早于这个字段的 daemon 不会发送 `caller`；缺少 `caller` 时也按同样方式处理。
 
 ```ts
 server.handle(runCommand, (input, { caller }) => {
-  const isLocal = caller?.transport === "direct" && caller.peer !== "external";
+  const isLocal =
+    caller?.transport === "direct" &&
+    caller.peer !== "external" &&
+    caller.forwarded === false &&
+    caller.funnel === false;
   if (!isLocal) throw new Error("Run this from a process on the daemon's machine");
   return run(input);
 });
 ```
+
+只有当每个能到达 daemon 端口的转发方式都是总会设置其中一个头的 HTTP 代理时，这个检查才成立。
 
 ## 从 daemon 推送事件 {#subscriptions}
 

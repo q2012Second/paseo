@@ -1452,10 +1452,14 @@ describe("plugin caller facts", () => {
     server: VoiceAssistantWebSocketServer,
     remoteAddress: string,
     clientId = `direct-${remoteAddress}`,
+    headers: Record<string, string> = {},
   ): Promise<MockSocket> {
     const socket = new MockSocket();
+    const sent = { Host: "localhost:6767", ...headers };
     await asInternals<WebSocketServerInternals>(server).attachSocket(socket, {
-      headers: { host: "localhost:6767" },
+      headers: Object.fromEntries(
+        Object.entries(sent).map(([name, value]) => [name.toLowerCase(), value]),
+      ),
       socket: { remoteAddress },
       url: "/ws",
     });
@@ -1494,11 +1498,36 @@ describe("plugin caller facts", () => {
       transport: "direct",
       peer: "loopback",
       host: "localhost:6767",
+      forwarded: false,
+      funnel: false,
     });
     expect(callerOf(external)).toEqual({
       transport: "direct",
       peer: "external",
       host: "localhost:6767",
+      forwarded: false,
+      funnel: false,
+    });
+    await server.close();
+  });
+
+  test.each([
+    ["x-forwarded-for", "198.51.100.7"],
+    ["x-forwarded-host", "mac.example.ts.net"],
+    ["x-forwarded-proto", "https"],
+    ["forwarded", "for=198.51.100.7"],
+    ["x-forwarded-host", ""],
+    ["x-forwarded-for", "198.51.100.7, 100.64.0.1"],
+    ["X-Forwarded-Host", "mac.example.ts.net"],
+  ])("a direct socket with %s: %j is a forwarded caller", async (name, value) => {
+    const server = createServer();
+    const socket = await attachDirect(server, "127.0.0.1", "forwarded-caller", { [name]: value });
+    expect(callerOf(socket)).toEqual({
+      transport: "direct",
+      peer: "loopback",
+      host: "localhost:6767",
+      forwarded: true,
+      funnel: false,
     });
     await server.close();
   });
@@ -1506,6 +1535,10 @@ describe("plugin caller facts", () => {
   test("a resumed session reports the caller of each socket, not of the session", async () => {
     const server = createServer();
     const direct = await attachDirect(server, "127.0.0.1", "resumed-caller");
+    const forwarded = await attachDirect(server, "127.0.0.1", "resumed-caller", {
+      "x-forwarded-host": "mac.example.ts.net",
+      "tailscale-funnel-request": "?1",
+    });
     const relay = new MockSocket();
     await attachRelayAndHello({ server, socket: relay, clientId: "resumed-caller" });
     expect(sessionMock.instances).toHaveLength(1);
@@ -1513,6 +1546,15 @@ describe("plugin caller facts", () => {
       transport: "direct",
       peer: "loopback",
       host: "localhost:6767",
+      forwarded: false,
+      funnel: false,
+    });
+    expect(callerOf(forwarded)).toEqual({
+      transport: "direct",
+      peer: "loopback",
+      host: "localhost:6767",
+      forwarded: true,
+      funnel: true,
     });
     expect(callerOf(relay)).toEqual({ transport: "relay", peer: "external", host: null });
     await server.close();

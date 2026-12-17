@@ -385,12 +385,20 @@ export default function contribute(server) {
 }`,
     );
     const relay = { transport: "relay", peer: "external", host: null } as const;
+    const direct = {
+      transport: "direct",
+      peer: "loopback",
+      host: "localhost:6767",
+      forwarded: true,
+      funnel: false,
+    } as const;
     const unknown = { transport: "unknown", peer: "unknown", host: null };
     const runtime = createTestRuntime();
     try {
       await runtime.startPlugin("caller-facts", directory);
       await expect(runtime.invoke("caller-facts", "caller", {})).resolves.toEqual(unknown);
       await expect(runtime.invoke("caller-facts", "caller", {}, relay)).resolves.toEqual(relay);
+      await expect(runtime.invoke("caller-facts", "caller", {}, direct)).resolves.toEqual(direct);
 
       const events: unknown[] = [];
       const subscription = runtime.startSubscription("caller-facts", "caller.watch", {}, relay);
@@ -2644,6 +2652,15 @@ describe("worktree manager & tunnel output evolvability", () => {
     expect(() =>
       PluginProcessRequestSchema.parse({ type: "shutdown", unexpected: true }),
     ).toThrow();
+    const invoke = { type: "invoke", requestId: "r", method: "m", input: {} };
+    const directCaller = { transport: "direct", peer: "loopback", host: null };
+    expect(() =>
+      PluginProcessRequestSchema.parse({
+        ...invoke,
+        caller: { ...directCaller, forwarded: false, funnel: false },
+      }),
+    ).not.toThrow();
+    expect(() => PluginProcessRequestSchema.parse({ ...invoke, caller: directCaller })).toThrow();
     expect(() =>
       PluginProcessMessageSchema.parse({ type: "fatal", error: "boom", unexpected: true }),
     ).toThrow();

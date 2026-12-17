@@ -17,6 +17,13 @@ export type PluginCaller =
       peer: "loopback" | "local_ipc" | "external";
       /** The request's Host header (`name` or `name:port`). The client sends it. */
       host: string | null;
+      /**
+       * The upgrade request has an `X-Forwarded-For`, `X-Forwarded-Host`, `X-Forwarded-Proto` or
+       * `Forwarded` header: a proxy forwarded it, or the client wrote the header itself.
+       */
+      forwarded: boolean;
+      /** The upgrade request has a `Tailscale-Funnel-Request` header. The client can also write it. */
+      funnel: boolean;
     }
   | { transport: "relay"; peer: "external"; host: null }
   | { transport: "hub"; peer: "external"; host: null }

@@ -999,6 +999,8 @@ async function assemblePaseoDaemon({
   });
 
   const httpServer = createHTTPServer(app);
+  // Caller facts need every proxy header, even after client padding; `maxHeaderSize` still bounds a request.
+  httpServer.maxHeadersCount = 0;
   const listeners = createDaemonListeners({
     http: httpServer,
     listen: config.listen,

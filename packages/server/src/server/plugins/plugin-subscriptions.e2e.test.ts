@@ -406,7 +406,13 @@ test("a subscription delivers JSON and binary events in order and release aborts
 test("RPC and subscription handlers learn the caller from the connection, not from the message", async () => {
   const harness = await startHarness();
   const { client, daemon } = harness;
-  const loopback = { transport: "direct", peer: "loopback", host: `127.0.0.1:${daemon.port}` };
+  const loopback = {
+    transport: "direct",
+    peer: "loopback",
+    host: `127.0.0.1:${daemon.port}`,
+    forwarded: false,
+    funnel: false,
+  };
   try {
     await expect(client.invokePluginRpc(PLUGIN_ID, "caller", {})).resolves.toEqual(loopback);
     // Bytes input makes the client send a binary plugin frame, which the daemon turns into the request.
@@ -430,7 +436,81 @@ test("RPC and subscription handlers learn the caller from the connection, not fr
       }),
     ).resolves.toEqual({
       requestId: "caller-request",
-      output: { transport: "direct", peer: "loopback", host: `localhost:${daemon.port}` },
+      output: {
+        transport: "direct",
+        peer: "loopback",
+        host: `localhost:${daemon.port}`,
+        forwarded: false,
+        funnel: false,
+      },
+    });
+  } finally {
+    await harness.close();
+  }
+}, 60_000);
+
+test("a direct caller reports proxy and Funnel headers as sent, without deriving one from the other", async () => {
+  const harness = await startHarness();
+  const { daemon } = harness;
+  const url = `ws://127.0.0.1:${daemon.port}/ws`;
+  const host = `localhost:${daemon.port}`;
+  const directCaller = (facts: { forwarded: boolean; funnel: boolean }) => ({
+    requestId: "caller-request",
+    output: { transport: "direct", peer: "loopback", host, ...facts },
+  });
+  try {
+    await expect(
+      askCaller(url, { headers: { host, "x-forwarded-host": "mac.example.ts.net" } }),
+    ).resolves.toEqual(directCaller({ forwarded: true, funnel: false }));
+    await expect(
+      askCaller(url, { headers: { host, forwarded: "for=100.64.0.1;proto=https" } }),
+    ).resolves.toEqual(directCaller({ forwarded: true, funnel: false }));
+    await expect(
+      askCaller(url, {
+        headers: {
+          host,
+          "tailscale-funnel-request": "?1",
+          "x-forwarded-host": "mac.example.ts.net",
+          "x-forwarded-proto": "https",
+          "x-forwarded-for": "198.51.100.7",
+        },
+      }),
+    ).resolves.toEqual(directCaller({ forwarded: true, funnel: true }));
+    await expect(
+      askCaller(url, { headers: { host, "tailscale-funnel-request": "?1" } }),
+    ).resolves.toEqual(directCaller({ forwarded: false, funnel: true }));
+  } finally {
+    await harness.close();
+  }
+}, 60_000);
+
+test("a direct caller cannot hide proxy and Funnel headers behind the server's header-count cap", async () => {
+  const harness = await startHarness();
+  const { daemon } = harness;
+  const host = `localhost:${daemon.port}`;
+  // By default Node keeps about 1000 headers in `headers` and about 1023 in `rawHeaders`, and a
+  // proxy's headers can follow the client's. Short values keep the request under `maxHeaderSize`.
+  const padding = Object.fromEntries(
+    Array.from({ length: 1100 }, (_, index) => [`x-p${String(index).padStart(4, "0")}`, "1"]),
+  );
+  try {
+    await expect(
+      askCaller(`ws://127.0.0.1:${daemon.port}/ws`, {
+        // `ws` overwrites these values but keeps their place, so the handshake stays inside the cap.
+        headers: {
+          host,
+          "Sec-WebSocket-Version": "13",
+          "Sec-WebSocket-Key": "",
+          Connection: "Upgrade",
+          Upgrade: "websocket",
+          ...padding,
+          "x-forwarded-host": "mac.example.ts.net",
+          "tailscale-funnel-request": "?1",
+        },
+      }),
+    ).resolves.toEqual({
+      requestId: "caller-request",
+      output: { transport: "direct", peer: "loopback", host, forwarded: true, funnel: true },
     });
   } finally {
     await harness.close();

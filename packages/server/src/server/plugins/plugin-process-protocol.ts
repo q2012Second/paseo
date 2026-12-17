@@ -342,6 +342,8 @@ const PluginCallerSchema: z.ZodType<PluginCaller> = z.discriminatedUnion("transp
       transport: z.literal("direct"),
       peer: z.enum(["loopback", "local_ipc", "external"]),
       host: z.string().nullable(),
+      forwarded: z.boolean(),
+      funnel: z.boolean(),
     })
     .strict(),
   z.object({ transport: z.literal("relay"), peer: z.literal("external"), host: z.null() }).strict(),

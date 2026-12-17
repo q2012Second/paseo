@@ -4050,20 +4050,26 @@ RPC and subscription handlers also receive `caller`: facts the daemon read from 
 
 ```ts
 type PluginCaller =
-  | { transport: "direct"; peer: "loopback" | "local_ipc" | "external"; host: string | null }
+  | {
+      transport: "direct";
+      peer: "loopback" | "local_ipc" | "external";
+      host: string | null;
+      forwarded: boolean;
+      funnel: boolean;
+    }
   | { transport: "relay"; peer: "external"; host: null }
   | { transport: "hub"; peer: "external"; host: null }
   | { transport: "routed"; peer: "external"; host: null }
   | { transport: "unknown"; peer: "unknown"; host: null };
 ```
 
-| `transport` | The request came from                                                                      |
-| ----------- | ------------------------------------------------------------------------------------------ |
-| `direct`    | A WebSocket to this daemon. `peer` is `loopback`, `local_ipc` or `external`.               |
-| `relay`     | The relay, for example the mobile app away from home.                                      |
-| `hub`       | [Paseo Hub](/docs/hub), running work on this daemon for a Hub user.                        |
-| `routed`    | Another daemon that reached this one as a connected host.                                  |
-| `unknown`   | No client connection, or one the daemon cannot describe, such as another plugin's session. |
+| `transport` | The request came from                                                                                           |
+| ----------- | --------------------------------------------------------------------------------------------------------------- |
+| `direct`    | A WebSocket to this daemon. `peer` is `loopback`, `local_ipc` or `external`. Also has `forwarded` and `funnel`. |
+| `relay`     | The relay, for example the mobile app away from home.                                                           |
+| `hub`       | [Paseo Hub](/docs/hub), running work on this daemon for a Hub user.                                             |
+| `routed`    | Another daemon that reached this one as a connected host.                                                       |
+| `unknown`   | No client connection, or one the daemon cannot describe, such as another plugin's session.                      |
 
 For `direct`, `peer` is `loopback` for 127.0.0.0/8 or `::1`, `local_ipc` for the daemon's own unix socket or named pipe, and `external` for any other address. `transport` and `peer` come from the socket.
 
@@ -4071,15 +4077,23 @@ For `direct`, `peer` is `loopback` for 127.0.0.0/8 or `::1`, `local_ipc` for the
 
 `host` is the request's `Host` header, and the client sends it. The daemon accepts an IP address, `localhost`, or a name in its hostname allowlist. With `hostnames: true` it accepts any `Host`. A request with no `Host` header gets `host: null`. Use `host` as a hint, never as proof.
 
+`forwarded` is `true` when the WebSocket upgrade request has an `X-Forwarded-For`, `X-Forwarded-Host`, `X-Forwarded-Proto` or `Forwarded` header. `funnel` is `true` when it has a `Tailscale-Funnel-Request` header. The daemon reports each header as it finds it, with any value, and does not derive one field from the other. A header that is present means a proxy forwarded the request, or the client wrote the header itself. A header that is absent is proof only as far as your local proxy always sets it. A Tailscale Serve or Funnel HTTP proxy handler (`tailscale serve` or `tailscale funnel` to an `http://` target) sets `X-Forwarded-Host` and `X-Forwarded-For`, and Funnel adds `Tailscale-Funnel-Request`. In TCP mode (`--tcp`, `--tls-terminated-tcp`), Serve and Funnel add no header, so a tailnet or internet client gets `forwarded: false` and `funnel: false`. Other forwarders differ: a raw TCP forwarder or tunnel, such as an SSH port forward, socat, or cloudflared or ngrok in TCP mode, adds no header. `false` never means that a person sits at the daemon's machine.
+
 Treat `unknown` like a remote caller. Daemons older than this field leave `caller` out; treat a missing `caller` the same way.
 
 ```ts
 server.handle(runCommand, (input, { caller }) => {
-  const isLocal = caller?.transport === "direct" && caller.peer !== "external";
+  const isLocal =
+    caller?.transport === "direct" &&
+    caller.peer !== "external" &&
+    caller.forwarded === false &&
+    caller.funnel === false;
   if (!isLocal) throw new Error("Run this from a process on the daemon's machine");
   return run(input);
 });
 ```
+
+This check holds only when every forwarder that can reach the daemon port is an HTTP proxy that always sets one of these headers.
 
 ## Stream events from the daemon {#subscriptions}
 
