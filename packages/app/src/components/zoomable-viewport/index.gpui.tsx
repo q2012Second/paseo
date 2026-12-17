@@ -62,6 +62,7 @@ export function ZoomableViewport({
     snapshotTransform,
     reset,
     zoomByWheel,
+    toggleZoomAt,
     zoomIn,
     zoomOut,
     panFrom,
@@ -145,12 +146,12 @@ export function ZoomableViewport({
       const current: TimedClick = { time: Date.now(), x: point.x, y: point.y };
       if (isDoubleClick(lastClickRef.current, current)) {
         lastClickRef.current = null;
-        reset();
+        toggleZoomAt(point);
       } else {
         lastClickRef.current = current;
       }
     },
-    [isPointInsideContent, onPressOutsideContent, reset],
+    [isPointInsideContent, onPressOutsideContent, toggleZoomAt],
   );
 
   const handlePointerCancel = useCallback(() => {

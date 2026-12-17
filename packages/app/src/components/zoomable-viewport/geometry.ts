@@ -26,6 +26,13 @@ export interface ViewportFitOptions {
 }
 
 export const FIT_TRANSFORM: ViewportTransform = { scale: 1, x: 0, y: 0 };
+export const DOUBLE_TAP_ZOOM_SCALE = 2.5;
+
+// Pinching back to 1 leaves float drift, so fit is a tolerance, not an exact match.
+export function isAtFitScale(scale: number): boolean {
+  "worklet";
+  return Math.abs(scale - FIT_TRANSFORM.scale) <= 0.01;
+}
 
 export function isActivePinchUpdate(activeTouches: number, reportedPointers: number): boolean {
   "worklet";
@@ -148,6 +155,24 @@ export function zoomContentAtPoint(input: {
   );
 }
 
+export function toggleZoomAtPoint(input: {
+  transform: ViewportTransform;
+  point: ViewportPoint;
+  fittedContent: ViewportSize;
+  viewport: ViewportSize;
+  limits: ViewportScaleLimits;
+}): ViewportTransform {
+  if (!isAtFitScale(input.transform.scale)) return FIT_TRANSFORM;
+  return zoomContentAtPoint({
+    transform: input.transform,
+    scale: DOUBLE_TAP_ZOOM_SCALE,
+    focalPoint: input.point,
+    fittedContent: input.fittedContent,
+    viewport: input.viewport,
+    limits: input.limits,
+  });
+}
+
 export function panContent(input: {
   transform: ViewportTransform;
   delta: ViewportPoint;
@@ -165,4 +190,52 @@ export function panContent(input: {
     input.viewport,
     input.limits,
   );
+}
+
+export const SWIPE_DISMISS_DISTANCE = 120;
+export const SWIPE_DISMISS_FLICK_DISTANCE = 32;
+export const SWIPE_DISMISS_FLICK_VELOCITY = 1000;
+
+/** Progress of a vertical drag from 0 to 1, reaching 1 at half the viewport height. */
+export function dismissProgressFor(translationY: number, viewportHeight: number): number {
+  "worklet";
+  return Math.min(1, Math.abs(translationY) / Math.max(1, viewportHeight / 2));
+}
+
+export function shouldSwipeDismiss(input: { translationY: number; velocityY: number }): boolean {
+  "worklet";
+  const distance = Math.abs(input.translationY);
+  if (distance >= SWIPE_DISMISS_DISTANCE) return true;
+  // A flick against the drag direction is the user taking the drag back.
+  return (
+    distance >= SWIPE_DISMISS_FLICK_DISTANCE &&
+    Math.abs(input.velocityY) >= SWIPE_DISMISS_FLICK_VELOCITY &&
+    Math.sign(input.velocityY) === Math.sign(input.translationY)
+  );
+}
+
+/** Only a drag that is mostly vertical dismisses; a sideways or diagonal one belongs to other gestures. */
+export function isVerticalDrag(translationX: number, translationY: number): boolean {
+  "worklet";
+  return Math.abs(translationY) > Math.abs(translationX);
+}
+
+export interface VelocitySample {
+  y: number;
+  time: number;
+}
+
+// A pause before the lift means the finger is at rest, so no fling.
+const VELOCITY_STALE_MS = 100;
+const VELOCITY_WINDOW_MS = 50;
+// Coalesced pointer moves a few ms apart turn one pixel of jitter into a huge speed.
+const VELOCITY_MIN_SPAN_MS = 8;
+
+/** Vertical speed in px/s at release, from the moves of the last 50 ms. */
+export function releaseVelocityY(samples: readonly VelocitySample[], releaseTime: number): number {
+  const last = samples[samples.length - 1];
+  if (!last || releaseTime - last.time > VELOCITY_STALE_MS) return 0;
+  const first = samples.find((sample) => last.time - sample.time <= VELOCITY_WINDOW_MS);
+  if (!first || last.time - first.time < VELOCITY_MIN_SPAN_MS) return 0;
+  return (last.y - first.y) / ((last.time - first.time) / 1000);
 }

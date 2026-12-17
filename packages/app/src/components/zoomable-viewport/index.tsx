@@ -1,13 +1,26 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { View, type LayoutChangeEvent } from "react-native";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
-import Animated, { runOnJS, useAnimatedStyle, useSharedValue } from "react-native-reanimated";
+import Animated, {
+  Easing,
+  ReduceMotion,
+  runOnJS,
+  useAnimatedStyle,
+  useSharedValue,
+  withSpring,
+  withTiming,
+} from "react-native-reanimated";
 import { StyleSheet } from "react-native-unistyles";
 import {
   FIT_TRANSFORM,
   fitContentSize,
   isActivePinchUpdate,
+  dismissProgressFor,
+  isAtFitScale,
   isPointInsideTransformedContent,
+  isVerticalDrag,
+  shouldSwipeDismiss,
+  toggleZoomAtPoint,
   zoomContentAtPoint,
   type ViewportSize,
 } from "./geometry";
@@ -16,6 +29,16 @@ import type { ZoomableViewportProps } from "./types";
 
 const DEFAULT_MAX_SCALE = 8;
 const DEFAULT_MIN_SCALE = 0.25;
+const ZOOM_TOGGLE_CONFIG = {
+  duration: 200,
+  easing: Easing.out(Easing.cubic),
+  reduceMotion: ReduceMotion.System,
+} as const;
+const SWIPE_RETURN_CONFIG = {
+  damping: 24,
+  stiffness: 260,
+  reduceMotion: ReduceMotion.System,
+} as const;
 
 export function ZoomableViewport({
   contentSize,
@@ -26,6 +49,8 @@ export function ZoomableViewport({
   maxScale = DEFAULT_MAX_SCALE,
   minScale = DEFAULT_MIN_SCALE,
   onPressOutsideContent,
+  onSwipeDismiss,
+  swipeDismissProgress,
   style,
   testID,
 }: ZoomableViewportProps) {
@@ -41,6 +66,7 @@ export function ZoomableViewport({
   const pinchFocalY = useSharedValue(0);
   const pinchReady = useSharedValue(false);
   const pinchTouchCount = useSharedValue(0);
+  const dismissing = useSharedValue(false);
   const fittedContent = useMemo(
     () => (viewport ? fitContentSize(contentSize, viewport, fit) : null),
     [contentSize, fit, viewport],
@@ -55,22 +81,91 @@ export function ZoomableViewport({
 
   useEffect(() => reset(), [contentSize.height, contentSize.width, reset, viewport]);
 
+  const toggleZoomAt = useCallback(
+    (x: number, y: number) => {
+      if (!fittedContent || !viewport) return;
+      const next = toggleZoomAtPoint({
+        transform: { scale: scale.value, x: translateX.value, y: translateY.value },
+        point: { x, y },
+        fittedContent,
+        viewport,
+        limits: { minScale, maxScale },
+      });
+      scale.value = withTiming(next.scale, ZOOM_TOGGLE_CONFIG);
+      translateX.value = withTiming(next.x, ZOOM_TOGGLE_CONFIG);
+      translateY.value = withTiming(next.y, ZOOM_TOGGLE_CONFIG);
+      setToolbarScale(next.scale);
+    },
+    [fittedContent, maxScale, minScale, scale, translateX, translateY, viewport],
+  );
+
   const panGesture = useMemo(
     () =>
       Gesture.Pan()
         .maxPointers(1)
         .onBegin(() => {
+          // A close that the container declined leaves the content displaced and the backdrop faded.
+          if (isAtFitScale(scale.value)) {
+            translateY.value = FIT_TRANSFORM.y;
+            if (swipeDismissProgress) swipeDismissProgress.value = 0;
+          }
           startX.value = translateX.value;
           startY.value = translateY.value;
         })
+        .onStart((event) => {
+          // At activation, so a tap never starts a dismiss.
+          dismissing.value =
+            onSwipeDismiss !== undefined &&
+            isAtFitScale(scale.value) &&
+            isVerticalDrag(event.translationX, event.translationY);
+        })
         .onUpdate((event) => {
-          if (!fittedContent || !viewport || scale.value <= minScale) return;
+          if (!fittedContent || !viewport) return;
+          if (dismissing.value) {
+            translateY.value = event.translationY;
+            if (swipeDismissProgress) {
+              swipeDismissProgress.value = dismissProgressFor(event.translationY, viewport.height);
+            }
+            return;
+          }
+          if (scale.value <= minScale) return;
           const maxX = Math.max(0, (fittedContent.width * scale.value - viewport.width) / 2);
           const maxY = Math.max(0, (fittedContent.height * scale.value - viewport.height) / 2);
           translateX.value = Math.min(maxX, Math.max(-maxX, startX.value + event.translationX));
           translateY.value = Math.min(maxY, Math.max(-maxY, startY.value + event.translationY));
+        })
+        .onFinalize((event, success) => {
+          if (!dismissing.value) return;
+          dismissing.value = false;
+          if (
+            success &&
+            onSwipeDismiss &&
+            shouldSwipeDismiss({
+              translationY: event.translationY,
+              velocityY: event.velocityY,
+            })
+          ) {
+            runOnJS(onSwipeDismiss)();
+            return;
+          }
+          translateY.value = withSpring(0, SWIPE_RETURN_CONFIG);
+          if (swipeDismissProgress) {
+            swipeDismissProgress.value = withSpring(0, SWIPE_RETURN_CONFIG);
+          }
         }),
-    [fittedContent, minScale, scale, startX, startY, translateX, translateY, viewport],
+    [
+      dismissing,
+      fittedContent,
+      minScale,
+      onSwipeDismiss,
+      scale,
+      startX,
+      startY,
+      swipeDismissProgress,
+      translateX,
+      translateY,
+      viewport,
+    ],
   );
 
   const pinchGesture = useMemo(
@@ -137,10 +232,10 @@ export function ZoomableViewport({
     () =>
       Gesture.Tap()
         .numberOfTaps(2)
-        .onEnd((_event, success) => {
-          if (success) runOnJS(reset)();
+        .onEnd((event, success) => {
+          if (success) runOnJS(toggleZoomAt)(event.x, event.y);
         }),
-    [reset],
+    [toggleZoomAt],
   );
   const backdropTapGesture = useMemo(
     () =>

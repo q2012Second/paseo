@@ -5,6 +5,7 @@ import {
   fitContentSize,
   isPointInsideTransformedContent,
   panContent,
+  toggleZoomAtPoint,
   zoomContentAtPoint,
   type ViewportFitOptions,
   type ViewportPoint,
@@ -97,6 +98,22 @@ export function useDesktopViewport({
     [zoomAt],
   );
 
+  const toggleZoomAt = useCallback(
+    (point: ViewportPoint) => {
+      if (!fittedContent || !viewport) return;
+      commitTransform(
+        toggleZoomAtPoint({
+          transform: transformRef.current,
+          point,
+          fittedContent,
+          viewport,
+          limits,
+        }),
+      );
+    },
+    [commitTransform, fittedContent, limits, viewport],
+  );
+
   const panFrom = useCallback(
     (startTransform: ViewportTransform, delta: ViewportPoint) => {
       if (!fittedContent || !viewport) return;
@@ -178,12 +195,14 @@ export function useDesktopViewport({
     canPanContent(transform.scale, fittedContent, viewport);
 
   return {
+    viewport,
     setViewport,
     fittedContent,
     transform,
     snapshotTransform,
     reset,
     zoomByWheel,
+    toggleZoomAt,
     zoomIn,
     zoomOut,
     panFrom,
