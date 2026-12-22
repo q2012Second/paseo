@@ -8,9 +8,13 @@ import { createTestLogger } from "../../test-utils/test-logger.js";
 import { AgentManager } from "./agent-manager.js";
 import {
   AgentModeUnavailableError,
+  type AgentRunController,
+  AgentTurnBusyError,
   sendPreparedPromptToAgent,
+  startAgentRun,
   waitForAgentRunStartWithTimeout,
 } from "./agent-prompt.js";
+import { StaleProviderSessionError } from "./stale-provider-session-error.js";
 import { TestAgentStorage as AgentStorage } from "../test-utils/agent-storage.js";
 import { ForegroundPromptStart } from "./agent-run-state.js";
 import type {
@@ -250,6 +254,42 @@ test("waiting for a run start still gives up at the run start budget", async () 
     vi.useRealTimers();
     await scenario.cleanup();
   }
+});
+
+/** Each stream the agent opens for a prompt fails with the next of `errors` before a turn starts. */
+function createFailingRunController(errors: Error[]): AgentRunController {
+  return {
+    getAgent: () => null,
+    tryRunOutOfBand: async () => false,
+    hasInFlightRun: () => false,
+    reloadStalePluginSession: async () => {},
+    replaceAgentRun: async () => {
+      throw new Error("An idle agent has no run to replace");
+    },
+    steerOrReplaceActiveTurn: async () => ({ status: "inactive" }),
+    reloadAgentSession: async () => {},
+    async *streamAgent() {
+      const error = errors.shift();
+      if (error) throw error;
+      yield { type: "turn_started", provider: "claude" };
+    },
+  };
+}
+
+test.each([
+  { name: "the first stream", before: [] },
+  { name: "the retry after a stale session", before: [new StaleProviderSessionError("stale")] },
+])("a busy agent found inside $name rejects the start with that error", async ({ before }) => {
+  const busy = new AgentTurnBusyError("Agent already has an active run");
+  const result = await startAgentRun(
+    createFailingRunController([...before, busy]),
+    "agent",
+    "hello",
+    createTestLogger(),
+    { idleOnly: true },
+  );
+  if (result.disposition !== "turn_started") throw new Error("expected a turn start");
+  await expect(result.started).rejects.toBe(busy);
 });
 
 /** A Codex-like session: it lists its modes and refuses others with a plain Error. */

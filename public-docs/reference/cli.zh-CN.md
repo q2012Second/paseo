@@ -72,18 +72,20 @@ paseo ls --background --label team=core
 :::entry[`paseo send <id> [prompt]` — 向 Agent 发送消息 {#paseo-send}]
 别名：`paseo agent send <id> [prompt]`。向已有 Agent 发送后续提示词；除非传入 `--no-wait`，否则最多等待 10 分钟直到完成。`[prompt]`、`--prompt` 和 `--prompt-file` 必须且只能提供其一。
 
-| 参数                                   | 说明                                 |
-| -------------------------------------- | ------------------------------------ |
-| `--prompt <text>`                      | 通过参数内联提供消息文本。           |
-| `--prompt-file <path>`                 | 从 UTF-8 文本文件读取消息。          |
-| `--image <path>`                       | 为消息附加图片文件（可重复使用）。   |
-| `--behavior <queue\|steer\|interrupt>` | 运行中轮次的投递模式，默认值见下文。 |
-| `--no-wait`                            | 不等待完成，立即返回。               |
+| 参数                                           | 说明                                 |
+| ---------------------------------------------- | ------------------------------------ |
+| `--prompt <text>`                              | 通过参数内联提供消息文本。           |
+| `--prompt-file <path>`                         | 从 UTF-8 文本文件读取消息。          |
+| `--image <path>`                               | 为消息附加图片文件（可重复使用）。   |
+| `--behavior <queue\|steer\|interrupt\|refuse>` | 运行中轮次的投递模式，默认值见下文。 |
+| `--no-wait`                                    | 不等待完成，立即返回。               |
 
 **`--behavior` 默认值**：
 
 - 当设置了 `PASEO_AGENT_ID`（由 Agent 发送）时：默认为 `steer`，将消息接入当前运行轮次；若 Provider 不支持 steer，则回退为 `queue`。传入 `queue` 等待当前轮次结束，传入 `interrupt` 中断并替换为新轮次。
 - 在人类终端中发送时：默认为 `interrupt`。传入 `steer` 接入当前轮次（若 Provider 不支持 steer 则回退为 `interrupt`），传入 `queue` 等待当前轮次结束。
+
+无论由谁发送，`refuse` 都只在 Agent 空闲时发送消息。Agent 忙碌时，命令以 `AGENT_BUSY` 失败，消息不会送达。
 
 ```bash
 paseo send abc123 "now run the tests"

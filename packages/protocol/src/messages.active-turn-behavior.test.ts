@@ -68,6 +68,31 @@ describe("agent sender active-turn behaviors", () => {
     ).toMatchObject({ activeTurnBehavior: "queue", guidance: "Queued." });
   });
 
+  it("accepts refuse on a send request only, and an optional error code in the response", () => {
+    expect(
+      SendAgentMessageRequestSchema.parse({
+        type: "send_agent_message_request",
+        requestId: "request-4",
+        agentId: "agent-1",
+        text: "Only when idle",
+        activeTurnBehavior: "refuse",
+      }).activeTurnBehavior,
+    ).toBe("refuse");
+
+    const rejected = {
+      type: "send_agent_message_response",
+      payload: { requestId: "request-4", agentId: "agent-1", accepted: false, error: "Busy" },
+    };
+    expect(SendAgentMessageResponseMessageSchema.parse(rejected)).toEqual(rejected);
+    const withCode = { ...rejected, payload: { ...rejected.payload, errorCode: "agent_busy" } };
+    expect(SendAgentMessageResponseMessageSchema.parse(withCode)).toEqual(withCode);
+    const appliedRefuse = {
+      ...rejected,
+      payload: { ...rejected.payload, activeTurnBehavior: "refuse" },
+    };
+    expect(SendAgentMessageResponseMessageSchema.safeParse(appliedRefuse).success).toBe(false);
+  });
+
   it("keeps a person's send_agent_message to interrupt and steer", () => {
     expect(
       SendAgentMessageSchema.safeParse({

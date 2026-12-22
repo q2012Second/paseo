@@ -217,6 +217,8 @@ describe("canonical CLI surface", () => {
     expect(send.opts().behavior).toBe("steer");
     await send.parseAsync(["target", "message", "--behavior", "queue"], { from: "user" });
     expect(send.opts().behavior).toBe("queue");
+    await send.parseAsync(["target", "message", "--behavior", "refuse"], { from: "user" });
+    expect(send.opts().behavior).toBe("refuse");
     send.exitOverride().configureOutput({ writeErr: () => {} });
     await expect(
       send.parseAsync(["target", "message", "--behavior", "wait"], { from: "user" }),

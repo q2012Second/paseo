@@ -236,6 +236,8 @@ interface DirectPrompt {
   unarchive?: boolean;
   /** It continues the turn the queue is waiting on, so it takes nothing queued with it. */
   resumesTurn?: boolean;
+  /** Throw `AgentTurnBusyError` at once, changing nothing, when the recipient is busy. */
+  refuseBusy?: boolean;
 }
 /** The provider prompt a direct prompt became. Unchanged when nothing was queued. */
 interface JoinedPrompt {
@@ -273,6 +275,8 @@ interface Dependencies {
   /** The recipient's provider can take a message into a running turn. */
   canSteer?: (recipientId: string) => boolean;
   hasPendingPermission?: (recipientId: string) => boolean;
+  /** The recipient still owes the turn a daemon restart cut off. */
+  hasPendingResume?: (recipientId: string) => boolean;
   /** Notify when recipient state changes; admission still checks whether it is idle. */
   subscribe?: (listener: (recipientId: string) => void) => () => void;
   /** The recipient accepted a person's or an agent's prompt. Daemon notices do not count. */
@@ -331,6 +335,7 @@ export interface AgentMessageDelivery {
    * Send a prompt directly without sweeping queued messages. Queued messages remain in the queue
    * and dispatch once the turn settles. A non-command prompt that starts after a Stop reopens any
    * Stop-held queue so it drains after this turn.
+   * With `refuseBusy` it never waits: a busy recipient throws `AgentTurnBusyError`.
    */
   sendDirect<Result extends PromptDispatchResult>(
     direct: DirectPrompt,
@@ -379,6 +384,10 @@ export interface AgentMessageDelivery {
       id: string;
       source: AgentPromptSource | null;
     }) => void,
+  ): () => void;
+  /** A direct prompt reached its recipient. A refusal or a failed start is not announced. */
+  onSentDirect(
+    listener: (message: { recipientId: string; source: AgentPromptSource | null }) => void,
   ): () => void;
   /** A message left the queue without being delivered. */
   onWithdrawn(
@@ -585,6 +594,7 @@ export function createAgentMessageDelivery(dependencies: Dependencies): AgentMes
   const writes = new Set<Promise<void>>();
   const changeListeners = new Set<(recipientId: string) => void>();
   const enqueuedListeners = new Set<Parameters<AgentMessageDelivery["onEnqueued"]>[0]>();
+  const sentDirectListeners = new Set<Parameters<AgentMessageDelivery["onSentDirect"]>[0]>();
   const withdrawnListeners = new Set<Parameters<AgentMessageDelivery["onWithdrawn"]>[0]>();
   let closed = false;
   let closing: Promise<void> | undefined;
@@ -594,6 +604,21 @@ export function createAgentMessageDelivery(dependencies: Dependencies): AgentMes
   const canSteer = (recipientId: string): boolean =>
     dependencies.canSteer ? dependencies.canSteer(recipientId) : true;
   const isHeld = (recipientId: string): boolean => inboxes.get(recipientId)?.phase === "held";
+
+  /** A turn is running, about to start, or waiting for something a direct prompt would discard. */
+  function isBusy(recipientId: string): boolean {
+    const hasQueuedTurn =
+      !isHeld(recipientId) && Boolean(inboxes.get(recipientId)?.messages.length);
+    const waitsForAnswer = Boolean(dependencies.hasPendingPermission?.(recipientId));
+    const owesTurn = Boolean(dependencies.hasPendingResume?.(recipientId));
+    return (
+      isRunning(recipientId) ||
+      releasing.has(recipientId) ||
+      hasQueuedTurn ||
+      waitsForAnswer ||
+      owesTurn
+    );
+  }
 
   function noteUnclearedIds(recipientId: string, ids: Iterable<string>): void {
     const existing = unclearedIds.get(recipientId) ?? new Set<string>();
@@ -619,6 +644,15 @@ export function createAgentMessageDelivery(dependencies: Dependencies): AgentMes
         listener({ recipientId, id, source });
       } catch (error) {
         report(error, recipientId, [id]);
+      }
+  }
+
+  function announceSentDirect(recipientId: string, source: AgentPromptSource | null): void {
+    for (const listener of sentDirectListeners)
+      try {
+        listener({ recipientId, source });
+      } catch (error) {
+        report(error, recipientId);
       }
   }
 
@@ -1885,6 +1919,10 @@ export function createAgentMessageDelivery(dependencies: Dependencies): AgentMes
           return toDirectReceiptResult(await awaitDuplicate(duplicate));
         }
       }
+      // No await between this check and `run`, or another prompt could take the place first.
+      if (direct.refuseBusy && isBusy(recipientId)) {
+        throw new AgentTurnBusyError(`Agent ${recipientId} is busy`);
+      }
 
       const stopsBefore = inboxes.get(recipientId)?.stops ?? 0;
       const stopped = () => (inboxes.get(recipientId)?.stops ?? 0) !== stopsBefore;
@@ -1909,6 +1947,11 @@ export function createAgentMessageDelivery(dependencies: Dependencies): AgentMes
               takeOver: () => void takeOver(recipientId),
             });
           }
+          // Before the sender gets its answer, so an agent's send call still counts as running.
+          const announce = () => announceSentDirect(recipientId, direct.source ?? null);
+          if (result.disposition === "turn_started") {
+            void result.started.then(announce, () => undefined);
+          } else announce();
           resolve(result);
           const mayReopenHeld = !direct.resumesTurn && !isCommand(direct.prompt);
           if (mayReopenHeld && hasHeldMessages() && result.disposition === "turn_started") {
@@ -2062,6 +2105,10 @@ export function createAgentMessageDelivery(dependencies: Dependencies): AgentMes
     onEnqueued(listener) {
       enqueuedListeners.add(listener);
       return () => enqueuedListeners.delete(listener);
+    },
+    onSentDirect(listener) {
+      sentDirectListeners.add(listener);
+      return () => sentDirectListeners.delete(listener);
     },
     onWithdrawn(listener) {
       withdrawnListeners.add(listener);

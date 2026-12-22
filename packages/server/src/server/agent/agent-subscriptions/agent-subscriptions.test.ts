@@ -181,6 +181,7 @@ function createHarness(options?: {
       enqueuedListeners.add(listener);
       return () => enqueuedListeners.delete(listener);
     },
+    onSentDirect: () => () => {},
     onChange(listener) {
       changeListeners.add(listener);
       return () => changeListeners.delete(listener);

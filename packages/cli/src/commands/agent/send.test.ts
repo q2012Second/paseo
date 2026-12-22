@@ -1,6 +1,7 @@
 import { Command } from "commander";
+import { DaemonRpcError } from "@getpaseo/client";
 import { describe, expect, it } from "vitest";
-import { buildNoWaitResult, runSendCommand } from "./send.js";
+import { buildNoWaitResult, runSendCommand, sendToAgent, type AgentSendClient } from "./send.js";
 
 const agentId = "11111111-1111-4111-8111-111111111111";
 
@@ -58,5 +59,45 @@ describe("buildNoWaitResult", () => {
       status: "sent",
       message: "Message sent, not waiting for completion",
     });
+  });
+});
+
+describe("sendToAgent with --behavior refuse", () => {
+  it("reports a busy agent as AGENT_BUSY and does not wait for its turn", async () => {
+    const behaviors: unknown[] = [];
+    let waits = 0;
+    let closes = 0;
+    const client: AgentSendClient = {
+      async sendAgentMessage(_agentId, _text, options) {
+        behaviors.push(options?.activeTurnBehavior);
+        throw new DaemonRpcError({
+          requestId: "request-1",
+          error: "The agent is busy. The message was not sent.",
+          code: "agent_busy",
+        });
+      },
+      async waitForFinish() {
+        waits += 1;
+        return { status: "idle", final: null, error: null, lastMessage: null };
+      },
+      async close() {
+        closes += 1;
+      },
+    };
+
+    await expect(
+      sendToAgent(
+        agentId,
+        "Only when idle",
+        { behavior: "refuse", daemonTarget: { kind: "endpoint", host: "example.test:12345" } },
+        async () => client,
+      ),
+    ).rejects.toEqual({
+      code: "AGENT_BUSY",
+      message: "The agent is busy. The message was not sent.",
+    });
+    expect(behaviors).toEqual(["refuse"]);
+    expect(waits).toBe(0);
+    expect(closes).toBe(1);
   });
 });

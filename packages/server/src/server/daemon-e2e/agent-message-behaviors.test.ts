@@ -5,6 +5,7 @@ import { CLIENT_CAPS } from "@getpaseo/protocol/client-capabilities";
 import { expect, test } from "vitest";
 
 import { createTestLogger } from "../../test-utils/test-logger.js";
+import { parseAgentMessages } from "../agent/agent-messages/index.js";
 import { OpenCodeBridge } from "../agent/providers/opencode/bridge.js";
 import { OpenCodeV2AgentClient } from "../agent/providers/opencode/v2/agent.js";
 import { V2Harness } from "../agent/providers/opencode/test-utils/v2-harness.js";
@@ -241,6 +242,137 @@ test("paseo.agents.ref().send with activeTurnBehavior queue works while running 
     expect(runtime.prompts[2]).toBe("Immediate while idle");
   } finally {
     await close();
+  }
+});
+
+const BUSY_REFUSAL = {
+  code: "agent_busy",
+  userMessage: "The agent is busy. The message was not sent.",
+};
+
+test("a refuse send leaves a running agent alone, and the same message starts a turn once it is idle", async () => {
+  const { client, runtime, recipient, close } = await createWorkingRecipient();
+  try {
+    let interrupts = 0;
+    const interrupt = runtime.interrupt;
+    runtime.interrupt = async (input, options) => {
+      interrupts += 1;
+      return await interrupt(input, options);
+    };
+    runtime.prompt = async (input) => {
+      runtime.prompts.push(input.text);
+      runtime.startExecution();
+    };
+    const send = () =>
+      client.sendAgentMessage(recipient.id, "Only when idle", {
+        activeTurnBehavior: "refuse",
+        messageId: "only-when-idle",
+      });
+
+    await expect(send()).rejects.toMatchObject(BUSY_REFUSAL);
+    expect(runtime.active).toBe(true);
+    expect(interrupts).toBe(0);
+    expect((await client.listAgentQueue(recipient.id)).items).toEqual([]);
+
+    runtime.finishExecution();
+    await client.waitForAgentUpsert(recipient.id, (agent) => agent.status === "idle");
+    await client.sendAgentMessage(recipient.id, "Another turn");
+    expect(runtime.prompts).toEqual(["Long work", "Another turn"]);
+
+    runtime.finishExecution();
+    await client.waitForAgentUpsert(recipient.id, (agent) => agent.status === "idle");
+    expect(await send()).toEqual({});
+    // A retry of the delivered message is answered from its receipt, though the agent is now busy.
+    expect(await send()).toEqual({});
+    expect(runtime.prompts).toEqual(["Long work", "Another turn", "Only when idle"]);
+  } finally {
+    await close();
+  }
+});
+
+test("an agent's refuse send is never queued, and an idle recipient sees who sent it", async () => {
+  const { client, runtime, recipient, sender, close } = await createWorkingRecipient();
+  try {
+    const send = () =>
+      client.sendAgentMessage(recipient.id, "Only when idle", {
+        sourceAgentId: sender.id,
+        activeTurnBehavior: "refuse",
+      });
+    await expect(send()).rejects.toMatchObject(BUSY_REFUSAL);
+    expect((await client.listAgentQueue(recipient.id)).items).toEqual([]);
+    expect(runtime.prompts).toEqual(["Long work"]);
+
+    runtime.finishExecution();
+    await client.waitForAgentUpsert(recipient.id, (agent) => agent.status === "idle");
+    await send();
+    expect(runtime.prompts).toHaveLength(2);
+    expect(parseAgentMessages(runtime.prompts[1])).toMatchObject([
+      { source: { kind: "agent-message", agentId: sender.id }, text: "Only when idle" },
+    ]);
+  } finally {
+    await close();
+  }
+});
+
+test("a refuse send that loses the race to another turn leaves no title, error or receipt", async () => {
+  const artifacts = path.resolve(".artifacts");
+  await mkdir(artifacts, { recursive: true });
+  const root = await mkdtemp(path.join(artifacts, "agent-refuse-late-"));
+  const prompts: string[] = [];
+  const otherTurn = Promise.withResolvers<void>();
+  let startOtherTurn: (() => void) | undefined;
+  const daemon = await createTestPaseoDaemon({
+    agentClients: createTestAgentClients({
+      onStartTurn: (prompt) => prompts.push(String(prompt)),
+      beforeTurnComplete: async (prompt) => {
+        if (prompt === "Other work") await otherTurn.promise;
+      },
+      // The mode change runs after the send's busy checks and before its own turn.
+      beforeSetMode: async () => {
+        startOtherTurn?.();
+        startOtherTurn = undefined;
+      },
+    }),
+    paseoHomeRoot: path.join(root, "daemon"),
+    workDir: path.join(root, "static"),
+    cleanup: false,
+  });
+  const client = new DaemonClient({ url: `ws://127.0.0.1:${daemon.port}/ws` });
+  try {
+    await client.connect();
+    await client.fetchAgents({ subscribe: {} });
+    const errors: unknown[] = [];
+    client.on("activity_log", (message) => errors.push(message.payload));
+    const agent = await client.createAgent({ provider: "claude", cwd: root, modeId: "default" });
+    const send = (messageId: string) =>
+      client.sendAgentMessage(agent.id, "Only when idle", {
+        activeTurnBehavior: "refuse",
+        sessionMode: "plan",
+        messageId,
+      });
+    const title = async () => (await client.fetchAgent(agent.id))?.agent.title;
+
+    startOtherTurn = () => {
+      const turn = daemon.daemon.agentManager.streamAgent(agent.id, "Other work");
+      void (async () => {
+        for await (const _event of turn) continue;
+      })();
+    };
+    await expect(send("late")).rejects.toMatchObject(BUSY_REFUSAL);
+    await expect(send("early")).rejects.toMatchObject(BUSY_REFUSAL);
+    expect(await title()).toBeNull();
+    expect(errors).toEqual([]);
+
+    otherTurn.resolve();
+    await client.waitForAgentUpsert(agent.id, (snapshot) => snapshot.status === "idle");
+    await send("late");
+    expect(prompts).toEqual(["Other work", "Only when idle"]);
+    expect(await title()).toBe("Only when idle");
+  } finally {
+    otherTurn.resolve();
+    await client.close();
+    await daemon.close();
+    await rm(root, { recursive: true, force: true });
   }
 });
 

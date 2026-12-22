@@ -72,18 +72,20 @@ paseo ls --background --label team=core
 :::entry[`paseo send <id> [prompt]` — Send a message to an agent {#paseo-send}]
 Alias: `paseo agent send <id> [prompt]`. Sends a follow-up prompt to an existing agent and waits up to 10 minutes for completion unless `--no-wait` is set. Provide exactly one of `[prompt]`, `--prompt`, or `--prompt-file`.
 
-| Flag                                   | Description                                        |
-| -------------------------------------- | -------------------------------------------------- |
-| `--prompt <text>`                      | Provide the message inline as a flag.              |
-| `--prompt-file <path>`                 | Read the message from a UTF-8 text file.           |
-| `--image <path>`                       | Attach an image file to the message (repeatable).  |
-| `--behavior <queue\|steer\|interrupt>` | Active-turn delivery mode. See defaults below.     |
-| `--no-wait`                            | Return immediately without waiting for completion. |
+| Flag                                           | Description                                        |
+| ---------------------------------------------- | -------------------------------------------------- |
+| `--prompt <text>`                              | Provide the message inline as a flag.              |
+| `--prompt-file <path>`                         | Read the message from a UTF-8 text file.           |
+| `--image <path>`                               | Attach an image file to the message (repeatable).  |
+| `--behavior <queue\|steer\|interrupt\|refuse>` | Active-turn delivery mode. See defaults below.     |
+| `--no-wait`                                    | Return immediately without waiting for completion. |
 
 **`--behavior` defaults**:
 
 - When `PASEO_AGENT_ID` is set (agent sender): defaults to `steer`, which joins the running turn or falls back to `queue` if the provider cannot steer. Pass `queue` to wait for turn end, or `interrupt` to stop and replace the turn.
 - From a human shell: defaults to `interrupt`. Pass `steer` to join the running turn (falls back to `interrupt` if the provider cannot steer), or `queue` to wait for turn end.
+
+From either sender, `refuse` sends the message only if the agent is idle. A busy agent fails the command with `AGENT_BUSY`, and the message is never delivered.
 
 ```bash
 paseo send abc123 "now run the tests"

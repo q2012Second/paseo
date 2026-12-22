@@ -538,12 +538,18 @@ export class ForegroundPromptStart {
     this.promptPublished = ready;
   }
 
-  /** The prompt's dispatch is over; no further run will be created for it. */
-  end(): void {
-    this.settle(this.run, { ended: true });
+  /**
+   * The prompt's dispatch is over; no further run will be created for it. If its turn never
+   * started, `started` rejects with `cause` when there is one.
+   */
+  end(cause?: Error): void {
+    this.settle(this.run, { ended: true, cause });
   }
 
-  private settle(run: PendingForegroundRun | null, { ended }: { ended: boolean }): void {
+  private settle(
+    run: PendingForegroundRun | null,
+    { ended, cause }: { ended: boolean; cause?: Error },
+  ): void {
     if (this.done || this.settling || run !== this.run) return;
     if (run?.start.status === "started") {
       const ready = this.promptPublished;
@@ -568,7 +574,7 @@ export class ForegroundPromptStart {
     // A stale-session failure is retried with a new run; wait for it unless dispatch ended.
     if (run?.start.status === "failed" && run.start.stale && !ended) return;
     this.done = true;
-    this.rejectStarted(new Error(this.describeUnstarted(run)));
+    this.rejectStarted(cause ?? new Error(this.describeUnstarted(run)));
   }
 
   private describeUnstarted(run: PendingForegroundRun | null): string {

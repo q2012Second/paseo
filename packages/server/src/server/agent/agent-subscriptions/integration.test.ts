@@ -23,7 +23,12 @@ import type {
 } from "../agent-sdk-types.js";
 import { TestAgentStorage as AgentStorage } from "../../test-utils/agent-storage.js";
 import { createAgentCommand } from "../create-agent/create.js";
-import { sendPreparedPromptToAgent, waitForQueuedRunStart } from "../agent-prompt.js";
+import {
+  AgentTurnBusyError,
+  sendPreparedPromptToAgent,
+  sendPromptToAgent,
+  waitForQueuedRunStart,
+} from "../agent-prompt.js";
 import { createAgentSubscriptions } from "./index.js";
 import { createSubscriptionObservation } from "./internal/observation.js";
 import {
@@ -886,6 +891,95 @@ describe("AgentSubscriptions integrated daemon regressions", () => {
       await daemon.tickTimers();
       await until(() => daemon.notificationsReceived(parent.session) === 2);
       expect(parent.session.turns[1]!.prompt).toContain("BG complete");
+    } finally {
+      await daemon.close();
+    }
+  });
+
+  /** A subscribed child in a running shell call, as when it sends with the Paseo CLI. */
+  async function startChildInShellCall() {
+    const home = await mkdtemp(join(tmpdir(), "subs-refuse-report-"));
+    homes.push(home);
+    const daemon = await openIntegratedDaemon(home, { canSteer: false, manualTimers: true });
+    const parent = await daemon.createAgent("Parent", "ws-1");
+    const child = await daemon.startWorker(parent.id, "Child", true);
+    const shellCall = (status: "running" | "completed") =>
+      child.session.push({
+        type: "timeline",
+        provider: "codex",
+        turnId: "turn-1",
+        item: {
+          type: "tool_call",
+          callId: "cli-send",
+          name: "Bash",
+          status,
+          error: null,
+          detail: { type: "shell", command: "paseo send" },
+        },
+      });
+    await until(() => child.session.turns.length === 1);
+    shellCall("running");
+    await expect
+      .poll(
+        async () => (await daemon.manager.fetchTimeline(child.id)).rows.map((row) => row.item),
+        {
+          timeout: 10_000,
+        },
+      )
+      .toContainEqual(expect.objectContaining({ callId: "cli-send", status: "running" }));
+
+    async function sendRefusingBusy() {
+      const sent = await sendPromptToAgent({
+        agentMessages: daemon.delivery,
+        agentManager: daemon.manager,
+        agentStorage: daemon.storage,
+        agentId: parent.id,
+        prompt: "All done",
+        source: { kind: "agent-message", agentId: child.id },
+        refuseBusy: true,
+        logger: createTestLogger(),
+      });
+      if (sent.disposition !== "turn_started") throw new Error("expected a started turn");
+      await sent.started;
+    }
+
+    /** Returns once the finish was handled and any notice is in the parent's queue. */
+    async function finishChild() {
+      shellCall("completed");
+      child.session.completeTurn("Child final reply");
+      await until(
+        () =>
+          daemon.delivery.hasPending(parent.id) ||
+          daemon.manager.getAgentWaitingOn(parent.id) === 0,
+      );
+    }
+
+    return { daemon, parent, sendRefusingBusy, finishChild };
+  }
+
+  test("a delivered refuse message to the watching parent replaces the finish notice", async () => {
+    const { daemon, parent, sendRefusingBusy, finishChild } = await startChildInShellCall();
+    try {
+      await sendRefusingBusy();
+      expect(parent.session.turns).toHaveLength(1);
+      await finishChild();
+      expect(daemon.delivery.pendingMessageSources(parent.id)).toEqual([]);
+      expect(daemon.notificationsReceived(parent.session)).toBe(0);
+    } finally {
+      await daemon.close();
+    }
+  });
+
+  test("a refused message to the watching parent keeps the finish notice", async () => {
+    const { daemon, parent, sendRefusingBusy, finishChild } = await startChildInShellCall();
+    try {
+      await daemon.sendHumanPrompt(parent.id, "Parent work");
+      await until(() => parent.session.turns.length === 1);
+      await expect(sendRefusingBusy()).rejects.toBeInstanceOf(AgentTurnBusyError);
+      await finishChild();
+      expect(daemon.delivery.pendingMessageSources(parent.id)).toMatchObject([
+        { kind: "agent-notification" },
+      ]);
     } finally {
       await daemon.close();
     }

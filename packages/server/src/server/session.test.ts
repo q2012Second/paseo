@@ -58,6 +58,8 @@ import type { StoredAgentRecord } from "./agent/agent-storage.js";
 import type { AgentManagerEvent } from "./agent/agent-manager.js";
 import type { TimelineHead, TimelineScope } from "./agent/timeline/index.js";
 import { DeferredTimelineBackend } from "./agent/timeline/testing.js";
+import { AgentTurnBusyError } from "./agent/agent-prompt.js";
+import { AgentRunState, type ForegroundPromptStart } from "./agent/agent-run-state.js";
 import type { ProviderSnapshotManager } from "./agent/provider-snapshot-manager.js";
 import { AccessError } from "./access/index.js";
 import { WorkspaceLabelError, type WorkspaceLabelService } from "./workspace-labels/index.js";
@@ -7926,6 +7928,192 @@ describe("non-agent activeTurnBehavior queue in Session", () => {
       await agentMessages.close();
       rmSync(receiptDir, { recursive: true, force: true });
     }
+  });
+});
+
+describe("refuse send while a permission card is open", () => {
+  test("fork(local): a person's refuse send while a card is open is refused and never queued", async () => {
+    const receiptDir = mkdtempSync(join(tmpdir(), "paseo-session-refuse-card-"));
+    const dispatched: string[] = [];
+    const titles: string[] = [];
+    const agentMessages = createAgentMessageDelivery({
+      store: createMemoryAgentMessageQueueStore(),
+      paseoHome: receiptDir,
+      isRunning: () => true,
+      hasPendingPermission: () => true,
+      canSteer: () => true,
+      subscribe: () => () => undefined,
+      dispatch: async (request) => {
+        dispatched.push(...request.messageIds);
+        return "turn_started";
+      },
+      onError: (error) => {
+        throw error;
+      },
+    });
+    const messages: SessionOutboundMessage[] = [];
+    const agent = { id: "agent-1", provider: "claude", config: { title: null } };
+    const session = createSessionForTest({
+      messages,
+      agentMessages,
+      messageReceipts: createTestMessageReceipts(receiptDir),
+      paseoHome: receiptDir,
+      agentManager: {
+        waitForAgentClose: async () => undefined,
+        getAgent: (id: string) => (id === "agent-1" ? (agent as never) : undefined),
+        hasPendingPermissions: () => true,
+        hasInFlightRun: () => true,
+        setTitle: async (_id: string, title: string) => {
+          titles.push(title);
+        },
+      },
+      agentStorage: {
+        get: async (id: string) =>
+          id === "agent-1"
+            ? ({ id: "agent-1", title: null, lastUserMessageAt: null } as never)
+            : null,
+      },
+    });
+
+    try {
+      await session.handleMessage({
+        type: "send_agent_message_request",
+        requestId: "req-1",
+        agentId: "agent-1",
+        text: "only when idle",
+        messageId: "msg-1",
+        activeTurnBehavior: "refuse",
+      });
+
+      expect(messages).toMatchObject([
+        {
+          type: "send_agent_message_response",
+          payload: { requestId: "req-1", accepted: false, errorCode: "agent_busy" },
+        },
+      ]);
+      expect((await agentMessages.list("agent-1")).items).toEqual([]);
+      expect(dispatched).toEqual([]);
+      expect(titles).toEqual([]);
+    } finally {
+      await agentMessages.close();
+      rmSync(receiptDir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("refuse send in Session", () => {
+  const cleanups: Array<() => Promise<void>> = [];
+
+  afterEach(async () => {
+    for (const cleanup of cleanups.splice(0)) await cleanup();
+  });
+
+  /** An untitled idle agent. `beforeStart` runs inside the run stream, before its turn starts. */
+  function createRefuseSender(options: {
+    beforeStart?: (record: { title: string | null }) => void;
+    setTitle?: () => void;
+  }) {
+    const receiptDir = mkdtempSync(join(tmpdir(), "paseo-session-refuse-"));
+    const record = { id: "agent-1", title: null as string | null, lastUserMessageAt: null };
+    const runs = new AgentRunState();
+    const agentMessages = createAgentMessageDelivery({
+      store: createMemoryAgentMessageQueueStore(),
+      paseoHome: receiptDir,
+      dispatch: async () => "turn_started",
+      onError: (error) => {
+        throw error;
+      },
+    });
+    cleanups.push(async () => {
+      await agentMessages.close();
+      rmSync(receiptDir, { recursive: true, force: true });
+    });
+    const agent = { id: "agent-1", provider: "claude", config: { title: null } };
+    const messages: SessionOutboundMessage[] = [];
+    const session = createSessionForTest({
+      messages,
+      agentMessages,
+      messageReceipts: createTestMessageReceipts(receiptDir),
+      paseoHome: receiptDir,
+      agentManager: {
+        waitForAgentClose: async () => undefined,
+        getAgent: () => agent,
+        ensureInteractiveSession: async () => agent,
+        hasInFlightRun: () => false,
+        tryRunOutOfBand: async () => false,
+        reloadStalePluginSession: async () => undefined,
+        async *streamAgent(
+          agentId: string,
+          _prompt: unknown,
+          _options: unknown,
+          promptStart: ForegroundPromptStart,
+        ) {
+          options.beforeStart?.(record);
+          const run = runs.createPendingRun(agentId);
+          promptStart.bind(run);
+          runs.settleForegroundStart(run, { status: "started", turnId: "turn-1" });
+          yield { type: "turn_started", provider: "claude", turnId: "turn-1" };
+        },
+        setTitle: async (_id: string, title: string) => {
+          options.setTitle?.();
+          record.title = title;
+        },
+      },
+      agentStorage: { get: async () => ({ ...record }) },
+    });
+    return {
+      messages,
+      record,
+      send: async () => {
+        messages.length = 0;
+        await session.handleMessage({
+          type: "send_agent_message_request",
+          requestId: "req",
+          agentId: "agent-1",
+          text: "Only when idle",
+          messageId: "only-when-idle",
+          activeTurnBehavior: "refuse",
+        });
+        return findByType(messages, "send_agent_message_response")?.payload;
+      },
+    };
+  }
+
+  test("an agent found busy inside the run stream refuses and leaves nothing behind", async () => {
+    let busy = true;
+    const { messages, record, send } = createRefuseSender({
+      beforeStart: () => {
+        if (busy) throw new AgentTurnBusyError("Agent already has an active run");
+      },
+    });
+    expect(await send()).toMatchObject({ accepted: false, errorCode: "agent_busy" });
+    expect(messages.map((message) => message.type)).toEqual(["send_agent_message_response"]);
+    expect(record.title).toBeNull();
+
+    // The refusal left no receipt, so the same message is sent again and starts a turn.
+    busy = false;
+    expect(await send()).toMatchObject({ accepted: true, error: null });
+    expect(record.title).toBe("Only when idle");
+  });
+
+  test("a title set while the turn starts is kept", async () => {
+    const { record, send } = createRefuseSender({
+      beforeStart: (stored) => {
+        stored.title = "Named by the user";
+      },
+    });
+    expect(await send()).toMatchObject({ accepted: true, error: null });
+    expect(record.title).toBe("Named by the user");
+  });
+
+  test("a title that cannot be saved does not fail the delivered message", async () => {
+    const { messages, send } = createRefuseSender({
+      setTitle: () => {
+        throw new Error("Title write failed");
+      },
+    });
+    expect(await send()).toMatchObject({ accepted: true, error: null });
+    expect(messages.map((message) => message.type)).toEqual(["send_agent_message_response"]);
   });
 });
 

@@ -401,6 +401,11 @@ async function readAllPrompts(root: string): Promise<string[]> {
 async function promptsContaining(root: string, text: string): Promise<string[]> {
   return (await readAllPrompts(root)).filter((prompt) => prompt.includes(text));
 }
+/** Agents whose restart resume has not begun. Beginning one clears its mark. */
+async function readOwedResumes(paseoHome: string): Promise<string[]> {
+  const records = await withHomeAgentStorage(paseoHome, (storage) => storage.listActive());
+  return records.filter((record) => record.resumeOnStartup).map((record) => record.id);
+}
 /** An agent whose turn stays open until the daemon process goes away. */
 async function createBusyAgent(client: DaemonClient, paseoHome: string, cwd: string) {
   const agent = await client.createAgent({ provider: "claude", cwd, modeId: "full-access" });
@@ -417,7 +422,10 @@ async function createBusyAgent(client: DaemonClient, paseoHome: string, cwd: str
 async function withDaemons(
   run: (daemons: {
     root: string;
-    start(): ReturnType<typeof restartFixture>;
+    start(
+      settings?: Parameters<typeof restartFixture>[1],
+      options?: Parameters<typeof restartFixture>[2],
+    ): ReturnType<typeof restartFixture>;
     connect(port: number): Promise<DaemonClient>;
   }) => Promise<void>,
 ): Promise<void> {
@@ -427,8 +435,8 @@ async function withDaemons(
   try {
     await run({
       root,
-      async start() {
-        const fixture = await restartFixture(root);
+      async start(settings, options) {
+        const fixture = await restartFixture(root, settings, options);
         processes.push(fixture.child);
         return fixture;
       },
@@ -611,6 +619,32 @@ test("Stop holds the queue and its finish notice across a restart until the next
     const heldIdx = prompts.findIndex((prompt) => prompt.includes("HELD_NOTE"));
     expect(nextIdx).toBeGreaterThanOrEqual(0);
     expect(heldIdx).toBeGreaterThan(nextIdx);
+  });
+}, 60000);
+
+test("a refuse send to an agent that still owes its restart turn is refused, and that turn runs", async () => {
+  await withDaemons(async ({ root, start, connect }) => {
+    const first = await start({ resumeOnStartup: true });
+    const client = await connect(first.port);
+    const agentIds: string[] = [];
+    // One more than the daemon resumes at once, so one still waits for its turn.
+    for (let count = 0; count < 5; count += 1)
+      agentIds.push(await createBusyAgent(client, first.paseoHome, first.cwd));
+    await client.close();
+    await stopFixture(first.child, false);
+
+    const second = await start({ resumeOnStartup: true }, { holdResume: true });
+    const restarted = await connect(second.port);
+    await expect.poll(() => readOwedResumes(second.paseoHome), SETTLE).toHaveLength(1);
+    const [agentId] = await readOwedResumes(second.paseoHome);
+    expect(agentIds).toContain(agentId);
+    await expect(
+      restarted.sendAgentMessage(agentId!, "REFUSED_NOTE", { activeTurnBehavior: "refuse" }),
+    ).rejects.toMatchObject({ code: "agent_busy" });
+
+    second.child.send("release-resume");
+    await expect.poll(() => promptsContaining(root, "Resume working."), SETTLE).toHaveLength(5);
+    expect(await promptsContaining(root, "REFUSED_NOTE")).toEqual([]);
   });
 }, 60000);
 

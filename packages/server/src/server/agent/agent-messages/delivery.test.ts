@@ -1145,6 +1145,8 @@ function createRecipient(
     outOfBand?: (prompt: AgentPromptInput) => boolean;
     store?: AgentMessageQueueStore;
     onPrompt?: (recipientId: string) => boolean;
+    hasPendingPermission?: () => boolean;
+    hasPendingResume?: () => boolean;
     /** How long the daemon's callers wait for the provider to start a turn. */
     awaitStart?: (recipientId: string, started: Promise<void>) => Promise<void>;
   } = {},
@@ -1171,6 +1173,8 @@ function createRecipient(
     isRunning: () => running,
     canSteer: () => options.canSteer ?? true,
     onPrompt: options.onPrompt,
+    hasPendingPermission: options.hasPendingPermission,
+    hasPendingResume: options.hasPendingResume,
     awaitStart: options.awaitStart,
     subscribe: (listener) => {
       settleListeners.add(listener);
@@ -1303,7 +1307,12 @@ function createRecipient(
     async person(
       prompt: string,
       messageId: string,
-      outcome: { fail?: Error; started?: Promise<void>; sessionMode?: string } = {},
+      outcome: {
+        fail?: Error;
+        started?: Promise<void>;
+        sessionMode?: string;
+        refuseBusy?: boolean;
+      } = {},
     ) {
       const prompts: AgentPromptInput[] = [];
       const modes: Array<string | undefined> = [];
@@ -1314,6 +1323,7 @@ function createRecipient(
             prompt,
             messageId,
             sessionMode: outcome.sessionMode,
+            refuseBusy: outcome.refuseBusy,
           },
           async (joined) => {
             prompts.push(joined.prompt);
@@ -3920,6 +3930,103 @@ test("unheld sendDirect does not block a rescue interrupt behind a stalled turn 
 
   resolveStart();
   await delivery.close();
+});
+
+test("a send that refuses a busy recipient does not wait behind another send that is still dispatching", async () => {
+  const recipient = createRecipient({ running: false });
+  let finishDispatch!: () => void;
+  const dispatching = new Promise<void>((resolve) => {
+    finishDispatch = resolve;
+  });
+  const first = recipient.delivery.sendDirect(
+    { recipientId: "recipient", messageId: "first", prompt: "First" },
+    async () => {
+      await dispatching;
+      return { disposition: "turn_started" as const, started: Promise.resolve() };
+    },
+  );
+
+  const refused = recipient.person("Second", "second", { refuseBusy: true });
+  const answer = await Promise.race([
+    refused.then(({ result }) => result),
+    recipient.settle().then(() => "still waiting"),
+  ]);
+  expect(answer).toBeInstanceOf(AgentTurnBusyError);
+
+  finishDispatch();
+  expect((await first).disposition).toBe("turn_started");
+  await recipient.settle();
+  expect(recipient.received).toEqual([]);
+  await recipient.delivery.close();
+});
+
+test("a send that refuses a busy recipient leaves a message in its quiet window to start the next turn", async () => {
+  const recipient = createRecipient({ running: false });
+  const queued = recipient.send("queue");
+  await recipient.settle();
+
+  const refused = await recipient.person("Only when idle", "refused", { refuseBusy: true });
+  expect(refused.result).toBeInstanceOf(AgentTurnBusyError);
+
+  await recipient.tick();
+  expect(recipient.received).toEqual([queued]);
+  await recipient.delivery.close();
+});
+
+test("a send that refuses a busy recipient starts a turn past messages a Stop holds", async () => {
+  const recipient = createRecipient({ running: true });
+  const held = recipient.send("queue");
+  await recipient.stop();
+
+  const sent = await recipient.person("Only when idle", "sent", { refuseBusy: true });
+  expect(sent.result).toMatchObject({ disposition: "turn_started" });
+  expect(recipient.received).toEqual(["sent"]);
+
+  await recipient.endTurn();
+  await recipient.tick();
+  expect(recipient.received).toEqual(["sent", held]);
+  await recipient.delivery.close();
+});
+
+test.each([
+  ["has a running turn", { running: true }],
+  ["waits for a permission answer", { running: false, hasPendingPermission: () => true }],
+  ["still owes a turn after a restart", { running: false, hasPendingResume: () => true }],
+])("a send that refuses a busy recipient does not reach one that %s", async (_state, state) => {
+  const onPrompt = vi.fn(() => false);
+  const recipient = createRecipient({ ...state, onPrompt });
+
+  const refused = await recipient.person("Only when idle", "refused", { refuseBusy: true });
+  expect(refused.result).toBeInstanceOf(AgentTurnBusyError);
+  expect(onPrompt).not.toHaveBeenCalled();
+
+  await recipient.endTurn();
+  await recipient.tick();
+  expect(recipient.received).toEqual([]);
+  await recipient.delivery.close();
+});
+
+test("a direct prompt is announced once its turn started, not when it was refused or its start failed", async () => {
+  const recipient = createRecipient({ running: false });
+  const announced: unknown[] = [];
+  recipient.delivery.onSentDirect((message) => announced.push(message));
+
+  const start = Promise.withResolvers<void>();
+  await recipient.person("Fails to start", "failed", { started: start.promise });
+  start.reject(new AgentTurnBusyError("Another turn started first"));
+  await recipient.settle();
+  expect(announced).toEqual([]);
+
+  await recipient.endTurn();
+  await recipient.person("Starts", "started");
+  await recipient.settle();
+  expect(announced).toEqual([{ recipientId: "recipient", source: null }]);
+
+  const refused = await recipient.person("Refused", "refused", { refuseBusy: true });
+  expect(refused.result).toBeInstanceOf(AgentTurnBusyError);
+  await recipient.settle();
+  expect(announced).toHaveLength(1);
+  await recipient.delivery.close();
 });
 
 test("sendDirect clears lingering held flags even when post-Stop queued activity moved phase out of held", async () => {

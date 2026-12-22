@@ -44,6 +44,7 @@ async function watchRemote(
       announce = listener;
       return () => {};
     },
+    onSentDirect: () => () => {},
     onChange: () => () => {},
   };
   const startSubscriptions = () => {

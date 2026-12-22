@@ -134,6 +134,7 @@ import {
   AgentTurnBusyError,
   resolveLocalSenderTitle,
   sendPromptToAgent,
+  type SendDirectPromptResult,
   waitForAgentRunStartWithTimeout,
   unarchiveAgentState,
 } from "./agent/agent-prompt.js";
@@ -566,6 +567,18 @@ function assertCanSwitchProvider(
       "A message with `providerSwitch` cannot set `sessionMode`. Use `providerSwitch.modeId`.",
     );
   }
+}
+
+/** What a send does with a busy agent. */
+function readTurnBehavior({
+  activeTurnBehavior,
+}: Pick<SendAgentMessageRequestMessage, "activeTurnBehavior">) {
+  const requested = activeTurnBehavior === "refuse" ? undefined : activeTurnBehavior;
+  return {
+    refuseBusy: activeTurnBehavior === "refuse",
+    requested,
+    directBehavior: requested === "steer" ? ("steer" as const) : ("interrupt" as const),
+  };
 }
 
 interface ResolvedSessionCreateAgentIntent {
@@ -10928,10 +10941,24 @@ export class Session {
 
   /** Name an untitled chat after its first message. */
   private async setProvisionalTitle(agentId: string, text: string): Promise<void> {
+    const provisionalTitle = await this.provisionalTitleFor(agentId, text);
+    if (provisionalTitle) await this.agentManager.setTitle(agentId, provisionalTitle);
+  }
+
+  /** The title an untitled agent takes from its first message. */
+  private async provisionalTitleFor(agentId: string, text: string): Promise<string | null> {
     const stored = await this.agentStorage.get(agentId);
-    if (stored && !stored.title && !stored.lastUserMessageAt) {
-      const { provisionalTitle } = resolveCreateAgentTitles({ initialPrompt: text });
-      if (provisionalTitle) await this.agentManager.setTitle(agentId, provisionalTitle);
+    if (!stored || stored.title || stored.lastUserMessageAt) return null;
+    return resolveCreateAgentTitles({ initialPrompt: text }).provisionalTitle;
+  }
+
+  /** Title an agent after its message was delivered. A failure must not fail that delivery. */
+  private async titleUntitledAgent(agentId: string, title: string): Promise<void> {
+    try {
+      const stored = await this.agentStorage.get(agentId);
+      if (stored && !stored.title) await this.agentManager.setTitle(agentId, title);
+    } catch (error) {
+      this.sessionLogger.error({ err: error, agentId }, "Failed to set the provisional title");
     }
   }
 
@@ -11133,6 +11160,34 @@ export class Session {
     return queued ? { deliveryStatus: "queued", messageId } : undefined;
   }
 
+  private async agentSenderSource(sender: {
+    agentId: string;
+    serverId?: string;
+  }): Promise<AgentPromptSource> {
+    return {
+      kind: "agent-message",
+      agentId: sender.agentId,
+      serverId: sender.serverId,
+      title: sender.serverId
+        ? undefined
+        : await resolveLocalSenderTitle(sender.agentId, this.agentManager, this.agentStorage),
+    };
+  }
+
+  private sendGoesToQueue(
+    agentId: string,
+    msg: Extract<SessionInboundMessage, { type: "send_agent_message_request" }>,
+  ): boolean {
+    // A refuse send never waits, so an open card answers it as busy.
+    if (msg.activeTurnBehavior === "refuse") return false;
+    if (msg.sourceAgentId || msg.activeTurnBehavior === "queue") return true;
+    // fork(local): a person's message while a card is open and a run is in flight queues,
+    // so the card stays answerable. An idle agent with a stale card keeps the stock path.
+    return (
+      this.agentManager.hasPendingPermissions(agentId) && this.agentManager.hasInFlightRun(agentId)
+    );
+  }
+
   /** Save a message in the agent's queue, which delivers it in order. */
   private async enqueueAgentMessage(input: {
     agentId: string;
@@ -11157,18 +11212,8 @@ export class Session {
       caller: identity?.caller,
     });
     let source: AgentPromptSource | undefined;
-    if (sender) {
-      source = {
-        kind: "agent-message",
-        agentId: sender.agentId,
-        serverId: sender.serverId,
-        title: sender.serverId
-          ? undefined
-          : await resolveLocalSenderTitle(sender.agentId, this.agentManager, this.agentStorage),
-      };
-    } else {
-      await this.prepareAgentMessage(agentId, text, identity?.caller);
-    }
+    if (sender) source = await this.agentSenderSource(sender);
+    else await this.prepareAgentMessage(agentId, text, identity?.caller);
     const author = toQueuedSenderFromIdentity(identity);
     const receipt = await this.agentMessages.enqueue({
       recipientId: agentId,
@@ -11230,7 +11275,7 @@ export class Session {
         },
         "agent.session.send_agent_message",
       );
-      const requested = msg.activeTurnBehavior;
+      const { refuseBusy, requested, directBehavior } = readTurnBehavior(msg);
       const request = {
         prompt,
         ...(clientUploadedImages.length > 0 ? { uploadedImages: clientUploadedImages } : {}),
@@ -11245,6 +11290,10 @@ export class Session {
       const author = msg.sourceAgentId ? undefined : this.accessSession?.promptAuthor();
       const identity = this.promptIdentity(author, msg.sourceAgentId);
       let messageReceipt: AgentMessageReceipt | undefined;
+      let refused = false;
+      const sender = msg.sourceAgentId
+        ? { agentId: msg.sourceAgentId, serverId: msg.sourceAgentServerId }
+        : undefined;
       const enqueue = async () => {
         messageReceipt = await this.enqueueAgentMessage({
           agentId,
@@ -11253,40 +11302,71 @@ export class Session {
           text: msg.text,
           attachments,
           identity,
-          ...(msg.sourceAgentId
-            ? { sender: { agentId: msg.sourceAgentId, serverId: msg.sourceAgentServerId } }
-            : {}),
+          ...(sender ? { sender } : {}),
           activeTurnBehavior: msg.sourceAgentId ? this.agentSenderBehavior(requested) : "queue",
           sessionMode: msg.sessionMode,
           providerSwitch: msg.providerSwitch,
         });
       };
-      const send = async (beforeDispatch: () => Promise<void>): Promise<"queued" | void> => {
-        await this.enforceAgentMessagePolicy({
-          agentId,
-          text: msg.text,
-          source: msg.sourceAgentId ? "agent" : "user",
-          activeTurnBehavior: requested === "steer" ? "steer" : "interrupt",
-          messageId,
-          caller: identity?.caller,
-        });
-        if (!msg.sourceAgentId) await this.prepareAgentMessage(agentId, msg.text, identity?.caller);
-        const result = await sendPromptToAgent({
+      const sendDirect = async (beforeDispatch: () => Promise<void>) => {
+        const source = sender ? await this.agentSenderSource(sender) : undefined;
+        return await sendPromptToAgent({
           agentMessages: this.agentMessages,
           agentManager: this.agentManager,
           agentStorage: this.agentStorage,
           agentId,
           prompt,
           ...(uploadedImages.length > 0 ? { uploadedImages } : {}),
+          ...(source ? { source } : {}),
           identity,
           messageId,
           fingerprint,
-          activeTurnBehavior: requested === "steer" ? "steer" : "interrupt",
+          activeTurnBehavior: directBehavior,
+          refuseBusy,
           sessionMode: msg.sessionMode,
-          clearPendingPermissions: true,
+          clearPendingPermissions: !refuseBusy,
           beforeDispatch,
           logger: this.sessionLogger,
         });
+      };
+      const send = async (
+        beforeDispatch: () => Promise<void>,
+      ): Promise<"queued" | "refused" | void> => {
+        await this.enforceAgentMessagePolicy({
+          agentId,
+          text: msg.text,
+          source: msg.sourceAgentId ? "agent" : "user",
+          activeTurnBehavior: refuseBusy ? "refuse" : directBehavior,
+          messageId,
+          caller: identity?.caller,
+        });
+        let titleOnceSent: string | null = null;
+        if (!msg.sourceAgentId && refuseBusy) {
+          // A refusal must leave no title, and it can come as late as the run start.
+          titleOnceSent = await this.provisionalTitleFor(agentId, msg.text);
+        } else if (!msg.sourceAgentId) {
+          await this.prepareAgentMessage(agentId, msg.text, identity?.caller);
+        }
+        const applyTitle = async () => {
+          if (titleOnceSent) await this.titleUntitledAgent(agentId, titleOnceSent);
+        };
+        let result: SendDirectPromptResult;
+        try {
+          result = await sendDirect(beforeDispatch);
+          if (result.disposition === "turn_started") {
+            await waitForAgentRunStartWithTimeout(
+              this.agentManager,
+              agentId,
+              // Follows the start itself: the client can disconnect before the turn starts.
+              result.started.then(applyTitle),
+              this.delivery.requestSignal,
+            );
+          } else await applyTitle();
+        } catch (error) {
+          if (!refuseBusy || !(error instanceof AgentTurnBusyError)) throw error;
+          refused = true;
+          return "refused";
+        }
         if (result.disposition === "queued") {
           messageReceipt = result.receipt;
           void result.receipt.dispatched.catch((error) => {
@@ -11298,25 +11378,9 @@ export class Session {
         }
         if (result.disposition === "dispatched") {
           messageReceipt = result.receipt;
-          return;
-        }
-        if (result.disposition === "turn_started") {
-          await waitForAgentRunStartWithTimeout(
-            this.agentManager,
-            agentId,
-            result.started,
-            this.delivery.requestSignal,
-          );
         }
       };
-      // fork(local): a person's message while a card is open and a run is in flight queues,
-      // so the card stays answerable. An idle agent with a stale card keeps the stock path.
-      if (
-        msg.sourceAgentId ||
-        requested === "queue" ||
-        (this.agentManager.hasPendingPermissions(agentId) &&
-          this.agentManager.hasInFlightRun(agentId))
-      ) {
+      if (this.sendGoesToQueue(agentId, msg)) {
         // The queue owns the message until it is delivered, so a retry is answered at once.
         if (messageId)
           await this.messageReceipts.accept({
@@ -11331,6 +11395,20 @@ export class Session {
         await this.messageReceipts.send({ agentId, messageId, request, send });
       } else {
         await send(async () => {});
+      }
+
+      if (refused) {
+        this.emit({
+          type: "send_agent_message_response",
+          payload: {
+            requestId: msg.requestId,
+            agentId,
+            accepted: false,
+            error: "The agent is busy. The message was not sent.",
+            errorCode: "agent_busy",
+          },
+        });
+        return;
       }
 
       this.emit({

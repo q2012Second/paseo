@@ -1648,6 +1648,12 @@ export type ActiveTurnBehavior = z.infer<typeof ActiveTurnBehaviorSchema>;
 /** Any sender may also queue: wait until the recipient's running turn ends. */
 export const AgentActiveTurnBehaviorSchema = z.enum(["interrupt", "steer", "queue"]);
 export type AgentActiveTurnBehavior = z.infer<typeof AgentActiveTurnBehaviorSchema>;
+/** A send may also be refused: start a turn now, or answer agent_busy and leave nothing behind. */
+export const SendActiveTurnBehaviorSchema = z.enum([
+  ...AgentActiveTurnBehaviorSchema.options,
+  "refuse",
+]);
+export type SendActiveTurnBehavior = z.infer<typeof SendActiveTurnBehaviorSchema>;
 
 /** The provider a queued message moves its agent to, with the settings chosen for it. */
 export const QueuedProviderSwitchSchema = z.object({
@@ -1850,7 +1856,7 @@ export const SendAgentMessageRequestSchema = z.object({
   sessionMode: z.string().optional(),
   messageId: z.string().optional(), // Client-provided ID for deduplication
   /** Non-agent senders default to interrupt; agent senders default to queue. */
-  activeTurnBehavior: AgentActiveTurnBehaviorSchema.optional(),
+  activeTurnBehavior: SendActiveTurnBehaviorSchema.optional(),
   /**
    * Move the agent to this provider when the message's turn in the queue comes, then run it there.
    * Requires `activeTurnBehavior: "queue"`, and takes its mode from `modeId` instead of
@@ -5089,6 +5095,8 @@ export const ServerInfoStatusPayloadSchema = z
         nonAgentMessageQueue: z.boolean().optional(),
         // COMPAT(agentMessageQueue): added in v0.18.2, remove gate after 2027-06-01.
         agentMessageQueue: z.boolean().optional(),
+        // COMPAT(agentMessageRefuse): added in v0.24.0, remove gate after 2027-06-22.
+        agentMessageRefuse: z.boolean().optional(),
         // COMPAT(agentTurnIdentity): accept peers that observed pre-release v0.2.6 through 2027-01-31.
         agentTurnIdentity: z.boolean().optional(),
         // COMPAT(projectlessWorkspaces): added in v0.22.0, remove gate after 2027-06-10.
@@ -6598,6 +6606,8 @@ export const SendAgentMessageResponseMessageSchema = z.object({
     /** What happened to the message, and how the sender can change it. */
     guidance: z.string().optional(),
     error: z.string().nullable(),
+    /** Machine-readable cause of a rejected send, such as agent_busy. */
+    errorCode: z.string().optional(),
   }),
 });
 

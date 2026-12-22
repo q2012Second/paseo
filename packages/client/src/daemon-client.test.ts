@@ -11337,6 +11337,46 @@ describe("agent sender active-turn behaviors", () => {
     );
     expect(transport.sent).toHaveLength(0);
   });
+
+  test.each([undefined, "sender"])(
+    "refuse from %s fails before sending against older hosts without agentMessageRefuse",
+    async (sourceAgentId) => {
+      const { client, transport } = await connect({
+        agentActiveTurnBehaviors: true,
+        nonAgentMessageQueue: true,
+      });
+      await expect(
+        client.sendAgentMessage("recipient", "review", {
+          sourceAgentId,
+          activeTurnBehavior: "refuse",
+        }),
+      ).rejects.toThrow("Update the Paseo host to send a message only when the agent is idle.");
+      expect(transport.sent).toHaveLength(0);
+    },
+  );
+
+  test("a busy answer to refuse rejects with its code, and other rejections stay plain errors", async () => {
+    const { client, transport } = await connect({ agentMessageRefuse: true });
+    const busy = client.sendAgentMessage("recipient", "review", { activeTurnBehavior: "refuse" });
+    const request = respond(transport, {
+      accepted: false,
+      error: "The agent is busy. The message was not sent.",
+      errorCode: "agent_busy",
+    });
+    expect(request.activeTurnBehavior).toBe("refuse");
+    const refusal = await busy.catch((error: unknown) => error);
+    expect(refusal).toBeInstanceOf(DaemonRpcError);
+    expect(refusal).toMatchObject({
+      code: "agent_busy",
+      userMessage: "The agent is busy. The message was not sent.",
+    });
+
+    const failed = client.sendAgentMessage("recipient", "review");
+    respond(transport, { accepted: false, error: "Agent not found" });
+    const failure = await failed.catch((error: unknown) => error);
+    expect(failure).toEqual(new Error("Agent not found"));
+    expect(failure).not.toBeInstanceOf(DaemonRpcError);
+  });
 });
 
 test.each([

@@ -96,6 +96,7 @@ import type {
   ActiveTurnBehavior,
   AgentActiveTurnBehavior,
   AgentMessageDisposition,
+  SendActiveTurnBehavior,
   ServerInfoStatusPayload,
   TerminalDefaultColors,
 } from "@getpaseo/protocol/messages";
@@ -909,9 +910,10 @@ export interface SendMessageOptions {
   messageId?: string;
   /**
    * Agent sources default to queue: wait for the running turn to end. Non-agent sources default to
-   * interrupt and may also pass steer or queue.
+   * interrupt and may also pass steer or queue. Any source may pass refuse: start a turn now, or
+   * reject with a `DaemonRpcError` whose `code` is `agent_busy` and leave the agent alone.
    */
-  activeTurnBehavior?: AgentActiveTurnBehavior;
+  activeTurnBehavior?: SendActiveTurnBehavior;
   /**
    * Switch the chat to this provider when the message leaves the queue, then run the message
    * there. Requires `activeTurnBehavior: "queue"`. Set the mode with `modeId`, not `sessionMode`.
@@ -5621,7 +5623,10 @@ export class DaemonClientCore {
       },
     });
     if (!payload.accepted) {
-      throw new Error(payload.error ?? "sendAgentMessage rejected");
+      const error = payload.error ?? "sendAgentMessage rejected";
+      if (payload.errorCode)
+        throw new DaemonRpcError({ requestId, error, code: payload.errorCode });
+      throw new Error(error);
     }
     return {
       ...(payload.disposition ? { disposition: payload.disposition } : {}),
@@ -5774,8 +5779,16 @@ export class DaemonClientCore {
   /** The behavior to put on the wire for this host. */
   private activeTurnBehaviorForHost(
     options: SendMessageOptions,
-  ): AgentActiveTurnBehavior | undefined {
+  ): SendActiveTurnBehavior | undefined {
     const requested = options.activeTurnBehavior;
+    if (requested === "refuse") {
+      // COMPAT(agentMessageRefuse): added in v0.24.0, remove after 2027-06-22 once daemon
+      // floor >= v0.24.0. Older hosts reject activeTurnBehavior "refuse".
+      if (this.hostFeatures()?.agentMessageRefuse !== true) {
+        throw new Error("Update the Paseo host to send a message only when the agent is idle.");
+      }
+      return requested;
+    }
     if (!options.sourceAgentId) {
       // COMPAT(nonAgentMessageQueue): added in v0.18.2, remove after 2027-06-01 once daemon
       // floor >= v0.18.2. Older hosts reject activeTurnBehavior "queue" without sourceAgentId.

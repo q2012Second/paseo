@@ -17,9 +17,10 @@ interface SendMessageInput {
    * Delivers the message. It awaits `beforeDispatch` immediately before the provider can receive
    * the message; a failure before that call proves nothing was submitted and leaves no receipt.
    * Returning `"queued"` hands delivery ownership to the queue, so no completed receipt is written
-   * until `complete` is called on dispatch.
+   * until `complete` is called on dispatch. Returning `"refused"` proves the provider never got the
+   * message, so no receipt stays and a retry is a new try.
    */
-  send: (beforeDispatch: () => Promise<void>) => Promise<"queued" | void>;
+  send: (beforeDispatch: () => Promise<void>) => Promise<"queued" | "refused" | void>;
 }
 
 interface AcceptMessageInput {
@@ -144,7 +145,8 @@ export class MessageReceipts {
     const outcome = await input.send(async () =>
       this.table.save(key, { ...receipt, state: "pending" }),
     );
-    if (outcome !== "queued") this.table.save(key, { ...receipt, state: "completed" });
+    if (outcome === "refused") this.table.remove(key);
+    else if (outcome !== "queued") this.table.save(key, { ...receipt, state: "completed" });
   }
 }
 

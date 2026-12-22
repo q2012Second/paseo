@@ -133,6 +133,29 @@ test("a send that defers to the queue does not write a completed receipt until c
   expect(attempts).toBe(2);
 });
 
+test("a send refused after beforeDispatch leaves no receipt, so a retry delivers the message", async () => {
+  const { requests, directory } = await fixture();
+  let busy = true;
+  let deliveries = 0;
+  const input = {
+    agentId: "agent",
+    messageId: "refused",
+    request: { prompt: "only when idle" },
+    send: async (beforeDispatch: () => Promise<void>) => {
+      await beforeDispatch();
+      if (busy) return "refused" as const;
+      deliveries++;
+    },
+  };
+  await requests.send(input);
+  expect(deliveries).toBe(0);
+
+  busy = false;
+  await createTestMessageReceipts(directory).send(input);
+  await requests.send(input);
+  expect(deliveries).toBe(1);
+});
+
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 function deliveringInput(messageId: string, deliveries: string[]) {

@@ -49,7 +49,7 @@ export interface SubscriptionObservationSession extends Pick<AgentObservation, "
 /** What agent subscriptions need from message delivery. */
 export type SubscriptionMessages = Pick<
   AgentMessageDelivery,
-  "enqueue" | "hasPending" | "onEnqueued" | "onChange"
+  "enqueue" | "hasPending" | "onEnqueued" | "onSentDirect" | "onChange"
 >;
 
 export type SubscriptionReportTracker = Pick<ReportTracker, "onActivity">;
@@ -241,6 +241,7 @@ export function createAgentSubscriptions(deps: AgentSubscriptionsDependencies): 
   let recovering = true;
   let mutations = Promise.resolve();
   let unsubscribeEnqueued: (() => void) | undefined;
+  let unsubscribeSentDirect: (() => void) | undefined;
   let unsubscribeQueueChange: (() => void) | undefined;
   let unsubscribeLocalActivity: (() => void) | undefined;
 
@@ -412,16 +413,24 @@ export function createAgentSubscriptions(deps: AgentSubscriptionsDependencies): 
     }
   }
 
+  /** The sender told its subscriber directly, so its finish needs no notice of its own. */
+  function markReported(recipientId: string, source: AgentPromptSource | null): void {
+    if (source?.kind !== "agent-message") return;
+    watches
+      .get(edgeKey(recipientId, source.agentId, normalizeServerId(source.serverId)))
+      ?.reportTracker.markReported();
+  }
+
   function ensureEventHooks(): void {
     if (closed) return;
+    if (!unsubscribeSentDirect) {
+      unsubscribeSentDirect = deps
+        .messages()
+        .onSentDirect(({ recipientId, source }) => markReported(recipientId, source));
+    }
     if (!unsubscribeEnqueued) {
       unsubscribeEnqueued = deps.messages().onEnqueued(({ recipientId, source }) => {
-        if (source?.kind === "agent-message") {
-          const watch = watches.get(
-            edgeKey(recipientId, source.agentId, normalizeServerId(source.serverId)),
-          );
-          if (watch) watch.reportTracker.markReported();
-        }
+        markReported(recipientId, source);
         // Any queued message for a local watched target makes it active for non-sender observers.
         const watchers = incomingLocalWatches(recipientId);
         if (watchers.length > 0) {
@@ -1461,6 +1470,8 @@ export function createAgentSubscriptions(deps: AgentSubscriptionsDependencies): 
       closed = true;
       unsubscribeEnqueued?.();
       unsubscribeEnqueued = undefined;
+      unsubscribeSentDirect?.();
+      unsubscribeSentDirect = undefined;
       unsubscribeQueueChange?.();
       unsubscribeQueueChange = undefined;
       unsubscribeLocalActivity?.();

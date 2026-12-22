@@ -329,6 +329,7 @@ async function startAgentRunInner(
   );
   options?.onDispatch?.("turn_started");
   void (async () => {
+    let busy: AgentTurnBusyError | undefined;
     try {
       try {
         await drainAgentRunIterator(iterator);
@@ -351,6 +352,8 @@ async function startAgentRunInner(
         "agent.session.iterator.drained",
       );
     } catch (error) {
+      // The agent loads inside the stream, so another turn can take it after the checks above.
+      if (error instanceof AgentTurnBusyError) busy = error;
       logger.trace(
         {
           agentId,
@@ -362,7 +365,7 @@ async function startAgentRunInner(
       );
       logger.error({ err: error, agentId }, "Agent stream failed");
     } finally {
-      promptStart.end();
+      promptStart.end(busy);
     }
   })();
   return { disposition: "turn_started", started: promptStart.started };
@@ -432,6 +435,8 @@ export interface SendDirectPromptParams extends Omit<SendPromptToAgentParams, "c
   fingerprint?: string;
   /** Resumes a turn the daemon's restart cut off, so queued messages stay behind it. */
   resumesTurn?: boolean;
+  /** Start a turn now or throw `AgentTurnBusyError`. Implies `idleOnly`. */
+  refuseBusy?: boolean;
 }
 
 export type SendDirectPromptResult = DirectSendResult<PromptDispatchResult>;
@@ -553,7 +558,16 @@ async function resolvePromptSource(
 export async function sendPromptToAgent(
   params: SendDirectPromptParams,
 ): Promise<SendDirectPromptResult> {
-  const { agentMessages, source, identity, messageId, fingerprint, resumesTurn, ...send } = params;
+  const {
+    agentMessages,
+    source,
+    identity,
+    messageId,
+    fingerprint,
+    resumesTurn,
+    refuseBusy,
+    ...send
+  } = params;
   return agentMessages.sendDirect(
     {
       recipientId: params.agentId,
@@ -566,10 +580,13 @@ export async function sendPromptToAgent(
       fingerprint,
       unarchive: params.unarchive,
       resumesTurn,
+      refuseBusy,
     },
     (joined) =>
       sendPreparedPromptToAgent({
         ...send,
+        // A turn can still start while the agent loads, so the run start checks again.
+        idleOnly: refuseBusy || send.idleOnly,
         prompt: joined.prompt,
         uploadedImages: joined.uploadedImages,
         ...(joined.authorsByMessageId.size > 0

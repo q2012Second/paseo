@@ -1,8 +1,13 @@
 import { type Command, Option } from "commander";
-import type { AgentActiveTurnBehavior, AgentMessageDisposition } from "@getpaseo/protocol/messages";
+import { DaemonRpcError } from "@getpaseo/client";
+import type {
+  AgentActiveTurnBehavior,
+  AgentMessageDisposition,
+  SendActiveTurnBehavior,
+} from "@getpaseo/protocol/messages";
 import { collectMultiple } from "../../utils/command-options.js";
 import { connectToDaemon } from "../../utils/client.js";
-import type { AgentMessageReceipt } from "@getpaseo/client/internal/daemon-client";
+import type { AgentMessageReceipt, DaemonClient } from "@getpaseo/client/internal/daemon-client";
 import type {
   CommandOptions,
   SingleResult,
@@ -34,12 +39,14 @@ export const agentSendSchema: OutputSchema<AgentSendResult> = {
 };
 
 export interface AgentSendOptions extends CommandOptions {
-  behavior?: AgentActiveTurnBehavior;
+  behavior?: SendActiveTurnBehavior;
   wait?: boolean;
   image?: string[];
   prompt?: string;
   promptFile?: string;
 }
+
+export type AgentSendClient = Pick<DaemonClient, "sendAgentMessage" | "waitForFinish" | "close">;
 
 export function addSendOptions(cmd: Command): Command {
   return cmd
@@ -52,8 +59,8 @@ export function addSendOptions(cmd: Command): Command {
     .addOption(
       new Option(
         "--behavior <behavior>",
-        "From an agent (PASEO_AGENT_ID set): steer (default) joins the running turn or waits until it ends if the provider cannot steer, queue waits for the running turn to end, interrupt replaces it. From a person: interrupt (default), steer, or queue",
-      ).choices(["queue", "steer", "interrupt"]),
+        "From an agent (PASEO_AGENT_ID set): steer (default) joins the running turn or waits until it ends if the provider cannot steer, queue waits for the running turn to end, interrupt replaces it. From a person: interrupt (default), steer, or queue. From either: refuse starts a turn now or fails with AGENT_BUSY and sends nothing",
+      ).choices(["queue", "steer", "interrupt", "refuse"]),
     )
     .option("--no-wait", "Return immediately without waiting for completion");
 }
@@ -200,6 +207,17 @@ export async function runSendCommand(
   options: AgentSendOptions,
   _command: Command,
 ): Promise<SingleResult<AgentSendResult>> {
+  return sendToAgent(agentIdArg, prompt, options);
+}
+
+export async function sendToAgent(
+  agentIdArg: string,
+  prompt: string | undefined,
+  options: AgentSendOptions,
+  connect: (
+    options: Parameters<typeof connectToDaemon>[0],
+  ) => Promise<AgentSendClient> = connectToDaemon,
+): Promise<SingleResult<AgentSendResult>> {
   // Validate arguments
   if (!agentIdArg || agentIdArg.trim().length === 0) {
     const error: CommandError = {
@@ -216,7 +234,7 @@ export async function runSendCommand(
     promptFile: options.promptFile,
   });
 
-  const client = await connectToDaemon({ target: options.daemonTarget });
+  const client = await connect({ target: options.daemonTarget });
 
   try {
     // Read image files if provided
@@ -252,6 +270,11 @@ export async function runSendCommand(
     };
   } catch (err) {
     await client.close().catch(() => {});
+
+    if (err instanceof DaemonRpcError && err.code === "agent_busy") {
+      const busy: CommandError = { code: "AGENT_BUSY", message: err.userMessage };
+      throw busy;
+    }
 
     // Re-throw CommandError as-is
     if (err && typeof err === "object" && "code" in err) {
