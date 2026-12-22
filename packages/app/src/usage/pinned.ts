@@ -4,6 +4,7 @@ import {
   formatPct,
   formatDisplayPct,
   formatProviderUsageLabel,
+  formatResetLabel,
   formatShortAmount,
   formatUsageAccountName,
 } from "./format";
@@ -24,6 +25,15 @@ import { usageSourceTags } from "./source-tags";
 import { windowTone } from "./tone";
 import type { UsageBalance, UsageReportEntry, UsageTone, UsageWindow } from "./types";
 
+/** What a hint says of one value; its reset countdown is worked out when the hint opens. */
+export interface PinnedUsageHintPart {
+  /** The value's name and amount: "Session 23% used". */
+  text: string;
+  resetsAt: string | null;
+  /** The value is retained from before a failed refresh. */
+  retained: boolean;
+}
+
 /** One pinned window or balance of one account, as the sidebar Usage item shows it. */
 export interface PinnedUsageValue {
   key: string;
@@ -37,11 +47,14 @@ export interface PinnedUsageValue {
   compactLabel: string;
   /** A window's share, under the user's used/remaining preference. Balances have no meter. */
   meter: { percent: number; tone: UsageTone } | null;
+  hint: PinnedUsageHintPart;
 }
 
 /** One account's pinned values, under its source's icon: its windows, then its balances. */
 export interface PinnedUsageSource {
   key: string;
+  /** The source, with the account when the report names one: "Claude (work)". */
+  name: string;
   icon: string | null;
   /** Tells this account from its source's others; null when the source's icon is enough. */
   tag: string | null;
@@ -165,19 +178,26 @@ function pinnedWindow(
   entry: UsageReportEntry,
   window: UsageWindow,
   preferences: UsagePreferences,
+  retained: boolean,
   t: TFunction,
 ): PinnedUsageValue | null {
   const percent = displayPercent(window, preferences.displayAs);
   if (percent === null) return null;
   const name = formatProviderUsageLabel(window.id, window.label, t);
   const shortLabel = window.shortLabel ?? name;
+  const amountText = formatDisplayPct(percent, preferences.displayAs, undefined, t);
   return {
     key: `${entry.id}/${window.id}`,
-    label: `${describe(entry, name)} ${formatDisplayPct(percent, preferences.displayAs, undefined, t)}`,
+    label: `${describe(entry, name)} ${amountText}`,
     valueText: formatPct(percent),
     shortLabel,
     compactLabel: compactShortLabel(shortLabel),
     meter: { percent, tone: windowTone(window) },
+    hint: {
+      text: `${name} ${amountText}`,
+      resetsAt: window.resetsAt ?? null,
+      retained,
+    },
   };
 }
 
@@ -208,20 +228,39 @@ export function canPinBalance(balance: UsageBalance): boolean {
 function pinnedBalance(
   entry: UsageReportEntry,
   balance: UsageBalance,
+  retained: boolean,
   t: TFunction,
 ): PinnedUsageValue | null {
   const valueText = shortBalanceText(balance);
   if (valueText === null) return null;
   const name = formatProviderUsageLabel(balance.id, balance.label, t);
   const shortLabel = balance.shortLabel ?? name;
+  const { amountText } = resolveBalance(balance, t);
   return {
     key: `${entry.id}/balance/${balance.id}`,
-    label: `${describe(entry, name)} ${resolveBalance(balance, t).amountText}`,
+    label: `${describe(entry, name)} ${amountText}`,
     valueText,
     shortLabel,
     compactLabel: compactShortLabel(shortLabel),
     meter: null,
+    hint: { text: `${name} ${amountText}`, resetsAt: balance.resetsAt ?? null, retained },
   };
+}
+
+/**
+ * The lines a source's hint shows: its account, then each pinned value with its reset countdown,
+ * then that its last refresh failed.
+ */
+export function pinnedUsageHint(
+  source: PinnedUsageSource,
+  now: number,
+  t: TFunction = i18n.t,
+): string[] {
+  const values = source.values.map(({ hint }) => {
+    const reset = formatResetLabel(hint.resetsAt, hint.retained, now, t);
+    return reset ? `${hint.text} · ${reset}` : hint.text;
+  });
+  return [source.name, ...values, ...(source.hasError ? [t("providerUsage.refreshFailed")] : [])];
 }
 
 /**
@@ -242,10 +281,10 @@ export function resolvePinnedUsage(
     const pinned = (pin: UsagePin) => pins.some((existing) => sameUsagePin(existing, pin));
     const windows = snapshot.report.windows
       .filter((window) => pinned({ sourceId, windowId: window.id }))
-      .map((window) => pinnedWindow(entry, window, preferences, t));
+      .map((window) => pinnedWindow(entry, window, preferences, snapshot.retained, t));
     const balances = (snapshot.report.balances ?? [])
       .filter((balance) => pinned({ sourceId, balanceId: balance.id }))
-      .map((balance) => pinnedBalance(entry, balance, t));
+      .map((balance) => pinnedBalance(entry, balance, snapshot.retained, t));
     const values = [...windows, ...balances].filter((value) => value !== null);
     if (values.length === 0) return [];
     return [{ entry, values }];
@@ -254,6 +293,7 @@ export function resolvePinnedUsage(
   const tags = usageSourceTags(shown.map((source) => source.entry));
   return shown.map(({ entry, values }) => ({
     key: entry.id,
+    name: formatUsageAccountName(entry),
     icon: entry.icon ?? null,
     tag: tags.get(entry.id) ?? null,
     hasError: entry.report.status === "error",

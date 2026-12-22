@@ -3,6 +3,7 @@ import { DEFAULT_USAGE_PREFERENCES, type UsagePreferences } from "./preferences"
 import {
   canPinBalance,
   choosePinnedUsageLayout,
+  pinnedUsageHint,
   resolvePinnedUsage,
   resolveUsageSidebarItem,
   type PinnedUsageSource,
@@ -110,7 +111,7 @@ describe("choosePinnedUsageLayout", () => {
 
 describe("resolveUsageSidebarItem", () => {
   const summary: PinnedUsageSource[] = [
-    { key: "claude:default", icon: null, tag: null, hasError: false, values: [] },
+    { key: "claude:default", name: "Claude", icon: null, tag: null, hasError: false, values: [] },
   ];
 
   it("holds a placeholder while the host connects or its first report list loads", () => {
@@ -204,6 +205,7 @@ describe("resolvePinnedUsage", () => {
     ]);
     expect(sources[0]).toEqual({
       key: "claude:default",
+      name: "Claude",
       icon: "<svg/>",
       tag: null,
       hasError: false,
@@ -215,6 +217,7 @@ describe("resolvePinnedUsage", () => {
           compactLabel: "5h",
           valueText: "31%",
           meter: { percent: 31, tone: "default" },
+          hint: { text: "Session 31% used", resetsAt: null, retained: false },
         },
         {
           key: "claude:default/weekly",
@@ -223,6 +226,7 @@ describe("resolvePinnedUsage", () => {
           compactLabel: "wk",
           valueText: "80%",
           meter: { percent: 80, tone: "warning" },
+          hint: { text: "Weekly 80% used", resetsAt: null, retained: false },
         },
       ],
     });
@@ -599,6 +603,7 @@ describe("pinned balances", () => {
     expect(sources).toEqual([
       {
         key: "claude:default",
+        name: "Claude",
         icon: null,
         tag: null,
         hasError: false,
@@ -610,6 +615,7 @@ describe("pinned balances", () => {
             compactLabel: "5h",
             valueText: "31%",
             meter: { percent: 31, tone: "default" },
+            hint: { text: "Session 31% used", resetsAt: null, retained: false },
           },
           {
             key: "claude:default/balance/extra_usage_monthly",
@@ -618,11 +624,13 @@ describe("pinned balances", () => {
             compactLabel: "",
             valueText: "$14/$50",
             meter: null,
+            hint: { text: "Extra usage $14.00 / $50.00", resetsAt: null, retained: false },
           },
         ],
       },
       {
         key: "codex:default",
+        name: "Codex",
         icon: null,
         tag: null,
         hasError: false,
@@ -634,6 +642,7 @@ describe("pinned balances", () => {
             compactLabel: "",
             valueText: "420",
             meter: null,
+            hint: { text: "Credits 420 left", resetsAt: null, retained: false },
           },
         ],
       },
@@ -676,5 +685,130 @@ describe("pinned balances", () => {
     expect(
       resolvePinnedUsage([codexCredits], preferences([{ sourceId: "codex", balanceId: "empty" }])),
     ).toEqual([]);
+  });
+});
+
+describe("pinnedUsageHint", () => {
+  const NOW = Date.parse("2026-01-01T00:00:00.000Z");
+  const inFuture = (ms: number) => new Date(NOW + ms).toISOString();
+  const HOUR_MS = 3_600_000;
+  const MINUTE_MS = 60_000;
+  const DAY_MS = 24 * HOUR_MS;
+
+  function hint(entries: UsageReportEntry[], prefs: UsagePreferences, index = 0): string[] {
+    return pinnedUsageHint(resolvePinnedUsage(entries, prefs)[index]!, NOW);
+  }
+
+  it("names a built-in source by its account and counts down each pinned window's reset", () => {
+    const work = report({
+      sourceId: "claude",
+      sourceLabel: "Claude",
+      account: "work@x",
+      windows: [
+        {
+          id: "session",
+          label: "Session",
+          usedPct: 31,
+          resetsAt: inFuture(2 * HOUR_MS + 10 * MINUTE_MS),
+        },
+      ],
+    });
+
+    expect(hint([work], preferences(null))).toEqual([
+      "Claude (work@x)",
+      "Session 31% used · resets in 2h 10m",
+    ]);
+  });
+
+  it("keeps a plugin source's own label, and lists its windows in report order", () => {
+    const badge = '<svg viewBox="0 0 8 8"/>';
+    const plugin = report({
+      sourceId: "claude-team",
+      sourceLabel: "Claude · team",
+      icon: badge,
+      windows: [
+        {
+          id: "session",
+          label: "Session",
+          usedPct: 23,
+          summary: true,
+          resetsAt: inFuture(2 * HOUR_MS + 10 * MINUTE_MS),
+        },
+        {
+          id: "weekly",
+          label: "Weekly",
+          usedPct: 2,
+          summary: true,
+          resetsAt: inFuture(4 * DAY_MS + 3 * HOUR_MS),
+        },
+      ],
+    });
+    const [source] = resolvePinnedUsage([plugin], preferences(null));
+
+    expect(source?.icon).toBe(badge);
+    expect(pinnedUsageHint(source!, NOW)).toEqual([
+      "Claude · team",
+      "Session 23% used · resets in 2h 10m",
+      "Weekly 2% used · resets in 4d 3h",
+    ]);
+  });
+
+  it("reads a balance as its card row does, and adds no reset when there is none", () => {
+    const openai = report({
+      sourceId: "openai",
+      sourceLabel: "OpenAI",
+      windows: [{ id: "monthly", label: "Monthly", usedPct: 6 }],
+      balances: [{ id: "credits", label: "Credits", used: 14, limit: 50, unit: "usd" }],
+    });
+
+    expect(
+      hint(
+        [openai],
+        preferences([
+          { sourceId: "openai", windowId: "monthly" },
+          { sourceId: "openai", balanceId: "credits" },
+        ]),
+      ),
+    ).toEqual(["OpenAI", "Monthly 6% used", "Credits $14.00 / $50.00"]);
+  });
+
+  it("says a failed refresh, and a retained reset that has passed", () => {
+    const base = report({
+      sourceId: "codex",
+      sourceLabel: "Codex",
+      windows: [{ id: "weekly", label: "Weekly", usedPct: 12, resetsAt: inFuture(-HOUR_MS) }],
+    });
+    if (base.report.status !== "available") throw new Error("fixture must be available");
+    const failed: UsageReportEntry = {
+      ...base,
+      lastSuccessful: { fetchedAt: base.fetchedAt, report: base.report },
+      report: { status: "error", error: "Store deleted" },
+    };
+
+    expect(hint([failed], preferences(null))).toEqual([
+      "Codex",
+      "Weekly 12% used · Reset time passed",
+      "Unable to refresh usage",
+    ]);
+  });
+
+  it("follows the used or remaining choice the strip follows", () => {
+    const work = report({
+      sourceId: "claude",
+      sourceLabel: "Claude",
+      windows: [
+        {
+          id: "session",
+          label: "Session",
+          usedPct: 31,
+          resetsAt: inFuture(2 * HOUR_MS + 10 * MINUTE_MS),
+        },
+      ],
+    });
+
+    expect(hint([work], preferences(null, "remaining"))).toEqual([
+      "Claude",
+      "Session 69% left · resets in 2h 10m",
+    ]);
   });
 });

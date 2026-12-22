@@ -9,6 +9,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type ReactElement,
   type ReactNode,
 } from "react";
 import { useTranslation } from "react-i18next";
@@ -30,6 +31,8 @@ import {
   useSkeletonPulse,
 } from "@/components/ui/skeleton";
 import { lucideIcon } from "@/components/ui/icon";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { useRevealsWithoutHover } from "@/hooks/hover-reveal";
 import { density } from "@/styles/density";
 import type { Theme } from "@/styles/theme";
 import { useRetainedPanelActive } from "@/components/retained-panel";
@@ -46,6 +49,7 @@ import {
   METER_GAP,
   MIN_METER_WIDTH,
   resolvePinnedUsage,
+  pinnedUsageHint,
   pinnedUsageMeasureKey,
   resolveUsageSidebarItem,
   type PinnedUsageLayout,
@@ -54,6 +58,7 @@ import {
   type UsageSidebarItemState,
 } from "./pinned";
 import { useUsageSummaryLines, type UsageSummaryLines } from "./summary-lines";
+import { useRelativeTimeTick } from "./use-relative-time-tick";
 import { UsageModal } from "./usage-modal";
 
 const ThemedTriangleAlert = withUnistyles(TriangleAlert);
@@ -637,6 +642,22 @@ export const UsageItemButton = memo(function UsageItemButton({
     ],
     [lines, surfaceStyles.hover],
   );
+  // Touch has no hover to name the sources, so a long press lists them all. A tap opens Usage.
+  const touch = useRevealsWithoutHover();
+  const [hintsOpen, setHintsOpen] = useState(false);
+  if (!line && hintsOpen) setHintsOpen(false);
+  const openHints = useCallback(() => setHintsOpen(true), []);
+  // The tooltip trigger also opens it on a tap or focus; only a long press may.
+  const handleHintsOpenChange = useCallback(
+    (open: boolean) => {
+      if (!open && hintsOpen) setHintsOpen(false);
+    },
+    [hintsOpen],
+  );
+  const handlePress = useCallback(() => {
+    if (hintsOpen) setHintsOpen(false);
+    onPress();
+  }, [hintsOpen, onPress]);
   const renderEntry = useCallback(
     (pressState: HoverablePressState) => (
       // Keep pointer events on PressHighlight itself so a press started during loading
@@ -654,21 +675,80 @@ export const UsageItemButton = memo(function UsageItemButton({
   );
   return (
     <View style={styles.container}>
-      <PressHighlight
-        onPress={onPress}
-        accessibilityRole="button"
-        accessibilityLabel={line ? pinnedUsageLabel(label, line.sources, errorLabel) : label}
-        aria-busy={!entry && line === null}
-        style={style}
-        highlightStyle={surfaceStyles.selected}
-        testID="sidebar-usage"
+      <Tooltip
+        open={hintsOpen}
+        onOpenChange={handleHintsOpenChange}
+        enabledOnDesktop={false}
+        enabledOnMobile
       >
-        {entry ? renderEntry : <UsageSummaryLine measure={measure} line={line} lines={lines} />}
-      </PressHighlight>
+        <TooltipTrigger asChild triggerRefProp="ref">
+          <PressHighlight
+            onPress={handlePress}
+            onLongPress={touch && line ? openHints : undefined}
+            accessibilityRole="button"
+            accessibilityLabel={line ? pinnedUsageLabel(label, line.sources, errorLabel) : label}
+            aria-busy={!entry && line === null}
+            style={style}
+            highlightStyle={surfaceStyles.selected}
+            testID="sidebar-usage"
+          >
+            {entry ? renderEntry : <UsageSummaryLine measure={measure} line={line} lines={lines} />}
+          </PressHighlight>
+        </TooltipTrigger>
+        <TooltipContent side="top" align="start" offset={8} testID="sidebar-usage-hints">
+          <View style={styles.hintBlocks}>
+            {line?.sources.map((source) => (
+              <View key={source.key} style={styles.hintBlock}>
+                <View style={styles.hintIcon}>
+                  <UsageSourceIcon svg={source.icon} size={SOURCE_ICON_SIZE} />
+                </View>
+                <UsageHintLines source={source} />
+              </View>
+            ))}
+          </View>
+        </TooltipContent>
+      </Tooltip>
       <UsageSummaryMeasureCopies sources={sources} measure={measure} />
     </View>
   );
 });
+
+/** The hint's lines for one source. Mounts only while a tooltip is open, so its clock runs only then. */
+function UsageHintLines({ source }: { source: PinnedUsageSource }) {
+  const { t } = useTranslation();
+  const now = useRelativeTimeTick({ enabled: true });
+  const [name, ...details] = pinnedUsageHint(source, now, t);
+  return (
+    <View style={styles.hintLines}>
+      <Text style={styles.hintName}>{name}</Text>
+      {details.map((detail, index) => (
+        // One line per value, in order, then the refresh-failed line: two values can read the same.
+        <Text key={source.values[index]?.key ?? "refresh-failed"} style={styles.hintDetail}>
+          {detail}
+        </Text>
+      ))}
+    </View>
+  );
+}
+
+/** Wraps a source's icon so resting the pointer on it names the account and its values. */
+function SourceHint({ source, children }: { source: PinnedUsageSource; children: ReactElement }) {
+  // The icon is a plain View, so the tooltip never sees the press. Disabling it closes the tooltip
+  // and cancels a pending open; it comes back once the pointer leaves.
+  const [pressed, setPressed] = useState(false);
+  const handlePointerDown = useCallback(() => setPressed(true), []);
+  const handleHoverOut = useCallback(() => setPressed(false), []);
+  return (
+    <Tooltip delayDuration={300} enabledOnDesktop={!pressed} enabledOnMobile={false}>
+      <TooltipTrigger asChild onPointerDown={handlePointerDown} onHoverOut={handleHoverOut}>
+        {children}
+      </TooltipTrigger>
+      <TooltipContent side="top" align="start" offset={6} testID="sidebar-usage-hint">
+        <UsageHintLines source={source} />
+      </TooltipContent>
+    </Tooltip>
+  );
+}
 
 function valueSuffix(value: PinnedUsageValue, layout: PinnedUsageLayout): string {
   if (layout === "labels" || layout === "meters") return value.shortLabel;
@@ -693,30 +773,35 @@ const PinnedUsageLine = memo(function PinnedUsageLine({
   return (
     <>
       {sources.map((source, sourceIndex) => {
+        const icon = (
+          <View
+            style={[styles.source, sourceIndex === 0 || wrapped ? null : styles.sourceGap]}
+            testID={measuring ? undefined : "sidebar-usage-source"}
+            // The line is pointer-transparent so the row takes the press; the icon takes the hover.
+            pointerEvents={measuring ? undefined : "auto"}
+          >
+            <UsageSourceIcon svg={source.icon} size={SOURCE_ICON_SIZE} />
+            {source.tag ? (
+              <Text
+                style={styles.sourceTag}
+                numberOfLines={1}
+                testID={measuring ? undefined : "sidebar-usage-source-tag"}
+              >
+                {source.tag}
+              </Text>
+            ) : null}
+            {source.hasError ? (
+              <ThemedTriangleAlert
+                size={12}
+                uniProps={errorIconColor}
+                testID={measuring ? undefined : "sidebar-usage-error"}
+              />
+            ) : null}
+          </View>
+        );
         const items = (
           <>
-            <View
-              style={[styles.source, sourceIndex === 0 || wrapped ? null : styles.sourceGap]}
-              testID={measuring ? undefined : "sidebar-usage-source"}
-            >
-              <UsageSourceIcon svg={source.icon} size={SOURCE_ICON_SIZE} />
-              {source.tag ? (
-                <Text
-                  style={styles.sourceTag}
-                  numberOfLines={1}
-                  testID={measuring ? undefined : "sidebar-usage-source-tag"}
-                >
-                  {source.tag}
-                </Text>
-              ) : null}
-              {source.hasError ? (
-                <ThemedTriangleAlert
-                  size={12}
-                  uniProps={errorIconColor}
-                  testID={measuring ? undefined : "sidebar-usage-error"}
-                />
-              ) : null}
-            </View>
+            {measuring ? icon : <SourceHint source={source}>{icon}</SourceHint>}
             {source.values.map((value, valueIndex) => {
               const leadStyle = valueIndex === 0 ? styles.iconGap : styles.valueGap;
               const suffix = valueSuffix(value, layout);
@@ -763,6 +848,8 @@ const styles = StyleSheet.create((theme) => ({
   },
   trigger: {
     width: "100%",
+    // A long press on touch must not start a text selection.
+    userSelect: "none",
     flexDirection: "row",
     alignItems: "center",
     overflow: "hidden",
@@ -892,5 +979,31 @@ const styles = StyleSheet.create((theme) => ({
   },
   valueLabel: {
     color: theme.colors.foregroundMuted,
+  },
+  hintBlocks: {
+    gap: theme.spacing[2],
+  },
+  hintBlock: {
+    flexDirection: "row",
+    alignItems: "flex-start",
+    gap: theme.spacing[2],
+  },
+  // The icon sits on the first line of its block's text.
+  hintIcon: {
+    height: SUMMARY_LINE_HEIGHT,
+    justifyContent: "center",
+  },
+  hintLines: {
+    flexShrink: 1,
+  },
+  hintName: {
+    color: theme.colors.popoverForeground,
+    fontSize: theme.fontSize.sm,
+    lineHeight: SUMMARY_LINE_HEIGHT,
+  },
+  hintDetail: {
+    color: theme.colors.foregroundMuted,
+    fontSize: theme.fontSize.sm,
+    lineHeight: SUMMARY_LINE_HEIGHT,
   },
 }));

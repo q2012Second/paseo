@@ -4,6 +4,11 @@ import { I18nextProvider } from "react-i18next";
 import { View } from "react-native";
 import { i18n } from "@/i18n/i18next";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { page, userEvent } from "vitest/browser";
+import {
+  PointerCapabilitiesProvider,
+  type PointerCapabilitiesSource,
+} from "@/hooks/pointer-capabilities";
 import type { PinnedUsageSource, UsageSidebarItemState } from "./pinned";
 import { UsageItemButton, UsageSidebarRoot } from "./sidebar-item";
 import { useUsageSummaryLines } from "./summary-lines";
@@ -20,21 +25,31 @@ const mounted: Mounted[] = [];
 const WIDTH_244 = { width: 244 };
 const WIDTH_90 = { width: 90 };
 const NOOP = () => {};
+const ICON_BOX = { width: 14, height: 14 };
 
-function makeSource(percent: string): PinnedUsageSource {
+// Browser tests stub the SVG renderer to nothing, which leaves the icon box empty with no area
+// for a pointer to rest on.
+vi.mock("./source-icon", () => ({
+  UsageSourceIcon: () => <View style={ICON_BOX} />,
+}));
+
+function makeSource(percent: string, account = "acct"): PinnedUsageSource {
+  const name = `Claude (${account})`;
   return {
-    key: "claude:acct",
+    key: `claude:${account}`,
+    name,
     icon: null,
     tag: null,
     hasError: false,
     values: [
       {
-        key: "claude:acct/5h",
+        key: `claude:${account}/5h`,
         label: `Claude 5h ${percent}`,
         valueText: percent,
         shortLabel: "5h",
         compactLabel: "5h",
         meter: { percent: 31, tone: "default" },
+        hint: { text: `Session ${percent} used`, resetsAt: null, retained: false },
       },
     ],
   };
@@ -561,5 +576,230 @@ describe("UsageSidebarRoot measurement cache across remounts", () => {
     expect(
       second.container.querySelector('[data-testid="sidebar-usage"]')?.getAttribute("aria-busy"),
     ).toBe("true");
+  });
+});
+
+const MEASURE_COPIES = '[data-testid="sidebar-usage-measure"]';
+
+const TWO_SOURCES_STATE: UsageSidebarItemState = {
+  kind: "summary",
+  sources: [makeSource("31%", "work"), makeSource("88%", "home")],
+  complete: true,
+};
+
+function sourceIcons(container: HTMLElement): HTMLElement[] {
+  return Array.from(
+    container.querySelectorAll<HTMLElement>('[data-testid="sidebar-usage-source"]'),
+  );
+}
+
+function tooltipText(): string {
+  return document.querySelector('[role="tooltip"]')?.textContent ?? "";
+}
+
+const COARSE_POINTER_SNAPSHOT = { finePointer: false, touchScreen: true };
+const COARSE_POINTER: PointerCapabilitiesSource = {
+  getSnapshot: () => COARSE_POINTER_SNAPSHOT,
+  subscribe: () => () => {},
+  hasTouchPrimaryPointer: () => true,
+};
+
+/** Holds the primary mouse button on an element past the long-press delay, then releases it. */
+async function pressFor(element: HTMLElement, holdMs: number) {
+  const box = element.getBoundingClientRect();
+  const init = {
+    bubbles: true,
+    cancelable: true,
+    button: 0,
+    clientX: box.left + box.width / 2,
+    clientY: box.top + box.height / 2,
+  };
+  element.dispatchEvent(new MouseEvent("mousedown", { ...init, buttons: 1 }));
+  await new Promise((resolve) => setTimeout(resolve, holdMs));
+  element.dispatchEvent(new MouseEvent("mouseup", init));
+  element.dispatchEvent(new MouseEvent("click", init));
+}
+
+const LONG_PRESS_MS = 700;
+
+function firstValue(container: HTMLElement): HTMLElement {
+  const value = container.querySelector<HTMLElement>('[data-testid="sidebar-usage-pinned-value"]');
+  if (!value) throw new Error("no pinned value");
+  return value;
+}
+
+describe("UsageItemButton source hints", () => {
+  async function mountSettled(
+    state: UsageSidebarItemState,
+    { onPress = NOOP, pointer }: { onPress?: () => void; pointer?: PointerCapabilitiesSource } = {},
+  ) {
+    const item = (
+      <UsageItemButton
+        label="Usage"
+        state={state}
+        errorLabel="Error"
+        onPress={onPress}
+        typographyKey="14:system"
+      />
+    );
+    const container = mount(
+      pointer ? (
+        <PointerCapabilitiesProvider value={pointer}>{item}</PointerCapabilitiesProvider>
+      ) : (
+        item
+      ),
+    );
+    await expect
+      .poll(() =>
+        container.querySelector('[data-testid="sidebar-usage"]')?.getAttribute("aria-busy"),
+      )
+      .toBe("false");
+    await expect.poll(() => container.querySelectorAll(MEASURE_COPIES).length).toBe(0);
+    return container;
+  }
+
+  it("names the hovered source's account in a tooltip", async () => {
+    const container = await mountSettled(TWO_SOURCES_STATE);
+    const icons = sourceIcons(container);
+    expect(icons.length).toBe(2);
+
+    await page.elementLocator(icons[1]!).hover();
+
+    await expect.poll(() => tooltipText()).toContain("Claude (home)");
+    expect(tooltipText()).not.toContain("Claude (work)");
+  });
+
+  it("opens Usage once from a click on an icon and on a value, and a click on a value opens no hint", async () => {
+    const onPress = vi.fn();
+    const container = await mountSettled(TWO_SOURCES_STATE, { onPress });
+
+    await page.elementLocator(sourceIcons(container)[0]!).click();
+    expect(onPress).toHaveBeenCalledTimes(1);
+
+    await page.elementLocator(firstValue(container)).click();
+    expect(onPress).toHaveBeenCalledTimes(2);
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    expect(tooltipText()).toBe("");
+  });
+
+  it("closes an open icon hint when the icon is clicked, and opens Usage once", async () => {
+    const onPress = vi.fn();
+    const container = await mountSettled(TWO_SOURCES_STATE, { onPress });
+    const icon = page.elementLocator(sourceIcons(container)[1]!);
+
+    await icon.hover();
+    await expect.poll(() => tooltipText()).toContain("Claude (home)");
+    await icon.click();
+
+    await expect.poll(() => tooltipText()).toBe("");
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    expect(tooltipText()).toBe("");
+    expect(onPress).toHaveBeenCalledTimes(1);
+  });
+
+  it("opens no icon hint when the icon is clicked before the hint delay ends", async () => {
+    const onPress = vi.fn();
+    const container = await mountSettled(TWO_SOURCES_STATE, { onPress });
+    // The browser keeps the pointer where an earlier test left it.
+    await userEvent.unhover(page.elementLocator(container));
+    const icon = page.elementLocator(sourceIcons(container)[0]!);
+
+    await icon.hover();
+    await icon.click();
+
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    expect(tooltipText()).toBe("");
+    expect(onPress).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps the row's hover fill while the pointer rests on an icon", async () => {
+    const container = await mountSettled(TWO_SOURCES_STATE);
+    const row = container.querySelector<HTMLElement>('[data-testid="sidebar-usage"]')!;
+    // The browser keeps the pointer where an earlier test left it.
+    await userEvent.unhover(page.elementLocator(row));
+    await expect.poll(() => row.matches(":hover")).toBe(false);
+    const resting = getComputedStyle(row).backgroundColor;
+
+    await page.elementLocator(firstValue(container)).hover();
+    await expect.poll(() => getComputedStyle(row).backgroundColor).not.toBe(resting);
+
+    await page.elementLocator(sourceIcons(container)[0]!).hover();
+    await expect.poll(() => tooltipText()).toContain("Claude (work)");
+    expect(getComputedStyle(row).backgroundColor).not.toBe(resting);
+  });
+
+  it("takes no pointer events in the measuring copies", () => {
+    const container = mount(
+      <UsageItemButton
+        label="Usage"
+        state={TWO_SOURCES_STATE}
+        errorLabel="Error"
+        onPress={NOOP}
+        typographyKey="14:system"
+      />,
+    );
+    const measure = container.querySelector(MEASURE_COPIES)!;
+    const descendants = Array.from(measure.querySelectorAll<HTMLElement>("*"));
+    expect(descendants.length).toBeGreaterThan(0);
+    expect(descendants.filter((el) => getComputedStyle(el).pointerEvents === "auto")).toEqual([]);
+  });
+
+  it("lists every source on a touch long press and does not open Usage", async () => {
+    const onPress = vi.fn();
+    const container = await mountSettled(TWO_SOURCES_STATE, { onPress, pointer: COARSE_POINTER });
+
+    await pressFor(firstValue(container), LONG_PRESS_MS);
+
+    await expect
+      .poll(() => document.querySelector('[data-testid="sidebar-usage-hints"]')?.textContent ?? "")
+      .toContain("Claude (home)");
+    const hints = document.querySelector('[data-testid="sidebar-usage-hints"]')!.textContent;
+    expect(hints).toContain("Claude (work)");
+    expect(hints).toContain("Session 31% used");
+    expect(onPress).not.toHaveBeenCalled();
+  });
+
+  it("lists every source on a touch long press that starts on an icon", async () => {
+    const container = await mountSettled(TWO_SOURCES_STATE, { pointer: COARSE_POINTER });
+
+    await pressFor(sourceIcons(container)[1]!, LONG_PRESS_MS);
+
+    await expect
+      .poll(() => document.querySelector('[data-testid="sidebar-usage-hints"]')?.textContent ?? "")
+      .toContain("Claude (work)");
+  });
+
+  it("opens Usage and no hint on a touch tap", async () => {
+    const onPress = vi.fn();
+    const container = await mountSettled(TWO_SOURCES_STATE, { onPress, pointer: COARSE_POINTER });
+
+    await page.elementLocator(firstValue(container)).click();
+    await page.elementLocator(sourceIcons(container)[0]!).click();
+
+    expect(onPress).toHaveBeenCalledTimes(2);
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    expect(document.querySelector('[role="tooltip"]')).toBeNull();
+  });
+
+  it("closes the touch hints when the item is tapped to open Usage", async () => {
+    const onPress = vi.fn();
+    const container = await mountSettled(TWO_SOURCES_STATE, { onPress, pointer: COARSE_POINTER });
+    await pressFor(firstValue(container), LONG_PRESS_MS);
+    await expect.poll(() => tooltipText()).toContain("Claude (home)");
+
+    await page.elementLocator(firstValue(container)).click();
+
+    expect(onPress).toHaveBeenCalledTimes(1);
+    await expect.poll(() => tooltipText()).toBe("");
+  });
+
+  it("still opens Usage from a slow press with a mouse", async () => {
+    const onPress = vi.fn();
+    const container = await mountSettled(TWO_SOURCES_STATE, { onPress });
+
+    await pressFor(firstValue(container), LONG_PRESS_MS);
+
+    expect(onPress).toHaveBeenCalledTimes(1);
+    expect(document.querySelector('[data-testid="sidebar-usage-hints"]')).toBeNull();
   });
 });
