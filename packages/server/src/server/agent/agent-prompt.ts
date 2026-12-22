@@ -46,6 +46,8 @@ export class AgentTurnStartRejectedError extends Error {}
 
 export interface StartAgentRunOptions {
   idleOnly?: boolean;
+  /** Also refuse an out-of-band command while a turn runs. */
+  refuseBusy?: boolean;
   admit?: () => boolean;
   /** Called after selecting the run, before consuming its events. */
   onDispatch?: (disposition: PromptDispatchDisposition) => void;
@@ -240,6 +242,24 @@ export function agentTakeoverHooks(agentManager: AgentManager) {
   };
 }
 
+/** The check an out-of-band command passes after the provider accepts it, if any. */
+function outOfBandAdmission(
+  agentManager: AgentRunController,
+  agentId: string,
+  options: StartAgentRunOptions | undefined,
+): (() => void) | undefined {
+  const admit = options?.admit;
+  const refuseBusy = options?.refuseBusy;
+  if (!admit && !refuseBusy) return undefined;
+  return () => {
+    // A turn can start after the sender's idle check, and a command would join it.
+    if (refuseBusy && agentManager.hasInFlightRun(agentId)) {
+      throw new AgentTurnBusyError(`Agent ${agentId} is running`);
+    }
+    if (admit && !admit()) throw new Error("Queued agent message was withdrawn");
+  };
+}
+
 export async function startAgentRun(
   agentManager: AgentRunController,
   agentId: string,
@@ -263,24 +283,18 @@ export async function startAgentRun(
   // Out-of-band commands (e.g. /goal pause) must run WITHOUT canceling an
   // in-flight turn — replaceAgentRun would interrupt the running turn. The
   // intercept lives at this layer so it covers every prompt entrypoint.
-  const admit = options?.admit;
-  const admitCommand = admit
-    ? () => {
-        if (!admit()) throw new Error("Queued agent message was withdrawn");
-      }
-    : undefined;
   if (
     await agentManager.tryRunOutOfBand(
       agentId,
       prompt,
       toSubmissionOptions(options?.runOptions, options ?? {}),
-      admitCommand,
+      outOfBandAdmission(agentManager, agentId, options),
     )
   ) {
     options?.onDispatch?.("out_of_band");
     return { disposition: "out_of_band" };
   }
-  const promptStart = new ForegroundPromptStart(agentId, admit);
+  const promptStart = new ForegroundPromptStart(agentId, options?.admit);
   try {
     return await startAgentRunWithPluginRecovery(
       agentManager,
@@ -390,6 +404,8 @@ export async function unarchiveAgentState(
 
 export interface SendPromptToAgentParams {
   idleOnly?: boolean;
+  /** Start a turn now or throw `AgentTurnBusyError`. Implies `idleOnly`. */
+  refuseBusy?: boolean;
   admit?: StartAgentRunOptions["admit"];
   /** Awaited after the agent is loaded and its mode is set, before the prompt is handed to a run. */
   beforeDispatch?: () => Promise<void>;
@@ -435,8 +451,6 @@ export interface SendDirectPromptParams extends Omit<SendPromptToAgentParams, "c
   fingerprint?: string;
   /** Resumes a turn the daemon's restart cut off, so queued messages stay behind it. */
   resumesTurn?: boolean;
-  /** Start a turn now or throw `AgentTurnBusyError`. Implies `idleOnly`. */
-  refuseBusy?: boolean;
 }
 
 export type SendDirectPromptResult = DirectSendResult<PromptDispatchResult>;
@@ -587,6 +601,7 @@ export async function sendPromptToAgent(
         ...send,
         // A turn can still start while the agent loads, so the run start checks again.
         idleOnly: refuseBusy || send.idleOnly,
+        refuseBusy,
         prompt: joined.prompt,
         uploadedImages: joined.uploadedImages,
         ...(joined.authorsByMessageId.size > 0
@@ -656,6 +671,7 @@ export async function sendPreparedPromptToAgent(
   return await startAgentRun(params.agentManager, params.agentId, params.prompt, params.logger, {
     replaceRunning: params.replaceRunning ?? !params.idleOnly,
     idleOnly: params.idleOnly,
+    refuseBusy: params.refuseBusy,
     admit: params.admit,
     onDispatch: params.onDispatch,
     activeTurnBehavior: params.activeTurnBehavior,

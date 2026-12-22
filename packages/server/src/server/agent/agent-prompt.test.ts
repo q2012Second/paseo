@@ -20,6 +20,7 @@ import { ForegroundPromptStart } from "./agent-run-state.js";
 import type {
   AgentClient,
   AgentMode,
+  AgentPromptInput,
   AgentRunResult,
   AgentSession,
   AgentStreamEvent,
@@ -50,6 +51,8 @@ class SlowStartAgentSession implements AgentSession {
   readonly provider = "codex" as const;
   readonly capabilities = RUN_START_TEST_CAPABILITIES;
   readonly id = randomUUID();
+  /** Slash commands this provider ran out of band. */
+  readonly commandsRun: string[] = [];
   private readonly subscribers = new Set<(event: AgentStreamEvent) => void>();
   private releaseStartTurn!: () => void;
   private readonly released = new Promise<void>((resolve) => {
@@ -80,6 +83,15 @@ class SlowStartAgentSession implements AgentSession {
       this.pushEvent({ type: "turn_completed", provider: this.provider, turnId });
     }, 0);
     return { turnId };
+  }
+
+  tryHandleOutOfBand(prompt: AgentPromptInput) {
+    if (typeof prompt !== "string" || !prompt.startsWith("/")) return null;
+    return {
+      run: async () => {
+        this.commandsRun.push(prompt);
+      },
+    };
   }
 
   subscribe(callback: (event: AgentStreamEvent) => void): () => void {
@@ -159,6 +171,7 @@ class SlowStartAgentClient implements AgentClient {
 async function createRunStartScenario(startDelayMs: number | null): Promise<{
   agentManager: AgentManager;
   agentId: string;
+  sessions: readonly SlowStartAgentSession[];
   startRun: () => Promise<{ started: Promise<void> }>;
   cleanup: () => Promise<void>;
 }> {
@@ -176,6 +189,7 @@ async function createRunStartScenario(startDelayMs: number | null): Promise<{
   return {
     agentManager,
     agentId: snapshot.id,
+    sessions: client.sessions,
     // Returns the sender's start, bound to the run streamAgent registers.
     startRun: async () => {
       const start = new ForegroundPromptStart(snapshot.id);
@@ -344,5 +358,34 @@ test("a provider's refusal of an unlisted session mode reaches delivery as Agent
   } finally {
     await agentManager.closeAgent(snapshot.id);
     rmSync(workdir, { recursive: true, force: true });
+  }
+});
+
+test("a refuse send of a command refuses a turn that started after its idle check", async () => {
+  const scenario = await createRunStartScenario(null);
+  const storageDir = mkdtempSync(join(tmpdir(), "agent-refuse-command-"));
+  const { agentManager, agentId } = scenario;
+  try {
+    const send = sendPreparedPromptToAgent({
+      agentManager,
+      agentStorage: new AgentStorage(storageDir, createTestLogger()),
+      agentId,
+      prompt: "/follow-up check the build",
+      idleOnly: true,
+      refuseBusy: true,
+      beforeDispatch: async () => {
+        await scenario.startRun();
+        await vi.waitUntil(() => agentManager.hasInFlightRun(agentId));
+      },
+      logger: createTestLogger(),
+    });
+
+    await expect(send).rejects.toBeInstanceOf(AgentTurnBusyError);
+    for (const session of scenario.sessions) session.release();
+    await vi.waitUntil(() => !agentManager.hasInFlightRun(agentId));
+    expect(scenario.sessions.flatMap((session) => session.commandsRun)).toEqual([]);
+  } finally {
+    await scenario.cleanup();
+    rmSync(storageDir, { recursive: true, force: true });
   }
 });
