@@ -50,6 +50,7 @@ import {
   closeUsageOptions,
   dragUsageCardAbove,
   expectEveryPinnedValueShown,
+  expectNoPinnedValuePastTheItem,
   expectNoUsageItem,
   expectPinnedSources,
   expectPinnedUsage,
@@ -61,6 +62,7 @@ import {
   expectUsageCardOrder,
   expectUsageEntryRow,
   expectUsageItemLoading,
+  fourAccountUsageReports,
   installTallUsageSource,
   liftPressOpensUsage,
   openCompactSidebar,
@@ -1881,6 +1883,34 @@ test.describe("sidebar usage item and polling", () => {
       await expectFooterSeparator(page, true);
       await openUsageFromEntryRow(page);
     });
+  });
+
+  test("on a phone, values that loaded behind the closed sidebar all fit once it opens", async ({
+    page,
+  }) => {
+    const usage = await installUsageReportsFixture(page, {
+      lists: [() => fourAccountUsageReports()],
+    });
+    await seedSidebarFooterPreferences(page, [{ key: "usage", visible: true }]);
+    await page.setViewportSize(COMPACT);
+    await gotoAppShell(page);
+    // `usageItem` matches only a visible row, and the closed sidebar is display:none.
+    const closedItem = page.getByTestId("sidebar-usage").first();
+    await usage.waitForListRequests(1);
+    await expect(closedItem.locator("..")).toContainText("6%");
+    await expect(closedItem).toBeHidden();
+    // The strip's size observers report its hidden boxes on the next frame.
+    await page.evaluate(async () => {
+      const nextFrame = () => new Promise(requestAnimationFrame);
+      await nextFrame();
+      await nextFrame();
+    });
+
+    await openCompactSidebar(page);
+
+    await expectPinnedUsage(page, [/^31%/, /^54%/, /^69%/, /^100%/, /^15%/, /^6%/]);
+    await expectNoPinnedValuePastTheItem(page);
+    await expectEveryPinnedValueShown(page);
   });
 
   test("a summary that wrapped onto two lines waits for all parts while reloading, then falls back to the Usage row", async ({

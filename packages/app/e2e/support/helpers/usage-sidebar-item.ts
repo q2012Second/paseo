@@ -219,6 +219,37 @@ export function usageReportsWithBalances(): UsageReportEntry[] {
   ];
 }
 
+/** Four accounts with six windows between them: two Claude logins, a team's Claude card, Codex. */
+export function fourAccountUsageReports(): UsageReportEntry[] {
+  const [claude, codex] = claudeAndCodexReports();
+  const [session, weekly] = claude!.report.status === "available" ? claude!.report.windows : [];
+  const available = { status: "available" as const };
+  return [
+    { ...claude!, id: "claude:home", account: { label: "home@example.com" } },
+    {
+      ...claude!,
+      id: "claude:work",
+      account: { label: "work@example.com" },
+      report: { ...available, windows: [{ ...weekly!, usedPct: 69 }] },
+    },
+    {
+      ...claude!,
+      id: "claude-team:default",
+      sourceId: "claude-team",
+      sourceLabel: "Claude · team",
+      account: {},
+      report: {
+        ...available,
+        windows: [
+          { ...session!, usedPct: 100 },
+          { ...weekly!, usedPct: 15 },
+        ],
+      },
+    },
+    { ...codex!, report: { ...available, windows: [{ ...weekly!, usedPct: 6 }] } },
+  ];
+}
+
 function withNumberedFields(
   entry: UsageReportEntry,
   fields: { balances: AvailableBalances; details?: AvailableDetails },
@@ -362,6 +393,21 @@ export async function expectPinnedValueCutOff(page: Page, text: string): Promise
 export async function expectEveryPinnedValueShown(page: Page): Promise<void> {
   const pinned = usageItem(page).getByTestId("sidebar-usage-pinned-value");
   for (const value of await pinned.all()) await expect(value).toBeInViewport();
+}
+
+/** No pinned value ends past the Usage item's right edge. */
+export async function expectNoPinnedValuePastTheItem(page: Page): Promise<void> {
+  await expect
+    .poll(() =>
+      usageItem(page).evaluate((row) => {
+        const { right } = row.getBoundingClientRect();
+        const values = row.querySelectorAll('[data-testid="sidebar-usage-pinned-value"]');
+        return Array.from(values)
+          .filter((value) => value.getBoundingClientRect().right > right)
+          .map((value) => value.textContent);
+      }),
+    )
+    .toEqual([]);
 }
 
 /** With the Usage item off in the sidebar, the footer has no Usage item, only the Usage icon. */

@@ -35,6 +35,7 @@ import { lucideIcon } from "@/components/ui/icon";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { isNative } from "@/constants/platform";
 import { useRevealsWithoutHover } from "@/hooks/hover-reveal";
+import { readMeasuredWidth } from "@/hooks/use-container-width";
 import { density } from "@/styles/density";
 import type { Theme } from "@/styles/theme";
 import { useRetainedPanelActive } from "@/components/retained-panel";
@@ -252,10 +253,6 @@ function linesOf(layout: PinnedUsageLayout): UsageSummaryLines {
   return layout === "wrapped" ? 2 : 1;
 }
 
-function layoutWidth(event: LayoutChangeEvent): number {
-  return event.nativeEvent.layout.width;
-}
-
 /** A summary the item has measured in full: the sources it shows and how much of each fits. */
 interface SummaryLine {
   sources: readonly PinnedUsageSource[];
@@ -445,9 +442,11 @@ function useMeasuredSummary(
     applyAvailableWidth(width);
   }, [applyAvailableWidth]);
 
+  // On web a closed phone sidebar is display:none, and its 0 widths are not measurements.
   const onAvailableLayout = useCallback(
     (event: LayoutChangeEvent) => {
-      const width = layoutWidth(event);
+      const width = readMeasuredWidth(event);
+      if (width === null) return;
       latestAvailable.current = width;
       cache?.setAvailable(width);
       applyAvailableWidth(width);
@@ -456,7 +455,9 @@ function useMeasuredSummary(
   );
   const onCopyLayout = useCallback(
     (copy: MeasuredCopy, event: LayoutChangeEvent) => {
-      const measured = { key: measureKey, width: layoutWidth(event) };
+      const width = readMeasuredWidth(event);
+      if (width === null) return;
+      const measured = { key: measureKey, width };
       const available = latestAvailable.current;
       setMeasures((current) =>
         reduceSummaryMeasures(current, { type: "copy", copy, measured, available }),

@@ -914,3 +914,142 @@ describe("UsageItemButton source hints", () => {
     expect(document.querySelector('[data-testid="sidebar-usage-hints"]')).toBeNull();
   });
 });
+
+// The strip's width in a phone sidebar.
+const PHONE_ROW = { width: 358 };
+const SHOWN = { display: "flex" } as const;
+const HIDDEN = { display: "none" } as const;
+const PERCENTS = ["31%", "54%", "69%", "100%", "15%", "6%"];
+
+function makeAccount(
+  account: string,
+  values: ReadonlyArray<[percent: string, period: string]>,
+): PinnedUsageSource {
+  const source = makeSource("", account);
+  return {
+    ...source,
+    values: values.map(([percent, period]) => ({
+      ...source.values[0]!,
+      key: `${source.key}/${period}`,
+      valueText: percent,
+      shortLabel: period,
+      compactLabel: period,
+    })),
+  };
+}
+
+function fourAccountsState(percents: readonly string[]): UsageSidebarItemState {
+  const [a, b, c, d, e, f] = percents;
+  return {
+    kind: "summary",
+    sources: [
+      makeAccount("home", [
+        [a!, "5h"],
+        [b!, "wk"],
+      ]),
+      makeAccount("work", [[c!, "wk"]]),
+      makeAccount("team", [
+        [d!, "5h"],
+        [e!, "wk"],
+      ]),
+      makeAccount("codex", [[f!, "wk"]]),
+    ],
+    complete: true,
+  };
+}
+
+/** Mounts the item in a panel that hides it the way a closed phone sidebar does. */
+function mountInPanel(panelStyle: typeof SHOWN | typeof HIDDEN, state: UsageSidebarItemState) {
+  const panel = (style: typeof SHOWN | typeof HIDDEN, shown: UsageSidebarItemState) => (
+    <View style={style}>
+      <UsageItemButton
+        label="Usage"
+        state={shown}
+        errorLabel="Error"
+        onPress={NOOP}
+        typographyKey="14:system"
+      />
+    </View>
+  );
+  const container = mount(panel(panelStyle, state), PHONE_ROW);
+  const { root } = mounted[0]!;
+  let current = state;
+  const setPanel = async (style: typeof SHOWN | typeof HIDDEN, next = current) => {
+    current = next;
+    act(() => {
+      root.render(
+        <I18nextProvider i18n={i18n}>
+          <View style={PHONE_ROW}>{panel(style, next)}</View>
+        </I18nextProvider>,
+      );
+    });
+    await waitForSizeReports();
+  };
+  return { container, setPanel };
+}
+
+// The size observer reports after a frame, then through a timeout.
+async function waitForSizeReports() {
+  await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  await new Promise((resolve) => setTimeout(resolve, 100));
+}
+
+function shownPercents(container: HTMLElement): string[] {
+  return pinnedValues(container).map((value) => value.textContent!.split(" ")[0]!);
+}
+
+function valuesPastTheRow(container: HTMLElement): string[] {
+  const row = container.querySelector<HTMLElement>('[data-testid="sidebar-usage"]')!;
+  const { right } = row.getBoundingClientRect();
+  return pinnedValues(container)
+    .filter((value) => value.getBoundingClientRect().right > right)
+    .map((value) => value.textContent!);
+}
+
+async function expectEveryValueInTheRow(
+  container: HTMLElement,
+  percents: ReadonlyArray<string>,
+): Promise<void> {
+  await expect.poll(() => shownPercents(container)).toEqual(percents);
+  await expect.poll(() => valuesPastTheRow(container)).toEqual([]);
+}
+
+describe("UsageItemButton in a hidden sidebar", () => {
+  it("fits every value once a strip that mounted hidden is shown", async () => {
+    const { container, setPanel } = mountInPanel(HIDDEN, fourAccountsState(PERCENTS));
+    await waitForSizeReports();
+
+    await setPanel(SHOWN);
+
+    await expectEveryValueInTheRow(container, PERCENTS);
+  });
+
+  it("keeps its layout and line count while hidden", async () => {
+    const { container, setPanel } = mountInPanel(SHOWN, fourAccountsState(PERCENTS));
+    await expectEveryValueInTheRow(container, PERCENTS);
+    await expect.poll(() => container.querySelectorAll(MEASURE_COPIES).length).toBe(0);
+    const texts = pinnedValues(container).map((value) => value.textContent);
+    expect(useUsageSummaryLines.getState().lines).toBe(1);
+
+    await setPanel(HIDDEN);
+
+    expect(useUsageSummaryLines.getState().lines).toBe(1);
+    expect(pinnedValues(container).map((value) => value.textContent)).toEqual(texts);
+
+    await setPanel(SHOWN);
+
+    await expectEveryValueInTheRow(container, PERCENTS);
+  });
+
+  it("shows values that changed while hidden, all inside the row", async () => {
+    const { container, setPanel } = mountInPanel(SHOWN, fourAccountsState(PERCENTS));
+    await expectEveryValueInTheRow(container, PERCENTS);
+    const changed = ["32%", "55%", "70%", "100%", "16%", "7%"];
+
+    await setPanel(HIDDEN);
+    await setPanel(HIDDEN, fourAccountsState(changed));
+    await setPanel(SHOWN);
+
+    await expectEveryValueInTheRow(container, changed);
+  });
+});
