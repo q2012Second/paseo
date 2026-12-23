@@ -512,6 +512,33 @@ export const fr: TranslationResources = {
       microphoneBusy: "Enregistrement déjà en cours dans un autre chat",
       savedToDraft: "Transcription enregistrée dans le brouillon",
       returnToChat: "Revenir au chat",
+      storageFailed: "Impossible d’enregistrer l’audio. Terminez la dictée avant de fermer Paseo.",
+      unsent: {
+        title: "Enregistrement non envoyé",
+        titleOtherChat: "Enregistrement non envoyé d’un autre chat",
+        play: "Écouter",
+        stop: "Arrêter",
+        transcribe: "Transcrire",
+        transcribing: "Transcription...",
+        delete: "Supprimer",
+        showAll: "Tout afficher ({{count}})",
+        showLess: "Afficher moins",
+        deleteTitle: "Supprimer l’enregistrement ?",
+        deleteMessage: "L’audio sera supprimé sans transcription. Cette action est irréversible.",
+        offline: "Connectez-vous à l’hôte pour transcrire.",
+        readOnly:
+          "Cette zone de message est en lecture seule : impossible d’y insérer une transcription.",
+        locked: "Attendez l’envoi de votre message, puis transcrivez.",
+        inUse: "Cet enregistrement est en cours d'utilisation.",
+        incomplete:
+          "Une partie de cet enregistrement manque : il ne peut pas être transcrit. Vous pouvez encore l’écouter.",
+        noTranscript: "Aucune transcription reçue. Écoutez l’enregistrement ou réessayez.",
+        transcribeFailed: "Impossible de transcrire l’enregistrement : {{error}}",
+        draftLocked:
+          "La zone de message était verrouillée, le texte n’a pas été inséré. Réessayez.",
+        playFailed: "Impossible de lire l’enregistrement. Réessayez.",
+        deleteFailed: "Impossible de supprimer l’enregistrement. Réessayez.",
+      },
       empty: {
         noTranscript: "Aucune parole détectée",
         noAudio: "Aucun son capté",

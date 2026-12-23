@@ -7,6 +7,9 @@ import { DictationToasts } from "@/components/dictation-toasts";
 import type { DismissToast, ToastApi } from "@/components/toast-host";
 import { ToastProvider, useToast } from "@/contexts/toast-context";
 import type { DictationStoreDeps } from "@/dictation";
+import { createMemoryDictationRecordingLocks } from "@/dictation/recordings/memory-locks";
+import { createMemoryDictationRecordingStore } from "@/dictation/recordings/memory-store";
+import { DictationRecordings } from "@/dictation/recordings/recordings";
 import { i18n } from "@/i18n/i18next";
 import {
   createDictationStoreHarness,
@@ -195,6 +198,25 @@ describe("DictationToasts", () => {
 
     act(dismissNewer);
     expect(toastTexts()).toEqual([]);
+  });
+
+  it("warns while recording that this device did not take the audio", async () => {
+    const recordings = new DictationRecordings(
+      {
+        ...createMemoryDictationRecordingStore(),
+        append: () => Promise.reject(new Error("The disk is full")),
+      },
+      createMemoryDictationRecordingLocks(),
+      { now: Date.now, createId: () => "one" },
+    );
+    const harness = mountToasts(createFakeDictationDaemon(), { recordings });
+    await start(harness);
+    act(() => harness.microphone.emitPcm(PCM));
+
+    await expect
+      .poll(toastTexts)
+      .toEqual(["Could not save this recording. Finish it before you close Paseo."]);
+    expect(dictationStatusOf(harness.store, "A")).toBe("recording");
   });
 
   it("reports a recording that could not be saved, and keeps it", async () => {

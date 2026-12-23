@@ -36,6 +36,8 @@ function describeNotice(
           : t("message.dictation.saveFailed"),
         variant: "error",
       };
+    case "storage_failed":
+      return { message: t("message.dictation.storageFailed"), variant: "error" };
     case "failed":
       return {
         message: notice.reason

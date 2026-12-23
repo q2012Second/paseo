@@ -11,6 +11,9 @@ import {
   type DictationTarget,
   type StartDictationInput,
 } from "@/dictation";
+import { createMemoryDictationRecordingLocks } from "@/dictation/recordings/memory-locks";
+import { createMemoryDictationRecordingStore } from "@/dictation/recordings/memory-store";
+import { DictationRecordings } from "@/dictation/recordings/recordings";
 import {
   createFakeDictationAudioSource,
   type FakeDictationAudioSource,
@@ -76,6 +79,7 @@ export interface DictationStoreHarness {
   notices: DictationNotice[];
   savedFiles: LocalFilePayload[];
   drafts: Map<string, string>;
+  recordings: DictationRecordings;
   input: (targetKey: string, overrides?: Partial<StartDictationInput>) => StartDictationInput;
   /** Records `bytes` for the target up to the moment its microphone lets go. */
   record: (targetKey: string, bytes: Uint8Array, autoSend?: boolean) => Promise<void>;
@@ -91,6 +95,11 @@ export function createDictationStoreHarness(
   const savedFiles: LocalFilePayload[] = [];
   const drafts = new Map<string, string>();
   const notices: DictationNotice[] = [];
+  const recordings = new DictationRecordings(
+    createMemoryDictationRecordingStore(),
+    createMemoryDictationRecordingLocks(),
+    { now: Date.now, createId: () => crypto.randomUUID() },
+  );
   const store = createDictationStore({
     createAudioSource: microphone.factory,
     outputMute,
@@ -101,6 +110,8 @@ export function createDictationStoreHarness(
       listener(daemon.client);
       return () => {};
     },
+    recordings,
+    isDraftReachable: () => true,
     appendToDraft: ({ draftKey, text }) => {
       drafts.set(draftKey, `${drafts.get(draftKey) ?? ""}${text}`);
     },
@@ -117,6 +128,7 @@ export function createDictationStoreHarness(
   const input: DictationStoreHarness["input"] = (targetKey, inputOverrides) => ({
     target: dictationTarget(targetKey),
     serverId: "host",
+    scopeId: targetKey,
     muteOutput: false,
     ...inputOverrides,
   });
@@ -128,6 +140,7 @@ export function createDictationStoreHarness(
     notices,
     savedFiles,
     drafts,
+    recordings,
     input,
     async record(targetKey, bytes, autoSend = false) {
       await store.start(input(targetKey));

@@ -26,6 +26,7 @@ function mountDictation({ store }: DictationStoreHarness) {
     const dictation = useDictation({
       target: TARGETS[targetKey],
       serverId: "host",
+      scopeId: targetKey,
       muteAudioWhileDictating: false,
       store,
     });

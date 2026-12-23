@@ -1617,6 +1617,7 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
       saveDictationRecording,
     } = useDictation({
       serverId: voiceServerId ?? "",
+      scopeId: voiceAgentId ?? "",
       target: dictationTarget,
       muteAudioWhileDictating,
     });

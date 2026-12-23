@@ -14,6 +14,8 @@ export interface UseDictationOptions {
   /** Null while the composer takes no dictation: it shows none, and its actions do nothing. */
   target: DictationTarget | null;
   serverId: string;
+  /** See `DictationRecordingScope`. */
+  scopeId: string;
   muteAudioWhileDictating: boolean;
   store?: DictationStore;
 }
@@ -24,7 +26,7 @@ export interface UseDictationResult extends DictationSnapshot {
   startDictation: () => Promise<void>;
   confirmDictation: () => Promise<void>;
   confirmDictationAndSend: () => Promise<void>;
-  /** Drops the recording, whether it is running, being transcribed or kept for a retry. */
+  /** Ends the dictation in any state. Its audio becomes an unsent recording. */
   cancelDictation: () => Promise<void>;
   retryDictation: () => void;
   saveDictationRecording: () => Promise<void>;
@@ -34,6 +36,7 @@ export interface UseDictationResult extends DictationSnapshot {
 export function useDictation({
   target,
   serverId,
+  scopeId,
   muteAudioWhileDictating,
   store = dictationStore,
 }: UseDictationOptions): UseDictationResult {
@@ -51,10 +54,11 @@ export function useDictation({
     const failure = await store.start({
       target,
       serverId,
+      scopeId,
       muteOutput: muteAudioWhileDictating,
     });
     setStartError(failure);
-  }, [muteAudioWhileDictating, serverId, setStartError, store, target]);
+  }, [muteAudioWhileDictating, scopeId, serverId, setStartError, store, target]);
   const confirmDictation = useCallback(async () => {
     if (targetKey !== null) await store.confirm(targetKey, { autoSend: false });
   }, [store, targetKey]);

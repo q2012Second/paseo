@@ -16,7 +16,7 @@ export const DICTATION_BUTTON_SIZE = { regular: 44, compact: 36 } as const;
 /** The dots grow with volume. A fixed slot keeps the timer still. */
 const METER_WIDTH = 40;
 
-function formatDuration(seconds: number): string {
+export function formatDictationDuration(seconds: number): string {
   const mins = Math.floor(seconds / 60);
   const secs = seconds % 60;
   return `${mins.toString().padStart(2, "0")}:${secs.toString().padStart(2, "0")}`;
@@ -46,7 +46,7 @@ export function DictationReadout({
         />
       </View>
       <Text style={[styles.timer, size === "compact" && styles.timerCompact]}>
-        {formatDuration(duration)}
+        {formatDictationDuration(duration)}
       </Text>
     </>
   );

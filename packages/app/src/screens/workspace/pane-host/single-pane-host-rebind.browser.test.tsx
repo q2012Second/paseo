@@ -10,7 +10,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { I18nextProvider } from "react-i18next";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { SafeAreaProvider } from "react-native-safe-area-context";
-import { afterEach, beforeEach, describe, expect, it, onTestFinished } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { CommandCenterProvider } from "@/command-center/provider";
 import { agentComposer } from "@/composer/agent-composer";
@@ -31,7 +31,9 @@ import { ViewportProvider } from "@/shell-layout/viewport-provider";
 import { buildDraftStoreKey } from "@/stores/draft-keys";
 import { useSessionStore, type Agent } from "@/stores/session-store";
 import { createDeferred } from "@/test-utils/deferred";
+import { VoiceProvider } from "@/contexts/voice-context";
 import { dictationStore } from "@/dictation";
+import { dictationRecordings } from "@/dictation/recordings/instance";
 import { createFakeDictationDaemon } from "@/test-utils/fake-dictation-daemon";
 import { createTestIdleAgent } from "@/test/agent";
 import {
@@ -120,7 +122,9 @@ function AppServices({ children }: { children: ReactNode }) {
       <QueryClientProvider client={queryClient}>
         <HostRuntimeStoreProvider store={runtimeStore}>
           <I18nextProvider i18n={i18n}>
-            <SafeAreaProvider initialMetrics={SAFE_AREA}>{children}</SafeAreaProvider>
+            <SafeAreaProvider initialMetrics={SAFE_AREA}>
+              <VoiceProvider>{children}</VoiceProvider>
+            </SafeAreaProvider>
           </I18nextProvider>
         </HostRuntimeStoreProvider>
       </QueryClientProvider>
@@ -431,6 +435,21 @@ function fakeRecorder() {
       await nextFrames();
     },
   };
+}
+
+/** Ten seconds of silence that an earlier dictation in this chat left unsent. */
+function seedUnsentRecording({ agentId }: TestWorkspace) {
+  const recording = dictationRecordings.begin({
+    scope: { serverId: SERVER_ID, scopeId: agentId },
+    format: "audio/pcm;rate=16000;bits=16",
+    onStorageError: (error) => {
+      throw error;
+    },
+  });
+  recording.append(btoa("\0".repeat(10 * 16_000 * 2)));
+  recording.keep();
+  onTestFinished(() => dictationRecordings.remove(recording.id));
+  return () => dictationRecordings.getSnapshot().unsent.find(({ id }) => id === recording.id);
 }
 
 /** A daemon with one saved profile, for the first of its models. */
@@ -824,9 +843,9 @@ describe("a pane host that takes the next workspace in place", () => {
     await userEvent.click(page.getByRole("button", { name: "Cancel dictation" }));
 
     await expect.poll(() => daemon.cancelled).toEqual(daemon.started);
-    // The stream is cancelled, and the recorder's last audio must be discarded without decoding or opening another stream.
+    // The stream is cancelled. The recorder's last audio completes the kept recording and opens no other stream.
     await recorder.handOver();
-    expect(recorder.didDecodeAudio()).toBe(false);
+    expect(recorder.didDecodeAudio()).toBe(true);
     expect(daemon.started).toHaveLength(1);
   });
 
@@ -864,6 +883,39 @@ describe("a pane host that takes the next workspace in place", () => {
     await userEvent.click(page.getByRole("button", { name: "Start dictation" }));
 
     await expect.element(page.getByRole("button", { name: "Cancel dictation" })).toBeVisible();
+  });
+
+  it("keeps an unsent recording whose text arrives after the chat was left", async () => {
+    const text = createDeferred<string>();
+    const daemon = createFakeDictationDaemon({
+      finishDictationStream: async (dictationId) => ({ dictationId, text: await text.promise }),
+    });
+    await connect(daemon.answers);
+    const readRecording = seedUnsentRecording(A);
+    await switchTo(A);
+    await userEvent.click(page.getByRole("button", { name: "Transcribe" }));
+    await expect.poll(() => daemon.finishing).toHaveLength(1);
+
+    await switchTo(B);
+    await act(async () => text.resolve("words for the first chat"));
+    await expect.poll(() => readRecording()?.transcribing).toBe(false);
+    expect(composerText()).toBe("");
+  });
+
+  it("stops a recording that plays in the chat it leaves", async () => {
+    await connect();
+    seedUnsentRecording(A);
+    await switchTo(A);
+    const started = vi.spyOn(AudioBufferSourceNode.prototype, "start");
+    const stopped = vi.spyOn(AudioBufferSourceNode.prototype, "stop");
+    onTestFinished(() => {
+      vi.restoreAllMocks();
+    });
+    await userEvent.click(page.getByRole("button", { name: "Play" }));
+    await expect.poll(() => started.mock.calls).toHaveLength(1);
+
+    await switchTo(B);
+    expect(stopped).toHaveBeenCalledOnce();
   });
 
   it("keeps a recalled message to the agent it was recalled for", async () => {

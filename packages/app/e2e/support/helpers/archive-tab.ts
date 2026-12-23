@@ -228,6 +228,8 @@ export async function closeActiveAgentWithShortcut(page: Page, agentId: string):
 }
 
 export async function closeWorkspaceAgentTab(page: Page, agentId: string): Promise<void> {
+  // The close button takes clicks only while the pointer is on its tab.
+  await page.getByTestId(`workspace-tab-agent_${agentId}`).filter({ visible: true }).hover();
   const closeButton = page.getByTestId(`workspace-agent-close-${agentId}`).filter({
     visible: true,
   });

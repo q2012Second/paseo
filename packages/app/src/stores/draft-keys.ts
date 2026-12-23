@@ -4,6 +4,7 @@ export const NEW_WORKSPACE_DRAFT_KEY = "new-workspace";
 // Not under `new-workspace:`, whose other keys are legacy chat drafts.
 const NEW_WORKSPACE_TERMINAL_DRAFT_KEY = "new-workspace-terminal";
 const WORKSPACE_TAB_DRAFT_PREFIX = "draft:";
+const AGENT_DRAFT_PREFIX = "agent:";
 const NEW_WORKSPACE_FORK_DRAFT_PREFIX = `${NEW_WORKSPACE_DRAFT_KEY}:draft:`;
 
 export function generateDraftId(): string {
@@ -37,6 +38,11 @@ export function isWorkspaceTabDraftKey(draftKey: string): boolean {
   return draftKey.startsWith(WORKSPACE_TAB_DRAFT_PREFIX);
 }
 
+/** A draft that `buildDraftStoreKey` names. Its chat can be closed. */
+export function isChatDraftKey(draftKey: string): boolean {
+  return isWorkspaceTabDraftKey(draftKey) || draftKey.startsWith(AGENT_DRAFT_PREFIX);
+}
+
 export function buildDraftStoreKey(input: {
   serverId: string;
   agentId: string;
@@ -47,5 +53,5 @@ export function buildDraftStoreKey(input: {
   if (explicitDraftId) {
     return `${WORKSPACE_TAB_DRAFT_PREFIX}${serverId}:${explicitDraftId}`;
   }
-  return `agent:${serverId}:${input.agentId.trim()}`;
+  return `${AGENT_DRAFT_PREFIX}${serverId}:${input.agentId.trim()}`;
 }

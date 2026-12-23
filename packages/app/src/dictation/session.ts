@@ -9,6 +9,8 @@ import {
 } from "./daemon-transport-client";
 import { LocalAudioRecording } from "./local-audio-recording";
 import type { DictationMicrophone, MicrophoneHolder } from "./microphone";
+import type { DictationRecordingHandle, DictationRecordings } from "./recordings/recordings";
+import type { DictationRecordingScope } from "./recordings/types";
 import { buildDictationRecordingWavParts, dictationRecordingFileName } from "./recording-wav";
 import {
   DictationTranscriptionTransport,
@@ -37,6 +39,8 @@ export type DictationNotice =
   | { kind: "interrupted" }
   // Saving the buffered recording to a local WAV file failed; the recording stays intact.
   | { kind: "save_failed"; reason: string | null }
+  // This device did not take the audio, so closing the app would lose it.
+  | { kind: "storage_failed" }
   // Another target is recording, so this one could not start.
   | { kind: "microphone_busy" }
   // Meant to be sent, but its composer left the screen before the transcript arrived.
@@ -74,10 +78,16 @@ export interface DictationSessionDeps {
   /** Calls `listener` with the host's current client right away, then on every change. */
   subscribeClient: (listener: (client: DaemonDictationClientSource | null) => void) => () => void;
   saveLocalFile: (file: LocalFilePayload) => Promise<unknown>;
+  /** Keeps the audio on this device until its transcript is delivered. */
+  recordings: Pick<DictationRecordings, "begin">;
+  recordingScope: DictationRecordingScope;
   onChange: (session: DictationSnapshot) => void;
   onNotice: (notice: DictationNotice) => void;
-  /** `sendTo` is what `confirm` was given, or null when the transcript is only to be inserted. */
-  onTranscript: (text: string, options: { sendTo: string | null }) => void;
+  /**
+   * `sendTo` is what `confirm` was given, or null when the transcript is only to be inserted.
+   * Returns false when the user cannot reach the text. The audio then stays.
+   */
+  onTranscript: (text: string, options: { sendTo: string | null }) => boolean;
   /** The session holds nothing anymore. Called once, before its transcript is delivered. */
   onEnded: () => void;
 }
@@ -95,6 +105,7 @@ export class DictationSession {
     client: null,
     createDictationId: generateMessageId,
   });
+  private readonly kept: DictationRecordingHandle;
   private readonly holder: MicrophoneHolder;
   private readonly unsubscribeClient: () => void;
   private phase: Phase = "starting";
@@ -105,11 +116,25 @@ export class DictationSession {
   private sendTo: string | null = null;
 
   constructor(private readonly deps: DictationSessionDeps) {
+    this.kept = deps.recordings.begin({
+      scope: deps.recordingScope,
+      format: this.recording.format,
+      onStorageError: (error) => {
+        console.error("[dictation] Failed to keep the audio on this device", error);
+        deps.onNotice({ kind: "storage_failed" });
+      },
+    });
     this.holder = {
       targetKey: deps.targetKey,
       muteOutput: deps.muteOutput,
       onPcmSegment: (pcm16) => {
-        this.recording.append(pcm16);
+        if (!this.recording.append(pcm16)) {
+          return;
+        }
+        const audio = this.recording.getChunkBase64(this.recording.getChunkCount() - 1);
+        if (audio !== null) {
+          this.kept.append(audio);
+        }
       },
       onVolumeChange: (volume) => {
         this.volume = volume;
@@ -187,21 +212,22 @@ export class DictationSession {
     this.publish();
   }
 
-  /** Drops the recording and any transcription in flight. */
+  /** Ends the dictation and any transcription in flight. The audio becomes an unsent recording. */
   async cancel(): Promise<void> {
-    if (this.phase === "cancelling" || this.phase === "ended") {
+    if (this.phase === "ended") {
       return;
     }
     if (this.phase === "stopped") {
       this.end();
       return;
     }
+    // A stop in progress can hang on its last audio, and only a discard ends it.
+    const discard = this.phase === "stopping" || this.phase === "cancelling";
     this.phase = "cancelling";
     this.stopTimer();
-    this.recording.stopAndDiscard();
     this.transport.cancel();
     try {
-      await this.deps.microphone.stop(this.holder, { discard: true });
+      await this.deps.microphone.stop(this.holder, { discard });
     } catch (error) {
       console.error("[dictation] Failed to stop a cancelled capture", error);
     } finally {
@@ -237,8 +263,12 @@ export class DictationSession {
   private handleTransportState(next: TransportState): void {
     if (next.kind === "completed") {
       const sendTo = this.sendTo;
-      this.end();
-      this.deps.onTranscript(next.text, { sendTo });
+      this.release();
+      if (this.deps.onTranscript(next.text, { sendTo })) {
+        this.kept.discard();
+      } else {
+        this.kept.keep();
+      }
       return;
     }
     if (next.kind === "empty") {
@@ -280,10 +310,16 @@ export class DictationSession {
     this.deps.onNotice({ kind: "interrupted" });
   }
 
+  /** Ends without a transcript. */
   private end(): void {
     if (this.phase === "ended") {
       return;
     }
+    this.kept.keep();
+    this.release();
+  }
+
+  private release(): void {
     this.phase = "ended";
     this.stopTimer();
     this.unsubscribeClient();

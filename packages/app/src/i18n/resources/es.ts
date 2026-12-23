@@ -511,6 +511,33 @@ export const es: TranslationResources = {
       microphoneBusy: "Ya hay una grabación en otro chat",
       savedToDraft: "Transcripción guardada en el borrador",
       returnToChat: "Volver al chat",
+      storageFailed: "No se pudo guardar la grabación. Termínala antes de cerrar Paseo.",
+      unsent: {
+        title: "Grabación sin enviar",
+        titleOtherChat: "Grabación sin enviar de otro chat",
+        play: "Reproducir",
+        stop: "Detener",
+        transcribe: "Transcribir",
+        transcribing: "Transcribiendo...",
+        delete: "Eliminar",
+        showAll: "Mostrar todas ({{count}})",
+        showLess: "Mostrar menos",
+        deleteTitle: "¿Eliminar la grabación?",
+        deleteMessage: "El audio se eliminará sin transcribirse. Esta acción no se puede deshacer.",
+        offline: "Conéctate al host para transcribir.",
+        readOnly: "Este cuadro de mensaje es de solo lectura y no admite una transcripción.",
+        locked: "Espera a que se envíe tu mensaje y luego transcribe.",
+        inUse: "Esta grabación está en uso.",
+        incomplete:
+          "Falta una parte de esta grabación y no se puede transcribir. Aún puedes reproducirla.",
+        noTranscript:
+          "No se devolvió ninguna transcripción. Reproduce la grabación o inténtalo de nuevo.",
+        transcribeFailed: "No se pudo transcribir la grabación: {{error}}",
+        draftLocked:
+          "El cuadro de mensaje estaba bloqueado y el texto no se insertó. Inténtalo de nuevo.",
+        playFailed: "No se pudo reproducir la grabación. Inténtalo de nuevo.",
+        deleteFailed: "No se pudo eliminar la grabación. Inténtalo de nuevo.",
+      },
       empty: {
         noTranscript: "No se detectó voz",
         noAudio: "No se captó audio",

@@ -8,6 +8,8 @@ import type {
 } from "./audio-source.types";
 import type { DaemonDictationClientSource } from "./daemon-transport-client";
 import { createDictationMicrophone } from "./microphone";
+import type { DictationRecordings } from "./recordings/recordings";
+import type { DictationRecordingScope } from "./recordings/types";
 import {
   DictationSession,
   IDLE_DICTATION,
@@ -36,6 +38,10 @@ export interface DictationStoreDeps {
     serverId: string,
     listener: (client: DaemonDictationClientSource | null) => void,
   ) => () => void;
+  /** Where the audio of every dictation stays until its transcript is delivered. */
+  recordings: Pick<DictationRecordings, "begin">;
+  /** False when nothing leads the user to this draft, as after its chat was closed. */
+  isDraftReachable: (input: { draftKey: string; scope: DictationRecordingScope }) => boolean;
   /** Drafts share their input's key; see `DictationTarget.key`. */
   appendToDraft: (input: { draftKey: string; text: string }) => void;
 }
@@ -59,6 +65,8 @@ export interface DictationTarget {
 export interface StartDictationInput {
   target: DictationTarget;
   serverId: string;
+  /** See `DictationRecordingScope`. */
+  scopeId: string;
   muteOutput: boolean;
 }
 
@@ -83,7 +91,7 @@ export interface DictationStore extends Pick<
   /** Resolves with why the microphone could not be opened, or null. */
   start(input: StartDictationInput): Promise<AudioCaptureStartFailure | null>;
   confirm(targetKey: string, options: { autoSend: boolean }): Promise<void>;
-  /** Drops the target's recording, whatever state it is in. */
+  /** Ends the target's dictation in any state. Its audio becomes an unsent recording. */
   cancel(targetKey: string): Promise<void>;
   retry(targetKey: string): void;
   saveRecording(targetKey: string): Promise<void>;
@@ -170,8 +178,18 @@ export function createDictationStore(deps: DictationStoreDeps): DictationStore {
     return attached.findLast(({ isOnScreen }) => isOnScreen) ?? attached.at(-1);
   }
 
-  function deliverTranscript(targetKey: string, text: string, sendTo: string | null): void {
+  /** False when no place that the user can reach took the text. */
+  function deliverTranscript(input: {
+    targetKey: string;
+    scope: DictationRecordingScope;
+    text: string;
+    sendTo: string | null;
+  }): boolean {
+    const { targetKey, scope, text, sendTo } = input;
     const recipient = findRecipient(targetKey);
+    if (!recipient && !deps.isDraftReachable({ draftKey: targetKey, scope })) {
+      return false;
+    }
     // Never send what the user has not had a chance to read, or to where they did not choose.
     const autoSend =
       sendTo !== null && recipient?.isOnScreen === true && recipient.target.sendsTo === sendTo;
@@ -183,6 +201,7 @@ export function createDictationStore(deps: DictationStoreDeps): DictationStore {
     if (sendTo !== null && !autoSend) {
       notify({ kind: "saved_to_draft" });
     }
+    return true;
   }
 
   function setComposers(targetKey: string, attached: AttachedComposer[]): void {
@@ -210,7 +229,7 @@ export function createDictationStore(deps: DictationStoreDeps): DictationStore {
     getInitialState: state.getInitialState,
     subscribe: state.subscribe,
 
-    async start({ target, serverId, muteOutput }) {
+    async start({ target, serverId, scopeId, muteOutput }) {
       const targetKey = target.key;
       if (sessions.has(targetKey)) {
         return null;
@@ -219,18 +238,21 @@ export function createDictationStore(deps: DictationStoreDeps): DictationStore {
         notify({ kind: "microphone_busy" });
         return null;
       }
+      const scope = { serverId, scopeId };
       const session = new DictationSession({
         targetKey,
         muteOutput,
         microphone,
         subscribeClient: (listener) => deps.subscribeHostClient(serverId, listener),
         saveLocalFile: deps.saveLocalFile,
+        recordings: deps.recordings,
+        recordingScope: scope,
         onChange: (next) => {
           const known = state.getState().sessionsByTargetKey[targetKey];
           publishSession({ ...next, target: known?.target ?? target });
         },
         onNotice: notify,
-        onTranscript: (text, { sendTo }) => deliverTranscript(targetKey, text, sendTo),
+        onTranscript: (text, { sendTo }) => deliverTranscript({ targetKey, scope, text, sendTo }),
         onEnded: () => removeSession(targetKey),
       });
       sessions.set(targetKey, session);

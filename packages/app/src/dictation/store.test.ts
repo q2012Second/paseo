@@ -17,7 +17,10 @@ import {
   type FakeDictationDaemon,
 } from "@/test-utils/fake-dictation-daemon";
 import { parsePcm16Wav } from "@/utils/pcm16-wav";
-import { appendTranscriptToDraft, subscribeHostClient } from "./app-bindings";
+import { appendTranscriptToDraft, isDraftReachable, subscribeHostClient } from "./app-bindings";
+import { createMemoryDictationRecordingLocks } from "./recordings/memory-locks";
+import { createMemoryDictationRecordingStore } from "./recordings/memory-store";
+import { DictationRecordings } from "./recordings/recordings";
 import { selectDictation, selectOffScreenDictationKey } from "./store";
 
 const PCM = new Uint8Array([1, 2, 3, 4]);
@@ -270,6 +273,114 @@ describe("a dictation whose composer leaves", () => {
   });
 });
 
+describe("the audio kept on this device", () => {
+  const LAST_PCM = new Uint8Array([5, 6]);
+
+  it("is deleted only after its text is delivered", async () => {
+    const unsentAtDelivery: number[] = [];
+    const removed: string[] = [];
+    const kept = createMemoryDictationRecordingStore();
+    const recordings = new DictationRecordings(
+      {
+        ...kept,
+        remove: async (id) => {
+          removed.push(id);
+          await kept.remove(id);
+        },
+      },
+      createMemoryDictationRecordingLocks(),
+      { now: Date.now, createId: () => "one" },
+    );
+    const { store, record } = createDictationStoreHarness(transcribingDaemon("hello"), {
+      recordings,
+      appendToDraft: () => unsentAtDelivery.push(removed.length),
+    });
+    await record("A", PCM);
+    await expect.poll(() => removed).toEqual(["one"]);
+
+    expect(statusOf(store, "A")).toBe("idle");
+    expect(unsentAtDelivery).toEqual([0]);
+    expect(recordings.getSnapshot().unsent).toEqual([]);
+  });
+
+  it("stays with its last part after cancel, under the chat and host that made it", async () => {
+    const { store, microphone, recordings, input } = createDictationStoreHarness(
+      transcribingDaemon("unused"),
+    );
+    await store.start(input("A", { scopeId: "agent-a" }));
+    microphone.emitPcm(PCM);
+    microphone.setNextStop(async () => microphone.emitPcm(LAST_PCM));
+    await store.cancel("A");
+
+    const [unsent, ...others] = recordings.getSnapshot().unsent;
+    expect(others).toEqual([]);
+    expect(unsent).toMatchObject({ serverId: "host", scopeId: "agent-a", segmentCount: 2 });
+    expect(await recordings.read(unsent!.id)).toEqual([
+      { seq: 0, audio: btoa(String.fromCharCode(...PCM)) },
+      { seq: 1, audio: btoa(String.fromCharCode(...LAST_PCM)) },
+    ]);
+  });
+
+  it("stays after a failed transcription is cancelled", async () => {
+    const { store, recordings, record } = createDictationStoreHarness(transcribingDaemon("x", 1));
+    await record("A", PCM);
+    await whenStatus(store, "A", "failed");
+    expect(recordings.getSnapshot().unsent).toEqual([]);
+    await store.cancel("A");
+    expect(recordings.getSnapshot().unsent).toHaveLength(1);
+  });
+
+  it("leaves nothing when the microphone could not open", async () => {
+    const { store, microphone, recordings, input } = createDictationStoreHarness(
+      transcribingDaemon("unused"),
+    );
+    microphone.setNextStart(async () => {
+      throw new AudioCaptureStartError("permissionDenied", "denied");
+    });
+    await store.start(input("A"));
+    expect(recordings.getSnapshot().unsent).toEqual([]);
+  });
+
+  it("ends a microphone that does not close on a second cancel", async () => {
+    const { store, microphone, recordings, input } = createDictationStoreHarness(
+      transcribingDaemon("unused"),
+    );
+    await store.start(input("A"));
+    microphone.emitPcm(PCM);
+    microphone.setNextStop(() => new Promise(() => undefined));
+    void store.cancel("A");
+    await store.cancel("A");
+
+    expect(microphone.stopCalls).toEqual([{ discard: false }, { discard: true }]);
+    expect(store.getState().activeCaptureTargetKey).toBeNull();
+    expect(recordings.getSnapshot().unsent).toHaveLength(1);
+  });
+
+  it("says once that the device did not take it, and still transcribes it", async () => {
+    const recordings = new DictationRecordings(
+      {
+        ...createMemoryDictationRecordingStore(),
+        append: () => Promise.reject(new Error("The disk is full")),
+      },
+      createMemoryDictationRecordingLocks(),
+      { now: Date.now, createId: () => "one" },
+    );
+    const { store, microphone, notices, drafts, input } = createDictationStoreHarness(
+      transcribingDaemon("hello"),
+      { recordings },
+    );
+    await store.start(input("A"));
+    microphone.emitPcm(PCM);
+    microphone.emitPcm(PCM);
+    await expect.poll(() => notices).toEqual([{ kind: "storage_failed" }]);
+    await store.confirm("A", { autoSend: false });
+    await whenStatus(store, "A", "idle");
+
+    expect(drafts.get("A")).toBe("hello");
+    expect(notices).toEqual([{ kind: "storage_failed" }]);
+  });
+});
+
 describe("the dictation shown off screen", () => {
   it("prefers the one being recorded, then the newest still transcribing", async () => {
     const { store, input, record } = createDictationStoreHarness(
@@ -379,6 +490,26 @@ describe("a dictation in the app", () => {
     await whenStatus(store, DRAFT_KEY, "idle");
     expect(draftText()).toBe("spoken words");
     expect(notices).toEqual([{ kind: "saved_to_draft" }]);
+  });
+
+  it.each([
+    ["stays as audio when its chat is gone", "agent:host:gone", { drafts: 0, unsent: 1 }],
+    ["lands in the draft of New workspace", "new-workspace", { drafts: 1, unsent: 0 }],
+  ])("%s", async (_label, draftKey, expected) => {
+    const daemon = transcribingDaemon("spoken words");
+    useSessionStore.getState().initializeSession("host", asDaemonClient(daemon));
+    const { store, recordings, record } = createDictationStoreHarness(daemon, {
+      subscribeHostClient,
+      isDraftReachable,
+      appendToDraft: appendTranscriptToDraft,
+    });
+    await record(draftKey, PCM);
+    await whenStatus(store, draftKey, "idle");
+
+    expect({
+      drafts: Object.keys(useDraftStore.getState().drafts).length,
+      unsent: recordings.getSnapshot().unsent.length,
+    }).toEqual(expected);
   });
 
   it("finishes on the host's new client when it reconnects without the composer", async () => {

@@ -32,6 +32,7 @@ import {
 } from "@/composer/provider-switch";
 import { useProvidersSnapshot } from "@/hooks/use-providers-snapshot";
 import { normalizeAgentSnapshot } from "@/utils/agent-snapshots";
+import { appendTranscript } from "@/utils/append-transcript";
 import { resolveProviderLabel } from "@/utils/provider-definitions";
 import {
   View,
@@ -194,6 +195,7 @@ import { ComposerCompactAttachments } from "@/composer/attachments/compact-tray"
 import type { RestoredQueuedMessage } from "@/composer/queue/actions";
 import { ComposerQueueTrack } from "@/composer/queue/track";
 import { ComposerInputCap } from "@/composer/dock";
+import { UnsentRecordings } from "@/dictation/recordings/unsent-recordings";
 import { useHostFeature } from "@/runtime/host-features";
 import { useWorkspaceAttachmentsForScopes } from "@/attachments/workspace-attachments-store";
 import { droppedItemsToSelectedFiles } from "@/composer/attachments/drop";
@@ -1382,6 +1384,18 @@ function ComposerContentImpl({
   );
   const isComposerLockedRef = useRef(isComposerLocked);
   isComposerLockedRef.current = isComposerLocked;
+  // A successful submit clears the draft, and a failed one restores it only while it is unchanged.
+  const isSubmittingRef = useRef(false);
+  isSubmittingRef.current = isSubmitLoading || isProcessing;
+  const insertTranscript = useCallback(
+    (text: string): boolean => {
+      const input = boundInput();
+      if (!input || readOnly || isSubmittingRef.current) return false;
+      input.replaceText(appendTranscript(input.getText(), text));
+      return true;
+    },
+    [boundInput, readOnly],
+  );
   const composerInput = useMemo<ComposerInput>(
     () => ({
       locked: isComposerLocked,
@@ -2595,6 +2609,18 @@ function ComposerContentImpl({
               />
             ) : null}
             {isFullscreen ? null : stagedSwitchBannerNode}
+            {isFullscreen ? null : (
+              <UnsentRecordings
+                key={targetKey}
+                serverId={serverId}
+                scopeId={agentId}
+                client={client}
+                isConnected={isConnected}
+                isReadOnly={readOnly}
+                isDraftLocked={isSubmitLoading}
+                insertTranscript={insertTranscript}
+              />
+            )}
             {!isFullscreen && sendErrorNode}
 
             <ComposerInputCap fullscreen={isFullscreen}>
