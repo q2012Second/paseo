@@ -20,6 +20,7 @@ import {
   View,
   type LayoutChangeEvent,
   type PressableStateCallbackType,
+  type ViewStyle,
 } from "react-native";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import { useSidebarSurfaceStyles } from "@/components/sidebar-surface";
@@ -32,6 +33,7 @@ import {
 } from "@/components/ui/skeleton";
 import { lucideIcon } from "@/components/ui/icon";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { isNative } from "@/constants/platform";
 import { useRevealsWithoutHover } from "@/hooks/hover-reveal";
 import { density } from "@/styles/density";
 import type { Theme } from "@/styles/theme";
@@ -68,6 +70,9 @@ const SUMMARY_LINE_HEIGHT = 16;
 const SUMMARY_ROW_GAP = 4;
 const SOURCE_ICON_SIZE = 14;
 const SOURCE_TAG_MAX_WIDTH = 56;
+// Native Yoga sizes a group with growing meters to the whole line unless its parent is "scroll".
+// A native View still clips. Not in the stylesheet: Unistyles types allow no "scroll".
+const lineOverflow: ViewStyle = { overflow: isNative ? "scroll" : "hidden" };
 const NO_SOURCES: readonly PinnedUsageSource[] = [];
 const ENTRY_ICON_SIZE = { touch: "md", pointer: "sm" } as const;
 const errorIconColor = (theme: Theme) => ({ color: theme.colors.statusDanger });
@@ -239,6 +244,10 @@ interface MeasuredWidth {
   width: number;
 }
 
+function meterCountOf(source: PinnedUsageSource): number {
+  return source.values.filter((value) => value.meter).length;
+}
+
 function linesOf(layout: PinnedUsageLayout): UsageSummaryLines {
   return layout === "wrapped" ? 2 : 1;
 }
@@ -391,11 +400,7 @@ function useMeasuredSummary(
   const { fontScale } = useWindowDimensions();
   const measureKey = `${fontScale}:${typographyKey}:${pinnedUsageMeasureKey(sources)}`;
   const meterCount = useMemo(
-    () =>
-      sources.reduce(
-        (count, source) => count + source.values.filter((value) => value.meter).length,
-        0,
-      ),
+    () => sources.reduce((count, source) => count + meterCountOf(source), 0),
     [sources],
   );
   const cachedCopies = cache?.getCopies(measureKey) ?? null;
@@ -534,7 +539,7 @@ function UsageSummaryLine({
   const wrapped = line?.layout === "wrapped" || (line === null && lines === 2);
   return (
     <View
-      style={wrapped ? styles.wrappedLine : styles.line}
+      style={wrapped ? styles.wrappedLine : [styles.line, lineOverflow]}
       onLayout={measure.onAvailableLayout}
       pointerEvents="none"
     >
@@ -731,9 +736,9 @@ function UsageHintLines({ source }: { source: PinnedUsageSource }) {
   );
 }
 
-/** Wraps a source's icon so resting the pointer on it names the account and its values. */
+/** Wraps a source's group so resting the pointer on it names the account and its values. */
 function SourceHint({ source, children }: { source: PinnedUsageSource; children: ReactElement }) {
-  // The icon is a plain View, so the tooltip never sees the press. Disabling it closes the tooltip
+  // The group is a plain View, so the tooltip never sees the press. Disabling it closes the tooltip
   // and cancels a pending open; it comes back once the pointer leaves.
   const [pressed, setPressed] = useState(false);
   const handlePointerDown = useCallback(() => setPressed(true), []);
@@ -757,8 +762,8 @@ function valueSuffix(value: PinnedUsageValue, layout: PinnedUsageLayout): string
 }
 
 /**
- * On one line the items are direct children of the row, so every meter shares the leftover width
- * equally. Wrapped, each account is one group, so its icon never ends a line apart from its values.
+ * Each account is one group, so the pointer can rest anywhere on it for its hint, and a wrapped
+ * line never parts its icon from its values.
  */
 const PinnedUsageLine = memo(function PinnedUsageLine({
   sources,
@@ -773,35 +778,35 @@ const PinnedUsageLine = memo(function PinnedUsageLine({
   return (
     <>
       {sources.map((source, sourceIndex) => {
-        const icon = (
+        const meters = layout === "meters" ? meterCountOf(source) : 0;
+        const group = (
           <View
-            style={[styles.source, sourceIndex === 0 || wrapped ? null : styles.sourceGap]}
-            testID={measuring ? undefined : "sidebar-usage-source"}
-            // The line is pointer-transparent so the row takes the press; the icon takes the hover.
+            style={[
+              wrapped ? styles.group : styles.lineGroup(meters),
+              sourceIndex === 0 || wrapped ? null : styles.sourceGap,
+            ]}
+            // The line is pointer-transparent so the row takes the press; the group takes the hover.
             pointerEvents={measuring ? undefined : "auto"}
           >
-            <UsageSourceIcon svg={source.icon} size={SOURCE_ICON_SIZE} />
-            {source.tag ? (
-              <Text
-                style={styles.sourceTag}
-                numberOfLines={1}
-                testID={measuring ? undefined : "sidebar-usage-source-tag"}
-              >
-                {source.tag}
-              </Text>
-            ) : null}
-            {source.hasError ? (
-              <ThemedTriangleAlert
-                size={12}
-                uniProps={errorIconColor}
-                testID={measuring ? undefined : "sidebar-usage-error"}
-              />
-            ) : null}
-          </View>
-        );
-        const items = (
-          <>
-            {measuring ? icon : <SourceHint source={source}>{icon}</SourceHint>}
+            <View style={styles.source} testID={measuring ? undefined : "sidebar-usage-source"}>
+              <UsageSourceIcon svg={source.icon} size={SOURCE_ICON_SIZE} />
+              {source.tag ? (
+                <Text
+                  style={styles.sourceTag}
+                  numberOfLines={1}
+                  testID={measuring ? undefined : "sidebar-usage-source-tag"}
+                >
+                  {source.tag}
+                </Text>
+              ) : null}
+              {source.hasError ? (
+                <ThemedTriangleAlert
+                  size={12}
+                  uniProps={errorIconColor}
+                  testID={measuring ? undefined : "sidebar-usage-error"}
+                />
+              ) : null}
+            </View>
             {source.values.map((value, valueIndex) => {
               const leadStyle = valueIndex === 0 ? styles.iconGap : styles.valueGap;
               const suffix = valueSuffix(value, layout);
@@ -827,14 +832,12 @@ const PinnedUsageLine = memo(function PinnedUsageLine({
                 </Fragment>
               );
             })}
-          </>
-        );
-        return wrapped ? (
-          <View key={source.key} style={styles.group}>
-            {items}
           </View>
-        ) : (
-          <Fragment key={source.key}>{items}</Fragment>
+        );
+        return (
+          <Fragment key={source.key}>
+            {measuring ? group : <SourceHint source={source}>{group}</SourceHint>}
+          </Fragment>
         );
       })}
     </>
@@ -878,7 +881,6 @@ const styles = StyleSheet.create((theme) => ({
     minHeight: SUMMARY_LINE_HEIGHT,
     flexDirection: "row",
     alignItems: "center",
-    overflow: "hidden",
   },
   // At most two lines: a third would start below the cap and is cut off. The gaps between groups
   // match the one-line gap between accounts, and no group starts a line indented.
@@ -899,6 +901,15 @@ const styles = StyleSheet.create((theme) => ({
     flexDirection: "row",
     alignItems: "center",
   },
+  // A one-line group grows by the meters it holds, so every meter in the row gets one width. It has
+  // no fixed height: the line grows with the system font scale.
+  lineGroup: (meters: number) => ({
+    flexDirection: "row",
+    alignItems: "center",
+    flexGrow: meters,
+    flexShrink: 0,
+    flexBasis: "auto",
+  }),
   // Over the row, which reserves the lines, so it never sizes the row itself.
   skeleton: {
     position: "absolute",

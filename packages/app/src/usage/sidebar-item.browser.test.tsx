@@ -9,7 +9,7 @@ import {
   PointerCapabilitiesProvider,
   type PointerCapabilitiesSource,
 } from "@/hooks/pointer-capabilities";
-import type { PinnedUsageSource, UsageSidebarItemState } from "./pinned";
+import { MIN_METER_WIDTH, type PinnedUsageSource, type UsageSidebarItemState } from "./pinned";
 import { UsageItemButton, UsageSidebarRoot } from "./sidebar-item";
 import { useUsageSummaryLines } from "./summary-lines";
 
@@ -22,6 +22,7 @@ interface Mounted {
 
 const mounted: Mounted[] = [];
 
+const WIDTH_320 = { width: 320 };
 const WIDTH_244 = { width: 244 };
 const WIDTH_90 = { width: 90 };
 const NOOP = () => {};
@@ -89,8 +90,8 @@ function mountRow(node: ReactNode, width: number) {
   return { container, render };
 }
 
-function mount(node: ReactNode): HTMLDivElement {
-  return mountRow(<View style={WIDTH_244}>{node}</View>, 260).container;
+function mount(node: ReactNode, rowStyle = WIDTH_244): HTMLDivElement {
+  return mountRow(<View style={rowStyle}>{node}</View>, 260).container;
 }
 
 afterEach(() => {
@@ -587,6 +588,18 @@ const TWO_SOURCES_STATE: UsageSidebarItemState = {
   complete: true,
 };
 
+function withWeeklyValue(source: PinnedUsageSource): PinnedUsageSource {
+  const session = source.values[0]!;
+  const weekly = { ...session, key: `${source.key}/wk`, shortLabel: "wk", compactLabel: "wk" };
+  return { ...source, values: [session, weekly] };
+}
+
+function pinnedValues(container: HTMLElement): HTMLElement[] {
+  return Array.from(
+    container.querySelectorAll<HTMLElement>('[data-testid="sidebar-usage-pinned-value"]'),
+  );
+}
+
 function sourceIcons(container: HTMLElement): HTMLElement[] {
   return Array.from(
     container.querySelectorAll<HTMLElement>('[data-testid="sidebar-usage-source"]'),
@@ -631,7 +644,15 @@ function firstValue(container: HTMLElement): HTMLElement {
 describe("UsageItemButton source hints", () => {
   async function mountSettled(
     state: UsageSidebarItemState,
-    { onPress = NOOP, pointer }: { onPress?: () => void; pointer?: PointerCapabilitiesSource } = {},
+    {
+      onPress = NOOP,
+      pointer,
+      rowStyle,
+    }: {
+      onPress?: () => void;
+      pointer?: PointerCapabilitiesSource;
+      rowStyle?: typeof WIDTH_244;
+    } = {},
   ) {
     const item = (
       <UsageItemButton
@@ -648,6 +669,7 @@ describe("UsageItemButton source hints", () => {
       ) : (
         item
       ),
+      rowStyle,
     );
     await expect
       .poll(() =>
@@ -667,6 +689,95 @@ describe("UsageItemButton source hints", () => {
 
     await expect.poll(() => tooltipText()).toContain("Claude (home)");
     expect(tooltipText()).not.toContain("Claude (work)");
+  });
+
+  it("names the account in a tooltip when the pointer rests on a value", async () => {
+    const container = await mountSettled(TWO_SOURCES_STATE);
+    // The browser keeps the pointer where an earlier test left it.
+    await userEvent.unhover(page.elementLocator(container));
+
+    await page.elementLocator(pinnedValues(container)[1]!).hover();
+
+    await expect.poll(() => tooltipText()).toContain("Claude (home)");
+    expect(tooltipText()).not.toContain("Claude (work)");
+  });
+
+  it("names the account from a value when the line wraps onto two lines", async () => {
+    const container = await mountSettled(TWO_SOURCES_STATE, { rowStyle: WIDTH_90 });
+    const [first, second] = pinnedValues(container);
+    expect(second!.getBoundingClientRect().top).toBeGreaterThanOrEqual(
+      first!.getBoundingClientRect().bottom,
+    );
+    await userEvent.unhover(page.elementLocator(container));
+
+    await page.elementLocator(second!).hover();
+
+    await expect.poll(() => tooltipText()).toContain("Claude (home)");
+    expect(tooltipText()).not.toContain("Claude (work)");
+  });
+
+  it("gives every meter one width when accounts differ in meter count, and fills the row", async () => {
+    const state: UsageSidebarItemState = {
+      kind: "summary",
+      sources: [makeSource("31%", "work"), withWeeklyValue(makeSource("88%", "home"))],
+      complete: true,
+    };
+    const container = await mountSettled(state, { rowStyle: WIDTH_320 });
+    const values = pinnedValues(container);
+
+    // In the meters layout each value follows its meter's box.
+    const widths = values.map(
+      (value) => value.previousElementSibling!.getBoundingClientRect().width,
+    );
+    expect(widths.length).toBe(3);
+    // Wider than the narrowest meter, so the row had width left to share.
+    expect(Math.min(...widths)).toBeGreaterThan(MIN_METER_WIDTH + 1);
+    expect(Math.max(...widths) - Math.min(...widths)).toBeLessThan(0.5);
+
+    const row = container.querySelector<HTMLElement>('[data-testid="sidebar-usage"]')!;
+    const contentEdge =
+      row.getBoundingClientRect().right - parseFloat(getComputedStyle(row).paddingRight);
+    expect(Math.abs(values[2]!.getBoundingClientRect().right - contentEdge)).toBeLessThan(0.5);
+  });
+
+  it("keeps the hint open while the pointer moves from an icon to its value", async () => {
+    const container = await mountSettled(TWO_SOURCES_STATE);
+    await userEvent.unhover(page.elementLocator(container));
+    const row = container.querySelector<HTMLElement>('[data-testid="sidebar-usage"]')!;
+    const rowBox = row.getBoundingClientRect();
+    const iconBox = sourceIcons(container)[0]!.getBoundingClientRect();
+    const valueBox = pinnedValues(container)[0]!.getBoundingClientRect();
+    const start = iconBox.left + iconBox.width / 2 - rowBox.left;
+    const end = valueBox.left + valueBox.width / 2 - rowBox.left;
+    const y = iconBox.top + iconBox.height / 2 - rowBox.top;
+    const moveTo = (x: number) => userEvent.hover(page.elementLocator(row), { position: { x, y } });
+
+    await moveTo(start);
+    await expect.poll(() => tooltipText()).toContain("Claude (work)");
+
+    // Steps shorter than the gaps between the parts, so the pointer lands in each gap. The wait
+    // outlasts a closing tooltip and ends before a new one could open.
+    for (let x = start + 3; x < end + 3; x += 3) {
+      await moveTo(Math.min(x, end));
+      await new Promise((resolve) => setTimeout(resolve, 120));
+      expect(tooltipText()).toContain("Claude (work)");
+    }
+  });
+
+  it("closes an open hint when a value is clicked, and opens Usage once", async () => {
+    const onPress = vi.fn();
+    const container = await mountSettled(TWO_SOURCES_STATE, { onPress });
+    await userEvent.unhover(page.elementLocator(container));
+    const value = page.elementLocator(pinnedValues(container)[1]!);
+
+    await value.hover();
+    await expect.poll(() => tooltipText()).toContain("Claude (home)");
+    await value.click();
+
+    await expect.poll(() => tooltipText()).toBe("");
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    expect(tooltipText()).toBe("");
+    expect(onPress).toHaveBeenCalledTimes(1);
   });
 
   it("opens Usage once from a click on an icon and on a value, and a click on a value opens no hint", async () => {
