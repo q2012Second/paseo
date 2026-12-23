@@ -273,6 +273,27 @@ describe("a dictation whose composer leaves", () => {
   });
 });
 
+describe("live text", () => {
+  it("follows what the host recognizes, and is gone with the dictation", async () => {
+    const daemon = transcribingDaemon("hello world");
+    const { store, microphone, input } = createDictationStoreHarness(daemon);
+    const liveText = () => selectDictation(store.getState(), "A").liveText;
+    await store.start(input("A"));
+    microphone.emitPcm(PCM);
+    await daemon.waitFor(() => daemon.chunks.length === 1);
+    expect(liveText()).toBe("");
+
+    daemon.emitPartial(daemon.started[0]!, "hello");
+    expect(liveText()).toBe("hello");
+    daemon.emitPartial(daemon.started[0]!, "hello word");
+    expect(liveText()).toBe("hello word");
+
+    await store.confirm("A", { autoSend: false });
+    await whenStatus(store, "A", "idle");
+    expect(liveText()).toBe("");
+  });
+});
+
 describe("the audio kept on this device", () => {
   const LAST_PCM = new Uint8Array([5, 6]);
 

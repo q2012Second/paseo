@@ -34,6 +34,7 @@ Kind: **generic** = useful to all Paseo users, a pull request candidate. **custo
 | `feat: keep the Manual workspace order on the host`                          | generic | not opened yet; 1 branch, see below        | The order you drag workspaces into is stored per project on the host, so every device shows it.                     | Upstream stores the manual order on the host.            |
 | `feat(server): limit how long saved dictation audio is kept`                 | generic | not opened yet; 1 branch, see below        | With `DICTATION_DEBUG_AUDIO_RETENTION_DAYS` the daemon deletes saved dictation audio that is older.                 | Upstream ships an age limit for saved audio.             |
 | `feat(app): keep dictation recordings until they are transcribed`            | generic | not opened yet; 1 branch, see below        | A dictation is saved while you speak. It stays until its text is in the draft or you delete it, at most 14 days.    | Upstream keeps dictation recordings on disk.             |
+| `feat(app): show live dictation text`                                        | generic | not opened yet; 1 branch, see below        | The dictation overlay shows the text while you speak.                                                               | Upstream shows live dictation text.                      |
 
 - Stock Paseo since [#3585](https://github.com/getpaseo/paseo/pull/3585): a message sent at an open permission request denies that request.
   The custom fix keeps the request open instead. Upstream chose the stock behavior, so this fix waits for an opt-in setting.
@@ -81,6 +82,8 @@ Kind: **generic** = useful to all Paseo users, a pull request candidate. **custo
   Upstream keeps a dictation in memory while you are elsewhere or offline. This patch is the copy on disk behind it, in the Mac app and the web app:
   a reload, a crash or X no longer deletes a recording. A row above the message box plays, transcribes or deletes it.
   A phone build keeps them in memory only. The store phone app does not have this patch.
+- The live dictation text: its own commit on the dictation recordings branch. The daemon already sends the text; the app did not show it.
+  The commit also has a small fix: in a low window, a long draft stays above the toolbar.
 
 ## Plugins we use
 

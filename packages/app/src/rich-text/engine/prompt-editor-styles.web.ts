@@ -82,10 +82,12 @@ const HOST_STYLE: CSSProperties = {
   display: "flex",
   flexDirection: "column",
   flexShrink: 1,
+  // Without it the host keeps the editor's full height and the text runs over the toolbar.
+  minHeight: 0,
   width: "100%",
 };
 
-const FULLSCREEN_HOST_STYLE: CSSProperties = { ...HOST_STYLE, flex: "1 1 0%", minHeight: 0 };
+const FULLSCREEN_HOST_STYLE: CSSProperties = { ...HOST_STYLE, flex: "1 1 0%" };
 
 /** Inline style of the element that hosts the editable element. */
 export function promptHostStyle({

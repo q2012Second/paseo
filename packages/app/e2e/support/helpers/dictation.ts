@@ -181,6 +181,10 @@ export async function recordUntil(page: Page, seconds: number): Promise<void> {
     .toBeGreaterThanOrEqual(seconds);
 }
 
+export function dictationLiveText(page: Page) {
+  return page.getByTestId("dictation-live-text").filter({ visible: true });
+}
+
 export function unsentRecordings(page: Page) {
   return page.getByTestId("unsent-recording").filter({ visible: true });
 }

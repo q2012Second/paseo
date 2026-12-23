@@ -596,6 +596,7 @@ function MessageInputOverlay({
   dictationVolume,
   dictationDuration,
   dictationStatus,
+  dictationLiveText,
   onCancelRecording,
   onAcceptRecording,
   onAcceptAndSendRecording,
@@ -617,6 +618,7 @@ function MessageInputOverlay({
   dictationVolume: number;
   dictationDuration: number;
   dictationStatus: React.ComponentProps<typeof DictationOverlay>["status"];
+  dictationLiveText: string;
   onCancelRecording: () => Promise<void>;
   onAcceptRecording: () => Promise<void>;
   onAcceptAndSendRecording: () => Promise<void>;
@@ -631,6 +633,7 @@ function MessageInputOverlay({
         volume={dictationVolume}
         duration={dictationDuration}
         status={dictationStatus}
+        liveText={dictationLiveText}
         onCancel={onCancelRecording}
         onAccept={onAcceptRecording}
         onAcceptAndSend={onAcceptAndSendRecording}
@@ -1606,6 +1609,7 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
       status: dictationStatus,
       volume: dictationVolume,
       duration: dictationDuration,
+      liveText: dictationLiveText,
       canSaveRecording: canSaveDictationRecording,
       startError: dictationStartError,
       clearStartError: clearDictationStartError,
@@ -2296,6 +2300,7 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
               voice={voice}
               dictationVolume={dictationVolume}
               dictationDuration={dictationDuration}
+              dictationLiveText={dictationLiveText}
               dictationStatus={dictationStatus}
               onCancelRecording={cancelDictation}
               onAcceptRecording={confirmDictation}
@@ -2315,6 +2320,7 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
         voice,
         dictationVolume,
         dictationDuration,
+        dictationLiveText,
         dictationStatus,
         canSaveDictationRecording,
         cancelDictation,

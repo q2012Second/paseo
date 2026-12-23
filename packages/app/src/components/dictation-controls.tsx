@@ -1,4 +1,4 @@
-import { View } from "react-native";
+import { Text, View } from "react-native";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import X from "lucide-react-native/icons/x";
 import ArrowUp from "lucide-react-native/icons/arrow-up";
@@ -8,6 +8,7 @@ import Pencil from "lucide-react-native/icons/pencil";
 import { useTranslation } from "react-i18next";
 import { FOOTER_HEIGHT } from "@/constants/layout";
 import { awaitsDictationDecision, type DictationStatus } from "@/dictation";
+import { takeLastWords } from "@/dictation/live-text";
 import type { Theme } from "@/styles/theme";
 import {
   DICTATION_BUTTON_SIZE,
@@ -20,6 +21,7 @@ interface DictationOverlayProps {
   volume: number;
   duration: number;
   status: DictationStatus;
+  liveText: string;
   onCancel: () => void;
   onAccept: () => void;
   onAcceptAndSend: () => void;
@@ -29,13 +31,14 @@ interface DictationOverlayProps {
 }
 
 /**
- * Fills the composer while a recording is captured, transcribed or waiting on a decision. It holds
- * controls only, at one size. `DictationToasts` says what went wrong.
+ * Fills the composer while a recording is captured, transcribed or waiting on a decision, at one
+ * size. It holds the controls and the live text. `DictationToasts` says what went wrong.
  */
 export function DictationOverlay({
   volume,
   duration,
   status,
+  liveText,
   onCancel,
   onAccept,
   onAcceptAndSend,
@@ -45,6 +48,7 @@ export function DictationOverlay({
 }: DictationOverlayProps) {
   const { t } = useTranslation();
   const awaitsDecision = awaitsDictationDecision(status);
+  const showsLiveText = liveText !== "" && !awaitsDecision;
 
   if (status.kind === "idle") {
     return null;
@@ -64,7 +68,22 @@ export function DictationOverlay({
       </DictationButton>
 
       <View style={styles.center}>
-        <DictationReadout status={status} volume={volume} duration={duration} size="regular" />
+        <View style={styles.readout}>
+          <DictationReadout
+            status={status}
+            volume={volume}
+            duration={duration}
+            // The regular dots and two lines of text are higher than the bar.
+            size={showsLiveText ? "compact" : "regular"}
+          />
+        </View>
+        {showsLiveText ? (
+          <View style={styles.liveTextFrame}>
+            <Text style={styles.liveText} testID="dictation-live-text">
+              {takeLastWords(liveText, LIVE_TEXT_MAX_LENGTH)}
+            </Text>
+          </View>
+        ) : null}
       </View>
 
       <View style={styles.actions}>
@@ -142,6 +161,10 @@ function DictationActions({
   );
 }
 
+const LIVE_TEXT_LINE_HEIGHT = 20;
+/** More than two lines at any width that the message box can have. */
+const LIVE_TEXT_MAX_LENGTH = 400;
+
 const ThemedX = withUnistyles(X);
 const ThemedArrowUp = withUnistyles(ArrowUp);
 const ThemedDownload = withUnistyles(Download);
@@ -169,10 +192,27 @@ const styles = StyleSheet.create((theme) => ({
   },
   center: {
     flex: 1,
-    flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
+  },
+  readout: {
+    flexDirection: "row",
+    alignItems: "center",
     gap: theme.spacing[4],
+  },
+  // Shows the last two lines: the newest words are at the end.
+  liveTextFrame: {
+    maxHeight: 2 * LIVE_TEXT_LINE_HEIGHT,
+    overflow: "hidden",
+    justifyContent: "flex-end",
+    paddingHorizontal: theme.spacing[2],
+  },
+  liveText: {
+    flexShrink: 0,
+    fontSize: theme.fontSize.sm,
+    lineHeight: LIVE_TEXT_LINE_HEIGHT,
+    textAlign: "center",
+    color: theme.colors.accentForeground,
   },
   // Room for both buttons in every state, so the timer stays centered on the same point.
   actions: {

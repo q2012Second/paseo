@@ -109,7 +109,12 @@ afterEach(() => {
   cleanup();
 });
 
-function overlay(kind: DictationStatus["kind"], canSave: boolean, frameStyle: CSSProperties) {
+function overlay(
+  kind: DictationStatus["kind"],
+  canSave: boolean,
+  frameStyle: CSSProperties,
+  liveText = "",
+) {
   return (
     <I18nextProvider i18n={i18n}>
       <div data-testid="frame" style={frameStyle}>
@@ -117,6 +122,7 @@ function overlay(kind: DictationStatus["kind"], canSave: boolean, frameStyle: CS
           volume={0}
           duration={65}
           status={STATUSES[kind]}
+          liveText={liveText}
           onSaveRecording={canSave ? ON_SAVE : undefined}
           {...HANDLERS}
         />
@@ -152,6 +158,29 @@ describe("DictationOverlay", () => {
     expect(view.getByTestId("frame").textContent).toBe("01:05");
     expect(view.buttonNames()).toEqual(state.buttons);
     expect(view.queryByRole("progressbar") !== null).toBe(state.spinner);
+  });
+
+  it.each([
+    ["compact", COMPACT_FRAME],
+    ["wide", WIDE_FRAME],
+  ])("keeps the last words of a long live text inside the bar on %s", (_label, frameStyle) => {
+    const spoken = Array.from({ length: 200 }, (_, index) => `word${index}`).join(" ");
+    const view = render(overlay("recording", false, frameStyle, spoken));
+    const bar = rect(view.getByTestId("dictation-bar"));
+    const text = view.getByTestId("dictation-live-text");
+    const frame = rect(text.parentElement!);
+
+    expect(bar.height).toBe(FOOTER_HEIGHT);
+    expect(rect(view.getByText("01:05")).top).toBeGreaterThanOrEqual(bar.top);
+    expect(frame.bottom).toBeLessThanOrEqual(bar.bottom);
+    expect(frame.height).toBe(40);
+    expect(text.textContent).toMatch(/ word199$/);
+    expect(rect(text).bottom).toBe(frame.bottom);
+  });
+
+  it("hides the live text while the recording waits for a decision", () => {
+    const view = render(overlay("failed", true, COMPACT_FRAME, "half a sentence"));
+    expect(view.queryByTestId("dictation-live-text")).toBeNull();
   });
 
   it("routes Save recording independently without triggering Retry, Discard, or Cancel", () => {

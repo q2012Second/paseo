@@ -354,6 +354,13 @@ describe("PromptEditor size", () => {
     expect(mounted.recorded.lines.at(-1)).toBe(1);
   });
 
+  it("shrinks below its maximum height in a container with less room", async () => {
+    const mounted = mountEditor({}, { height: "60px", display: "flex", flexDirection: "column" });
+    mounted.handle().replaceText(Array.from({ length: 12 }, (_, line) => line).join("\n"));
+    await expect.poll(() => mounted.recorded.lines.at(-1)).toBe(12);
+    expect(heightOf(mounted.editor())).toBe(60);
+  });
+
   it("fills its container in fullscreen", async () => {
     const mounted = mountEditor(
       { fullscreen: true },

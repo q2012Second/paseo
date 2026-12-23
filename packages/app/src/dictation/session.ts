@@ -52,6 +52,8 @@ export interface DictationSnapshot {
   readonly canSaveRecording: boolean;
   readonly duration: number;
   readonly volume: number;
+  /** What the host has recognized so far. The transcript still comes from the whole audio. */
+  readonly liveText: string;
 }
 
 export const IDLE_DICTATION: DictationSnapshot = {
@@ -59,6 +61,7 @@ export const IDLE_DICTATION: DictationSnapshot = {
   canSaveRecording: false,
   duration: 0,
   volume: 0,
+  liveText: "",
 };
 
 const RECORDING: DictationStatus = { kind: "recording" };
@@ -112,6 +115,7 @@ export class DictationSession {
   private isPaused = false;
   private volume = 0;
   private duration = 0;
+  private liveText = "";
   private durationTimer: ReturnType<typeof setInterval> | null = null;
   private sendTo: string | null = null;
 
@@ -152,6 +156,10 @@ export class DictationSession {
       onInterruption: () => this.failCapture(new Error(INTERRUPTION_REASON)),
     };
     this.transport.subscribe((state) => this.handleTransportState(state));
+    this.transport.subscribePartial((text) => {
+      this.liveText = text;
+      this.publish();
+    });
     this.unsubscribeClient = deps.subscribeClient((client) =>
       this.transport.setClient(client && createDaemonDictationTransportClient(client)),
     );
@@ -344,6 +352,7 @@ export class DictationSession {
       canSaveRecording: this.canSaveRecording(),
       duration: this.duration,
       volume: this.volume,
+      liveText: this.liveText,
     });
   }
 

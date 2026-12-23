@@ -15,6 +15,7 @@ import { installDaemonWebSocketGate } from "../support/helpers/daemon-websocket-
 import {
   cancelRecording,
   clickUnsentAction,
+  dictationLiveText,
   dictationTest as test,
   insertTranscription,
   insertTranscriptionAndSend,
@@ -202,6 +203,21 @@ test("keeps a cancelled recording until the user deletes it", async ({ page }) =
     await page.reload();
     await expect(unsentRecordings(page)).toHaveCount(1, { timeout: 30_000 });
     await expect(page.getByRole("button", { name: /^Show all/ })).toHaveCount(0);
+  });
+});
+
+test("shows the words while the user still records", async ({ page }) => {
+  await withAgent(page, "Live text", async () => {
+    await startRecording(page);
+    await expect(dictationLiveText(page)).toHaveText(/^one/);
+    await sayWord(page, "two");
+    await expect(dictationLiveText(page)).toHaveText(/ two$/);
+    await expect(
+      page.getByRole("button", { name: "Insert transcription", exact: true }),
+    ).toBeVisible();
+
+    await insertTranscription(page);
+    await expectComposerText(visibleComposerLocator(page), /^one( one)*( two)+$/);
   });
 });
 
