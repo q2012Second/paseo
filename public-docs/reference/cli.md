@@ -273,7 +273,7 @@ paseo workspace archive ws_123
 
 :::
 
-:::entry[`paseo project <create|ls|rename|delete>` — Manage projects {#paseo-project}]
+:::entry[`paseo project <create|ls|rename|order|delete>` — Manage projects {#paseo-project}]
 Registers and manages project roots on the selected daemon.
 
 | Subcommand                                 | Flags and behavior                                                                                                                                                                                                   |
@@ -281,12 +281,14 @@ Registers and manages project roots on the selected daemon.
 | `paseo project create [path]`              | Register a directory as a project. Defaults to the current directory (pass a daemon-local path when using `--host`).                                                                                                 |
 | `paseo project ls`                         | List projects known to the daemon.                                                                                                                                                                                   |
 | `paseo project rename <project-id> [name]` | Set a custom project display name, or pass `--reset` to revert to the directory name.                                                                                                                                |
+| `paseo project order <project-id> [workspace-ids...]` | List the project's workspaces in the order of the sidebar's Manual sort. With workspace IDs, move those to the top in that sequence; the others follow in their current order. Every device connected to the host shows the new order. If a workspace is not in the project, the command fails and changes nothing. An older host answers with a request to update it. |
 | `paseo project delete <project-id>`        | Archive active workspaces, dispose Paseo-managed worktrees, and remove the project without deleting the project directory. Exits `1` with `PROJECT_REMOVE_BLOCKED` on workspace warnings unless `--force` is passed. |
 
 ```bash
 paseo project create ~/dev/my-app
 paseo project ls
 paseo project rename prj_0123456789abcdef "My app"
+paseo project order prj_0123456789abcdef ws_123 ws_456
 paseo project delete prj_0123456789abcdef --force
 ```
 

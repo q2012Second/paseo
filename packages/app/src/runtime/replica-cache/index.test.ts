@@ -605,6 +605,10 @@ describe("ReplicaCache", () => {
       "before asleep agents persisted modes, controls, options, and runtimeInfo",
       (checkpoint: DirectoryCheckpoint): unknown => ({ version: 4, cursors: checkpoint }),
     ],
+    [
+      "before projects held a workspace order",
+      (checkpoint: DirectoryCheckpoint): unknown => ({ version: 5, cursors: checkpoint }),
+    ],
   ])(
     "rejects checkpoints written %s without discarding cached rows or timelines",
     async (_era, legacyPayload) => {
@@ -647,6 +651,29 @@ describe("ReplicaCache", () => {
       );
     },
   );
+
+  it("restores a project's workspace order, and a project cached without one", async () => {
+    const storage = new MemoryStorage();
+    const writer = createCache(storage);
+    const baseline = directory();
+    const project = baseline.projects.get("project-1")!;
+    baseline.projects.set("project-1", { ...project, workspaceOrder: ["b", "a"] });
+    commitDirectory(writer, SERVER_ID, baseline);
+    await writer.flush();
+    expect(
+      (await createCache(storage).readDirectory(SERVER_ID)).projects.get("project-1")
+        ?.workspaceOrder,
+    ).toEqual(["b", "a"]);
+
+    const key = `${SERVER_ID}:project:project-1`;
+    const row = storage.rows.get(key)!;
+    const payload = JSON.parse(row.payload);
+    delete payload.workspaceOrder;
+    storage.rows.set(key, { ...row, payload: JSON.stringify(payload) });
+    expect((await createCache(storage).readDirectory(SERVER_ID)).projects.get("project-1")).toEqual(
+      project,
+    );
+  });
 
   it("does nothing until an owner explicitly commits data", async () => {
     const storage = new MemoryStorage();

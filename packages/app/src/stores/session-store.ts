@@ -244,6 +244,7 @@ export interface ProjectDescriptor {
   projectIconRevision?: string;
   projectRootPath: string;
   projectKind: WorkspaceProjectDescriptorPayload["projectKind"];
+  workspaceOrder?: string[];
 }
 
 export function normalizeProjectDescriptor(
@@ -258,6 +259,7 @@ export function normalizeProjectDescriptor(
     projectIconRevision: payload.projectIconRevision,
     projectRootPath: payload.projectRootPath,
     projectKind: payload.projectKind,
+    workspaceOrder: payload.workspaceOrder,
   };
 }
 

@@ -4608,6 +4608,8 @@ export class Session {
         return this.handleWorkspaceClearAttentionRequest(msg);
       case "workspace.mark_unread.request":
         return this.handleWorkspaceMarkUnreadRequest(msg);
+      case "project.workspace_order.set.request":
+        return this.handleProjectWorkspaceOrderSetRequest(msg);
       default:
         return undefined;
     }
@@ -5215,8 +5217,15 @@ export class Session {
     );
 
     try {
-      const existing = await this.projectRegistry.get(projectId);
-      if (!existing) {
+      const trimmed = customName?.trim() ?? "";
+      const nextCustomName = trimmed.length === 0 ? null : trimmed;
+
+      const updated = await this.projectRegistry.update(projectId, (existing) => ({
+        ...existing,
+        customName: nextCustomName,
+        updatedAt: new Date().toISOString(),
+      }));
+      if (!updated) {
         this.emit({
           type: "project.rename.response",
           payload: {
@@ -5229,16 +5238,6 @@ export class Session {
         });
         return;
       }
-
-      const trimmed = customName?.trim() ?? "";
-      const nextCustomName = trimmed.length === 0 ? null : trimmed;
-
-      const updated = {
-        ...existing,
-        customName: nextCustomName,
-        updatedAt: new Date().toISOString(),
-      };
-      await this.projectRegistry.upsert(updated);
 
       this.emit({
         type: "project.rename.response",
@@ -5253,13 +5252,15 @@ export class Session {
 
       // Emit a project.update so clients that track the project as an empty
       // project (no workspaces yet) receive the resolved name immediately.
-      await this.emitProjectUpdate({ kind: "upsert", project: updated });
+      // Another write may have landed while the mutation listeners ran.
+      const current = await this.projectRegistry.get(projectId);
+      if (current) await this.emitProjectUpdate({ kind: "upsert", project: current });
 
       // Re-emit descriptors for every workspace under this project so the new
       // resolved name lands in the UI immediately.
       const workspaces = await this.workspaceRegistry.listActive();
       const affectedWorkspaceIds = workspaces
-        .filter((workspace) => workspace.projectId === existing.projectId)
+        .filter((workspace) => workspace.projectId === projectId)
         .map((workspace) => workspace.workspaceId);
       if (affectedWorkspaceIds.length > 0) {
         await this.workspaceUpdates.emitForWorkspaceIds(affectedWorkspaceIds);
@@ -5296,7 +5297,7 @@ export class Session {
   ): Promise<void> {
     const { projectId, requestId } = request;
     try {
-      const updated = await this.projectIconStore.setCustomIcon({
+      await this.projectIconStore.setCustomIcon({
         projectId,
         source: request.source,
         projects: this.projectRegistry,
@@ -5306,7 +5307,9 @@ export class Session {
         type: "project.icon.set.response",
         payload: { requestId, projectId, accepted: true, error: null },
       });
-      await this.emitProjectUpdate({ kind: "upsert", project: updated });
+      // Another write may have landed while the mutation listeners ran.
+      const current = await this.projectRegistry.get(projectId);
+      if (current) await this.emitProjectUpdate({ kind: "upsert", project: current });
 
       const affectedWorkspaceIds = (await this.workspaceRegistry.listActive())
         .filter((workspace) => workspace.projectId === projectId)
@@ -5324,6 +5327,60 @@ export class Session {
           error: getErrorMessageOr(error, "Failed to update project icon"),
         },
       });
+    }
+  }
+
+  private async handleProjectWorkspaceOrderSetRequest(
+    request: Extract<SessionInboundMessage, { type: "project.workspace_order.set.request" }>,
+  ): Promise<void> {
+    const { projectId, requestId } = request;
+    const logContext = { projectId, requestId, workspaceCount: request.workspaceIds.length };
+    this.sessionLogger.info(logContext, "session: project.workspace_order.set.request");
+    const emitResponse = (
+      accepted: boolean,
+      workspaceOrder: string[] | null,
+      error: string | null,
+    ) => {
+      this.emit({
+        type: "project.workspace_order.set.response",
+        payload: { requestId, projectId, accepted, workspaceOrder, error },
+      });
+    };
+
+    try {
+      // Archived and background workspaces keep their place for when they show again.
+      const projectWorkspaceIds = new Set(
+        await this.workspaceRegistry.listWorkspaceIdsByFilter({ projectIds: [projectId] }),
+      );
+      const workspaceOrder = [...new Set(request.workspaceIds)].filter((workspaceId) =>
+        projectWorkspaceIds.has(workspaceId),
+      );
+      // WorkspaceReconciliationService publishes the project.update for this write.
+      const updated = await this.projectRegistry.update(projectId, (existing) => ({
+        ...existing,
+        workspaceOrder,
+        updatedAt: new Date().toISOString(),
+      }));
+      if (!updated) {
+        emitResponse(false, null, "Project not found");
+        return;
+      }
+      emitResponse(true, workspaceOrder, null);
+    } catch (error) {
+      this.sessionLogger.error(
+        { ...logContext, err: error },
+        "session: project.workspace_order.set.request error",
+      );
+      this.emit({
+        type: "activity_log",
+        payload: {
+          id: uuidv4(),
+          timestamp: new Date(),
+          type: "error",
+          content: `Failed to save workspace order: ${getErrorMessage(error)}`,
+        },
+      });
+      emitResponse(false, null, getErrorMessageOr(error, "Failed to save workspace order"));
     }
   }
 
@@ -7850,6 +7907,7 @@ export class Session {
       projectIconRevision: icon.revision,
       projectRootPath: project.rootPath,
       projectKind: project.kind,
+      ...(project.workspaceOrder ? { workspaceOrder: project.workspaceOrder } : {}),
     };
   }
 

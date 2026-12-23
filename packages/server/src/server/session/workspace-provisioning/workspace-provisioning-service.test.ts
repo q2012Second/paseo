@@ -864,6 +864,93 @@ test("findOrCreateProjectForDirectory keeps nested selected roots independent", 
   expect(await projectRegistry.list()).toHaveLength(2);
 });
 
+describe("a project that changes while its Git state is read", () => {
+  let cwd: string;
+  let workspace: PersistedWorkspaceRecord;
+
+  beforeEach(async () => {
+    cwd = path.join(tmpDir, "becomes-git");
+    mkdirSync(cwd);
+    workspace = await provisioning.createWorkspaceForDirectory(cwd);
+    gitRoots.add(cwd);
+  });
+
+  function provisioningThatReadsGitAfter(change: () => Promise<unknown>) {
+    const git = gitService();
+    return createWorkspaceProvisioningService({
+      unarchiveWorkspaceAgents: async () => {},
+      workspaceRegistry,
+      projectRegistry,
+      workspaceGitService: {
+        ...git,
+        getCheckout: async (directory) => {
+          await change();
+          return git.getCheckout(directory);
+        },
+      },
+      isDirectory,
+      logger,
+    });
+  }
+
+  const saveOrder = () =>
+    projectRegistry.update(workspace.projectId, (current) => ({
+      ...current,
+      workspaceOrder: ["ws-2", "ws-1"],
+    }));
+  const removeProject = () => projectRegistry.remove(workspace.projectId);
+
+  const createWorktreeWorkspace = (service: WorkspaceProvisioningService) =>
+    service.createWorkspaceForWorktree({
+      projectId: workspace.projectId,
+      sourceCwd: cwd,
+      repoRoot: cwd,
+      cwd: path.join(tmpDir, "worktree"),
+      worktreeRoot: path.join(tmpDir, "worktree"),
+      branch: "feature",
+      baseBranch: "main",
+      title: null,
+    });
+  const restoreWorkspace = async (service: WorkspaceProvisioningService) => {
+    await workspaceRegistry.archive(workspace.workspaceId, ARCHIVED_AT);
+    const archived = await workspaceRegistry.get(workspace.workspaceId);
+    return service.ensureWorkspaceRecordUnarchived(archived!);
+  };
+
+  test("a new worktree keeps the saved workspace order", async () => {
+    await createWorktreeWorkspace(provisioningThatReadsGitAfter(saveOrder));
+
+    expect(await projectRegistry.get(workspace.projectId)).toMatchObject({
+      kind: "git",
+      workspaceOrder: ["ws-2", "ws-1"],
+    });
+  });
+
+  test("a restored workspace keeps the saved workspace order", async () => {
+    await restoreWorkspace(provisioningThatReadsGitAfter(saveOrder));
+
+    expect(await projectRegistry.get(workspace.projectId)).toMatchObject({
+      kind: "git",
+      workspaceOrder: ["ws-2", "ws-1"],
+    });
+  });
+
+  test("a new worktree is refused when the project is removed", async () => {
+    await expect(
+      createWorktreeWorkspace(provisioningThatReadsGitAfter(removeProject)),
+    ).rejects.toMatchObject({ code: "unknown_project" });
+    expect(await projectRegistry.list()).toEqual([]);
+  });
+
+  test("a restore is refused when the project is removed", async () => {
+    await expect(
+      restoreWorkspace(provisioningThatReadsGitAfter(removeProject)),
+    ).rejects.toMatchObject({ code: "unknown_project" });
+    expect(await projectRegistry.list()).toEqual([]);
+    expect((await workspaceRegistry.get(workspace.workspaceId))?.archivedAt).toBe(ARCHIVED_AT);
+  });
+});
+
 test("runInImportWorkspace uses an active requested workspace without creating another", async () => {
   const cwd = path.join(tmpDir, "requested");
   mkdirSync(cwd);

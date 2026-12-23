@@ -429,6 +429,7 @@ const StoredProjectSchema = z.strictObject({
   projectIconRevision: z.string().optional(),
   projectRootPath: z.string(),
   projectKind: z.enum(["git", "non_git", "directory"]),
+  workspaceOrder: z.array(z.string()).optional(),
 });
 
 // A saved chat is trusted only when this version wrote it. Builds before #15002 could save a chat
@@ -503,9 +504,10 @@ const DirectoryCheckpointSchema = z.strictObject({
 // the app received workspaces with no project: the daemon left them out of those responses but
 // still advanced the cursor past them, so catching up from it would never send them. Version 4 was
 // written before asleep agents persisted modes, controls, options, and runtimeInfo (and before the
-// daemon persisted asleep modes and capabilities). Rejecting them revalidates directory contents
-// once without evicting cached rows or timelines.
-const DIRECTORY_CHECKPOINT_VERSION = 5;
+// daemon persisted asleep modes and capabilities). Version 5 could cover projects cached without
+// the workspace order the host sent. Rejecting them revalidates directory contents once without
+// evicting cached rows or timelines.
+const DIRECTORY_CHECKPOINT_VERSION = 6;
 
 const StoredDirectoryCheckpointSchema = z.strictObject({
   version: z.literal(DIRECTORY_CHECKPOINT_VERSION),
@@ -976,6 +978,7 @@ function serializeProject(project: ProjectDescriptor): StoredProject {
     projectIconRevision: project.projectIconRevision,
     projectRootPath: project.projectRootPath,
     projectKind: project.projectKind,
+    workspaceOrder: project.workspaceOrder,
   };
 }
 

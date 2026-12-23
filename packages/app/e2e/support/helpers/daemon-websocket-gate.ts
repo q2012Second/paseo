@@ -69,6 +69,8 @@ export interface ClientRequestRouteHandle {
   heldCount(): number;
   /** Releases held requests onto the server and returns their non-null request IDs. */
   release(): string[];
+  /** Answers held requests with a host error; the host never sees them. */
+  refuse(error: string): void;
   /** Stops matching new requests on this route. */
   remove(): void;
   /** Resolves once at least one held request (optionally carrying a `requestId`) is buffered. */
@@ -590,7 +592,6 @@ export async function installDaemonWebSocketGate(
   };
   type InternalClientRequestRouteHandle = ClientRequestRouteHandle & {
     heldCount(): number;
-    refuse(error: string): void;
   };
   const addClientRequestRoute = (
     decide: (request: ClientRequest) => InternalClientRequestRouteDecision | null,

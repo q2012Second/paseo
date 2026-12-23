@@ -4,6 +4,7 @@ import { addJsonAndDaemonHostOptions } from "../../utils/command-options.js";
 import { runCreateCommand } from "./create.js";
 import { runDeleteCommand } from "./delete.js";
 import { runLsCommand } from "./ls.js";
+import { runOrderCommand } from "./order.js";
 import { runRenameCommand } from "./rename.js";
 
 export function createProjectCommand(): Command {
@@ -29,6 +30,14 @@ export function createProjectCommand(): Command {
       .option("--reset", "Clear the custom name and use the directory name")
       .allowExcessArguments(false),
   ).action(withOutput(runRenameCommand));
+
+  addJsonAndDaemonHostOptions(
+    project
+      .command("order")
+      .description("List a project's workspaces in sidebar order, or put the given ones first")
+      .argument("<project-id>", "Project id")
+      .argument("[workspace-ids...]", "Workspace ids, first to last"),
+  ).action(withOutput(runOrderCommand));
 
   addJsonAndDaemonHostOptions(
     project

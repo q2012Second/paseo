@@ -409,6 +409,15 @@ type InboundChecker<T extends SessionInboundMessage["type"]> =
 const loc = (msg: TypedLocationTarget, ctx: SessionScopeResolver) =>
   checkTypedLocation(msg, ctx, false);
 
+/** For a request that changes every workspace of a project, not only those in scope. */
+const checkWholeProject = async (msg: { projectId: string }, ctx: SessionScopeResolver) => {
+  if (!ctx.allowsProjectId(msg.projectId)) {
+    return deny(`Project ${msg.projectId} is outside session scope`);
+  }
+  const workspaceIds = await ctx.listActiveWorkspaceIdsForProject(msg.projectId);
+  return checkAllIds(workspaceIds, (id) => ctx.allowsWorkspaceId(id), "Workspace");
+};
+
 const checkAgentCreate = (
   msg: InboundOf<"create_agent_request"> | InboundOf<"agent.create.request">,
   ctx: SessionScopeResolver,
@@ -673,13 +682,8 @@ export const INBOUND_SCOPE_CHECKERS: {
   "project.icon.set.request": loc,
   "project.list.request": "unrestricted",
   "project.suggestions.request": "unrestricted",
-  "project.remove.request": async (msg, ctx) => {
-    if (!ctx.allowsProjectId(msg.projectId)) {
-      return deny(`Project ${msg.projectId} is outside session scope`);
-    }
-    const workspaceIds = await ctx.listActiveWorkspaceIdsForProject(msg.projectId);
-    return checkAllIds(workspaceIds, (id) => ctx.allowsWorkspaceId(id), "Workspace");
-  },
+  "project.remove.request": checkWholeProject,
+  "project.workspace_order.set.request": checkWholeProject,
   "project.rename.request": loc,
   project_icon_request: loc,
   "provider.installation.inspect.request": "unrestricted",
@@ -866,6 +870,33 @@ const filterAgentList = <
     ),
   },
 });
+
+/** The saved order names every workspace of the project, also those outside the scope. */
+const withVisibleOrder = <T extends { workspaceOrder?: string[] }>(
+  project: T,
+  ctx: SessionScopeResolver,
+): T =>
+  project.workspaceOrder
+    ? {
+        ...project,
+        workspaceOrder: project.workspaceOrder.filter((id) => ctx.allowsWorkspaceId(id)),
+      }
+    : project;
+
+const filterNewProject = <
+  T extends
+    | OutboundOf<"project.add.response">
+    | OutboundOf<"project.create_directory.response">
+    | OutboundOf<"project.github.clone.response">,
+>(
+  msg: T,
+  ctx: SessionScopeResolver,
+): T => {
+  const { project } = msg.payload;
+  return project
+    ? { ...msg, payload: { ...msg.payload, project: withVisibleOrder(project, ctx) } }
+    : msg;
+};
 
 /**
  * A plugin notification belongs to what it opens. One that opens neither an agent nor a workspace is
@@ -1070,9 +1101,11 @@ const OUTBOUND_FILTERS: {
           cwd: workspace.workspaceDirectory,
         }),
       ),
-      emptyProjects: msg.payload.emptyProjects.filter((project) =>
-        ctx.allowsProject({ id: project.projectId, path: project.projectRootPath }),
-      ),
+      emptyProjects: msg.payload.emptyProjects
+        .filter((project) =>
+          ctx.allowsProject({ id: project.projectId, path: project.projectRootPath }),
+        )
+        .map((project) => withVisibleOrder(project, ctx)),
     },
   }),
   "file.upload.response": "unrestricted",
@@ -1176,22 +1209,25 @@ const OUTBOUND_FILTERS: {
   "plugin.source.update.preview.response": "unrestricted",
   "plugin.source.update.response": "unrestricted",
   pong: "unrestricted",
-  "project.add.response": "unrestricted",
-  "project.create_directory.response": "unrestricted",
-  "project.github.clone.response": "unrestricted",
+  "project.add.response": filterNewProject,
+  "project.create_directory.response": filterNewProject,
+  "project.github.clone.response": filterNewProject,
   "project.icon.get.response": "unrestricted",
   "project.icon.set.response": "unrestricted",
   "project.list.response": (msg, ctx) => ({
     ...msg,
     payload: {
       ...msg.payload,
-      projects: msg.payload.projects.filter((project) =>
-        ctx.allowsProject({ id: project.projectId, path: project.projectRootPath }),
-      ),
+      projects: msg.payload.projects
+        .filter((project) =>
+          ctx.allowsProject({ id: project.projectId, path: project.projectRootPath }),
+        )
+        .map((project) => withVisibleOrder(project, ctx)),
     },
   }),
   "project.remove.response": "unrestricted",
   "project.rename.response": "unrestricted",
+  "project.workspace_order.set.response": "unrestricted",
   "project.suggestions.response": (msg, ctx) => ({
     ...msg,
     payload: {
@@ -1202,14 +1238,12 @@ const OUTBOUND_FILTERS: {
     },
   }),
   "project.update": (msg, ctx) => {
-    const allowed =
-      msg.payload.kind === "upsert"
-        ? ctx.allowsProject({
-            id: msg.payload.project.projectId,
-            path: msg.payload.project.projectRootPath,
-          })
-        : ctx.allowsProjectId(msg.payload.projectId);
-    return allowed ? msg : null;
+    const { payload } = msg;
+    if (payload.kind !== "upsert") return ctx.allowsProjectId(payload.projectId) ? msg : null;
+    const { project } = payload;
+    return ctx.allowsProject({ id: project.projectId, path: project.projectRootPath })
+      ? { ...msg, payload: { ...payload, project: withVisibleOrder(project, ctx) } }
+      : null;
   },
   project_icon_response: "unrestricted",
   "provider.controls.list.response": "unrestricted",
@@ -1336,15 +1370,18 @@ const OUTBOUND_FILTERS: {
     ctx.allowsWorkspaceId(msg.payload.workspaceId) ? msg : null,
   workspace_setup_status_response: "unrestricted",
   workspace_update: (msg, ctx) => {
-    const allowed =
-      msg.payload.kind === "upsert"
-        ? ctx.allowsWorkspace({
-            id: msg.payload.workspace.id,
-            projectId: msg.payload.workspace.projectId,
-            cwd: msg.payload.workspace.workspaceDirectory,
-          })
-        : ctx.allowsWorkspaceId(msg.payload.id);
-    return allowed ? msg : null;
+    const { payload } = msg;
+    if (payload.kind === "upsert") {
+      const { id, projectId, workspaceDirectory } = payload.workspace;
+      return ctx.allowsWorkspace({ id, projectId, cwd: workspaceDirectory }) ? msg : null;
+    }
+    if (!ctx.allowsWorkspaceId(payload.id)) return null;
+    return payload.emptyProject
+      ? {
+          ...msg,
+          payload: { ...payload, emptyProject: withVisibleOrder(payload.emptyProject, ctx) },
+        }
+      : msg;
   },
   write_project_config_response: "unrestricted",
 };

@@ -374,6 +374,14 @@ function createPaseoWorktreeForTest(options: {
       options.events?.push(`project:${record.projectId}`);
       projects.set(record.projectId, record);
     },
+    update: async (projectId, updater) => {
+      const project = projects.get(projectId);
+      if (!project) return null;
+      const updated = updater(project);
+      options.events?.push(`project:${projectId}`);
+      projects.set(projectId, updated);
+      return updated;
+    },
     archive: async (projectId, archivedAt) => {
       const project = projects.get(projectId);
       if (project) projects.set(projectId, { ...project, archivedAt });

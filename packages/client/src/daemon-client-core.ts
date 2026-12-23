@@ -4773,6 +4773,23 @@ export class DaemonClientCore {
     if (!payload.accepted) throw new Error(payload.error ?? "setProjectIcon rejected");
   }
 
+  /** Replaces the project's manual workspace order. Resolves to the order the host stored. */
+  async setProjectWorkspaceOrder(
+    projectId: string,
+    workspaceIds: string[],
+    requestId?: string,
+  ): Promise<string[]> {
+    const payload =
+      await this.sendNamespacedCorrelatedSessionRequest<"project.workspace_order.set.response">({
+        requestId,
+        message: { type: "project.workspace_order.set.request", projectId, workspaceIds },
+      });
+    if (!payload.accepted || !payload.workspaceOrder) {
+      throw new Error(payload.error ?? "setProjectWorkspaceOrder rejected");
+    }
+    return payload.workspaceOrder;
+  }
+
   async removeProject(
     projectId: string,
     optionsOrRequestId?: string | RemoveProjectOptions,

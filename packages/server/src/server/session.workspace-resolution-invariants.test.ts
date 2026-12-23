@@ -155,6 +155,13 @@ function createHarness(input: {
       upsert: async (record: PersistedProjectRecord) => {
         projects.set(record.projectId, record);
       },
+      update: async (projectId, updater) => {
+        const project = projects.get(projectId);
+        if (!project) return null;
+        const updated = updater(project);
+        projects.set(projectId, updated);
+        return updated;
+      },
       archive: async (id: string, archivedAt: string) => {
         const p = projects.get(id);
         if (p) projects.set(id, { ...p, archivedAt });

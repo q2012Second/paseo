@@ -6145,6 +6145,58 @@ test("sends force on project.remove.request and throws ProjectRemoveBlockedError
   await expect(forcedPromise).resolves.toEqual({ removedWorkspaceIds: ["ws-dirty"] });
 });
 
+test("setProjectWorkspaceOrder resolves to the order the host stored and rejects a refusal", async () => {
+  const mock = createMockTransport();
+  const client = new DaemonClient({
+    url: "ws://test",
+    clientId: "clsk_unit_test",
+    logger: createMockLogger(),
+    reconnect: { enabled: false },
+    transportFactory: () => mock.transport,
+  });
+  clients.push(client);
+
+  const connectPromise = client.connect();
+  mock.triggerOpen();
+  await connectPromise;
+
+  const stored = client.setProjectWorkspaceOrder("prj_1", ["ws-b", "ws-gone", "ws-a"], "req-order");
+  expect(parseSentFrame(mock.sent[0])).toEqual({
+    type: "project.workspace_order.set.request",
+    requestId: "req-order",
+    projectId: "prj_1",
+    workspaceIds: ["ws-b", "ws-gone", "ws-a"],
+  });
+  mock.triggerMessage(
+    wrapSessionMessage({
+      type: "project.workspace_order.set.response",
+      payload: {
+        requestId: "req-order",
+        projectId: "prj_1",
+        accepted: true,
+        workspaceOrder: ["ws-b", "ws-a"],
+        error: null,
+      },
+    }),
+  );
+  await expect(stored).resolves.toEqual(["ws-b", "ws-a"]);
+
+  const refused = client.setProjectWorkspaceOrder("prj_gone", ["ws-a"], "req-refused");
+  mock.triggerMessage(
+    wrapSessionMessage({
+      type: "project.workspace_order.set.response",
+      payload: {
+        requestId: "req-refused",
+        projectId: "prj_gone",
+        accepted: false,
+        workspaceOrder: null,
+        error: "Project not found",
+      },
+    }),
+  );
+  await expect(refused).rejects.toThrow("Project not found");
+});
+
 test("sends worktree base-ref fields in create_paseo_worktree_request", async () => {
   const logger = createMockLogger();
   const mock = createMockTransport();

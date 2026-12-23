@@ -333,6 +333,15 @@ export function createWorkspaceProvisioningService(deps: {
     });
   }
 
+  async function updateProject(
+    projectId: string,
+    updater: (record: PersistedProjectRecord) => PersistedProjectRecord,
+  ): Promise<PersistedProjectRecord> {
+    const updated = await projectRegistry.update(projectId, updater);
+    if (!updated) throw new WorkspaceProvisioningError("unknown_project", projectId);
+    return updated;
+  }
+
   async function requireActiveProject(projectId: string): Promise<PersistedProjectRecord> {
     const project = await projectRegistry.get(projectId);
     if (!project) throw new WorkspaceProvisioningError("unknown_project", projectId);
@@ -848,13 +857,13 @@ export function createWorkspaceProvisioningService(deps: {
         serverId,
       });
       if (project.archivedAt || project.kind !== kind || project.projectKey !== projectKey) {
-        await projectRegistry.upsert({
-          ...project,
+        await updateProject(project.projectId, (current) => ({
+          ...current,
           kind,
           projectKey,
           archivedAt: null,
           updatedAt: timestamp,
-        });
+        }));
       }
     }
     return commitUnarchivedWorkspaceAndAgents({ workspace, next, archivedAt });
@@ -896,14 +905,12 @@ export function createWorkspaceProvisioningService(deps: {
       serverId,
     });
     if (project.kind === kind && project.projectKey === projectKey) return project;
-    const refreshed = {
-      ...project,
+    return updateProject(project.projectId, (current) => ({
+      ...current,
       kind,
       projectKey,
       updatedAt: new Date().toISOString(),
-    };
-    await projectRegistry.upsert(refreshed);
-    return refreshed;
+    }));
   }
 
   return {

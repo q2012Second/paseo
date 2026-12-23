@@ -20,6 +20,7 @@ export interface SeedWorkspaceDescriptor {
 interface SeedProjectDescriptor {
   projectId: string;
   projectKey?: string;
+  workspaceOrder?: string[];
 }
 
 /**
@@ -55,6 +56,7 @@ export interface SeedDaemonClient {
   }>;
   removeProject(projectId: string): Promise<{ removedWorkspaceIds: string[] }>;
   renameProject(projectId: string, customName: string | null): Promise<void>;
+  setProjectWorkspaceOrder(projectId: string, workspaceIds: string[]): Promise<string[]>;
   fetchWorkspaces(options?: { filter?: { projectId?: string } }): Promise<{
     entries: SeedWorkspaceDescriptor[];
   }>;

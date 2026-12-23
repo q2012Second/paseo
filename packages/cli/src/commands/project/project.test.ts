@@ -8,6 +8,7 @@ import { resolveProjectPath, runCreateCommand } from "./create.js";
 import { formatProjectRemoveBlockedMessage, runDeleteCommand } from "./delete.js";
 import { createProjectCommand } from "./index.js";
 import { runLsCommand } from "./ls.js";
+import { runOrderCommand } from "./order.js";
 import { resolveProjectName, runRenameCommand } from "./rename.js";
 
 const project = {
@@ -18,11 +19,50 @@ const project = {
   projectKind: "git" as const,
 };
 const addProject = vi.fn(async () => ({ project, error: null }));
-const listProjects = vi.fn(async () => ({ projects: [project] }));
+const listProjects = vi.fn(
+  async (): Promise<{ projects: Array<typeof project & { workspaceOrder?: string[] }> }> => ({
+    projects: [project],
+  }),
+);
 const renameProject = vi.fn(async (_projectId: string, name: string | null) => ({
   customName: name,
 }));
 const removeProject = vi.fn(async () => ({ removedWorkspaceIds: ["workspace-1"] }));
+function workspace(id: string, createdAt: string, background = false) {
+  return {
+    id,
+    projectId: "project-1",
+    projectDisplayName: "Paseo",
+    name: `Chat ${id}`,
+    workspaceKind: "directory",
+    workspaceDirectory: "/tmp/paseo",
+    status: "done",
+    createdAt,
+    background,
+  };
+}
+
+const workspacePages = [
+  [
+    workspace("oldest", "2026-01-01T00:00:00.000Z"),
+    workspace("newest", "2026-01-04T00:00:00.000Z"),
+  ],
+  [
+    workspace("middle", "2026-01-02T00:00:00.000Z"),
+    workspace("background", "2026-01-03T00:00:00.000Z", true),
+  ],
+];
+const fetchWorkspaces = vi.fn(async (options: { page: { cursor?: string } }) =>
+  options.page.cursor
+    ? { entries: workspacePages[1], pageInfo: { nextCursor: null } }
+    : { entries: workspacePages[0], pageInfo: { nextCursor: "page-2" } },
+);
+const setProjectWorkspaceOrder = vi.fn(
+  async (_projectId: string, workspaceIds: string[]) => workspaceIds,
+);
+const getLastServerInfoMessage = vi.fn(() => ({
+  features: { projectWorkspaceOrder: true },
+}));
 const close = vi.fn(async () => undefined);
 
 vi.mock("../../utils/client.js", () => ({
@@ -32,6 +72,9 @@ vi.mock("../../utils/client.js", () => ({
     listProjects,
     renameProject,
     removeProject,
+    fetchWorkspaces,
+    setProjectWorkspaceOrder,
+    getLastServerInfoMessage,
     close,
   })),
 }));
@@ -46,8 +89,94 @@ describe("project commands", () => {
       "create",
       "ls",
       "rename",
+      "order",
       "delete",
     ]);
+  });
+
+  describe("order", () => {
+    const options = { daemonTarget: { kind: "instance" as const, home: "/tmp/project-test" } };
+    const order = async (workspaceIds: string[]) =>
+      (await runOrderCommand("project-1", workspaceIds, options, {} as never)).data.map(
+        (row) => row.workspaceId,
+      );
+
+    it("lists every workspace in display order, new ones first", async () => {
+      listProjects.mockResolvedValueOnce({
+        projects: [{ ...project, workspaceOrder: ["oldest", "archived", "background"] }],
+      });
+
+      expect(await order([])).toEqual(["newest", "middle", "oldest", "background"]);
+      expect(fetchWorkspaces).toHaveBeenCalledWith(
+        expect.objectContaining({ filter: { projectId: "project-1", includeBackground: true } }),
+      );
+      expect(setProjectWorkspaceOrder).not.toHaveBeenCalled();
+      expect(close).toHaveBeenCalled();
+    });
+
+    it("stores a full order and lists it", async () => {
+      const full = ["middle", "background", "oldest", "newest"];
+
+      expect(await order(full)).toEqual(full);
+      expect(setProjectWorkspaceOrder).toHaveBeenCalledWith("project-1", full);
+    });
+
+    it("lists the order the host stored, not the one it was sent", async () => {
+      const stored = ["newest", "oldest", "background", "middle"];
+      setProjectWorkspaceOrder.mockResolvedValueOnce(stored);
+
+      expect(await order(["middle", "background", "oldest", "newest"])).toEqual(stored);
+    });
+
+    it("sends a workspace that is named twice only once", async () => {
+      await order(["oldest", "oldest"]);
+
+      expect(setProjectWorkspaceOrder).toHaveBeenCalledWith("project-1", [
+        "oldest",
+        "newest",
+        "background",
+        "middle",
+      ]);
+    });
+
+    it("puts the given workspaces first and keeps the others, archived ones included", async () => {
+      listProjects.mockResolvedValueOnce({
+        projects: [{ ...project, workspaceOrder: ["background", "archived", "oldest"] }],
+      });
+
+      expect(await order(["oldest"])).toEqual(["oldest", "newest", "middle", "background"]);
+      expect(setProjectWorkspaceOrder).toHaveBeenCalledWith("project-1", [
+        "oldest",
+        "newest",
+        "middle",
+        "background",
+        "archived",
+      ]);
+    });
+
+    it("writes nothing when a workspace is not in the project", async () => {
+      await expect(order(["oldest", "foreign"])).rejects.toMatchObject({
+        code: "WORKSPACE_NOT_FOUND",
+        message: "No active workspace in project project-1: foreign",
+      });
+      expect(setProjectWorkspaceOrder).not.toHaveBeenCalled();
+    });
+
+    it("rejects an unknown project", async () => {
+      await expect(runOrderCommand("project-2", [], options, {} as never)).rejects.toMatchObject({
+        code: "PROJECT_NOT_FOUND",
+      });
+    });
+
+    it("asks to update a host that cannot store an order", async () => {
+      getLastServerInfoMessage.mockReturnValueOnce({ features: {} } as never);
+
+      await expect(order(["oldest"])).rejects.toMatchObject({
+        code: "DAEMON_UPDATE_REQUIRED",
+        message: expect.stringContaining("Update the host"),
+      });
+      expect(setProjectWorkspaceOrder).not.toHaveBeenCalled();
+    });
   });
 
   it("creates a project from an absolute directory path", async () => {

@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { useSidebarCollapsedSectionsStore } from "@/stores/sidebar-collapsed-sections-store";
 import { useSidebarOrderStore } from "@/stores/sidebar-order-store";
-import { persistRowReorder, persistSectionReorder, toggleSidebarFold } from "./actions";
+import { persistPinReorder, persistSectionReorder, toggleSidebarFold } from "./actions";
 
 describe("sidebar workspaces actions", () => {
   beforeEach(() => {
@@ -25,46 +25,16 @@ describe("sidebar workspaces actions", () => {
 
     // Dropping visible pins in the same relative order must not write.
     const untouched = useSidebarOrderStore.getState().pinnedWorkspaceOrder;
-    expect(persistRowReorder({ kind: "pins" }, ["s1:a", "s1:b"])).toBe(false);
+    expect(persistPinReorder(["s1:a", "s1:b"])).toBe(false);
     expect(useSidebarOrderStore.getState().pinnedWorkspaceOrder).toBe(untouched);
 
     // Reordering visible pins preserves the hidden remainder after the visible prefix.
-    expect(persistRowReorder({ kind: "pins" }, ["s1:b", "s1:a"])).toBe(true);
+    expect(persistPinReorder(["s1:b", "s1:a"])).toBe(true);
     expect(useSidebarOrderStore.getState().pinnedWorkspaceOrder).toEqual([
       "s1:b",
       "s1:a",
       "s1:hidden",
       "s1:c",
-    ]);
-  });
-
-  it("persists manual workspace reorders per project viewKey while preserving hidden remainders", () => {
-    useSidebarOrderStore.setState({
-      workspaceOrderByProject: {
-        "proj:alpha": ["s1:w1", "s1:hidden", "s1:w2", "s1:w3"],
-        "proj:beta": ["s1:b1", "s1:b2"],
-      },
-    });
-
-    const untouched = useSidebarOrderStore.getState().workspaceOrderByProject["proj:alpha"];
-    expect(
-      persistRowReorder({ kind: "workspaces", viewKey: "proj:alpha" }, ["s1:w1", "s1:w2"]),
-    ).toBe(false);
-    expect(useSidebarOrderStore.getState().workspaceOrderByProject["proj:alpha"]).toBe(untouched);
-
-    expect(
-      persistRowReorder({ kind: "workspaces", viewKey: "proj:alpha" }, ["s1:w2", "s1:w1"]),
-    ).toBe(true);
-    expect(useSidebarOrderStore.getState().workspaceOrderByProject["proj:alpha"]).toEqual([
-      "s1:w2",
-      "s1:w1",
-      "s1:hidden",
-      "s1:w3",
-    ]);
-    // Sibling project order is untouched.
-    expect(useSidebarOrderStore.getState().workspaceOrderByProject["proj:beta"]).toEqual([
-      "s1:b1",
-      "s1:b2",
     ]);
   });
 

@@ -8,8 +8,9 @@ import {
 } from "@/components/sidebar/sidebar-list-scroll";
 import { SidebarToastStage } from "@/components/sidebar/sidebar-toast-region";
 import { useSidebarWorkspacePinController } from "@/hooks/use-sidebar-workspace-pin";
+import { useSidebarWorkspaceReorder } from "@/hooks/use-sidebar-workspace-reorder";
 import { registerSidebarVisibleWorkspaceKeysReader } from "@/sidebar-selection";
-import { persistRowReorder, persistSectionReorder, toggleSidebarFold } from "./actions";
+import { persistPinReorder, persistSectionReorder, toggleSidebarFold } from "./actions";
 import { useSidebarModelStores, useSidebarVisualSnapshot } from "./model-provider";
 import { collectVisibleKeys } from "./projection";
 import { SidebarSectionView, type SidebarSectionCallbacks } from "./sidebar-section";
@@ -43,6 +44,7 @@ export function SidebarWorkspaceList({
   const { toasts: toastsEnd } = useSidebarListBottomInsets();
   const toastAreaStyle = useMemo(() => [styles.toastArea, { bottom: toastsEnd }], [toastsEnd]);
   const onToggleWorkspacePin = useSidebarWorkspacePinController();
+  const reorderWorkspaces = useSidebarWorkspaceReorder();
 
   // Supply committed visible keys directly from the external snapshot stores (zero render-time refs).
   useEffect(() => {
@@ -65,9 +67,13 @@ export function SidebarWorkspaceList({
     [stores],
   );
 
-  const onReorderRows = useCallback((order: RowOrder, reorderedVisibleKeys: string[]) => {
-    persistRowReorder(order, reorderedVisibleKeys);
-  }, []);
+  const onReorderRows = useCallback(
+    (order: RowOrder, reorderedVisibleKeys: string[]) => {
+      if (order.kind === "pins") persistPinReorder(reorderedVisibleKeys);
+      else reorderWorkspaces(order.viewKey, reorderedVisibleKeys);
+    },
+    [reorderWorkspaces],
+  );
 
   const onReorderSections = useCallback((order: SectionOrder, reorderedVisibleKeys: string[]) => {
     persistSectionReorder(order, reorderedVisibleKeys);

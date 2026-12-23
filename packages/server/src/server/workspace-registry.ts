@@ -47,6 +47,8 @@ const PersistedProjectRecordSchema = z.object({
     .nullable()
     .optional()
     .transform((value) => value ?? null),
+  // Workspace ids in the user's manual order. Absent until the first drag or `paseo project order`.
+  workspaceOrder: z.array(z.string()).optional(),
   createdAt: z.string(),
   updatedAt: z.string(),
   archivedAt: z.string().nullable(),
@@ -555,14 +557,13 @@ export class FileBackedProjectRegistry
       if (active) {
         if (active.kind === input.kind && active.projectKey === (input.projectKey ?? null))
           return active;
-        const refreshed = {
-          ...active,
+        const refreshed = await this.update(active.projectId, (current) => ({
+          ...current,
           kind: input.kind,
           projectKey: input.projectKey ?? null,
           updatedAt: input.timestamp,
-        };
-        await this.upsert(refreshed);
-        return refreshed;
+        }));
+        if (refreshed) return refreshed;
       }
 
       for (;;) {
@@ -640,6 +641,7 @@ export function createPersistedProjectRecord(input: {
   customName?: string | null;
   projectKey?: string | null;
   customIconRevision?: string | null;
+  workspaceOrder?: string[];
   createdAt: string;
   updatedAt: string;
   archivedAt?: string | null;

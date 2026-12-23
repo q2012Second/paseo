@@ -273,7 +273,7 @@ paseo workspace archive ws_123
 
 :::
 
-:::entry[`paseo project <create|ls|rename|delete>` — 管理项目 {#paseo-project}]
+:::entry[`paseo project <create|ls|rename|order|delete>` — 管理项目 {#paseo-project}]
 在选定 daemon 上注册和管理项目根目录。
 
 | 子命令                                     | 参数与行为                                                                                                                                                             |
@@ -281,12 +281,14 @@ paseo workspace archive ws_123
 | `paseo project create [path]`              | 将目录注册为项目。默认为当前目录（配合 `--host` 时请提供目标 daemon 本机可访问的路径）。                                                                               |
 | `paseo project ls`                         | 列出 daemon 已知的所有项目。                                                                                                                                           |
 | `paseo project rename <project-id> [name]` | 设置自定义项目显示名称，或传入 `--reset` 恢复为目录名。                                                                                                                |
+| `paseo project order <project-id> [workspace-ids...]` | 按侧边栏“手动”排序的顺序列出项目的工作区。传入工作区 ID 时，它们会按给出的顺序移到最前面，其余工作区保持当前顺序排在后面。连接到该主机的每台设备都会显示新顺序。如果某个工作区不属于该项目，命令会失败，并且不做任何更改。较旧的主机会提示你先更新主机。 |
 | `paseo project delete <project-id>`        | 归档其活跃工作区、清理 Paseo 托管的 worktree 并移除项目记录，不删除项目目录本身。若工作区存在警告且未传入 `--force`，会以状态码 `1` 和 `PROJECT_REMOVE_BLOCKED` 退出。 |
 
 ```bash
 paseo project create ~/dev/my-app
 paseo project ls
 paseo project rename prj_0123456789abcdef "My app"
+paseo project order prj_0123456789abcdef ws_123 ws_456
 paseo project delete prj_0123456789abcdef --force
 ```
 

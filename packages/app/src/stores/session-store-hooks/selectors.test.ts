@@ -41,7 +41,7 @@ function createWorkspace(
   input: Partial<ProjectWorkspace> & Pick<WorkspaceDescriptor, "id">,
 ): ProjectWorkspace {
   return {
-    createdAt: null,
+    createdAt: input.createdAt ?? null,
     lastUserMessageAt: null,
     id: input.id,
     projectId: input.projectId ?? "project-1",
@@ -730,8 +730,41 @@ describe("workspaces with no project", () => {
     const after = select(state([{ ...owned, name: "renamed" }, scratch]));
 
     expect(after.unownedWorkspaceKeys).toBe(before.unownedWorkspaceKeys);
-    expect(
-      composeWorkspaceStructure({ structure: after, projectOrder: [] }).unownedWorkspaceKeys,
-    ).toBe(after.unownedWorkspaceKeys);
+    for (const workspaceOrderByProject of [undefined, {}]) {
+      expect(
+        composeWorkspaceStructure({ structure: after, projectOrder: [], workspaceOrderByProject })
+          .unownedWorkspaceKeys,
+      ).toBe(after.unownedWorkspaceKeys);
+    }
   });
+});
+
+it("shows the order the host stores in Manual only, also when the device holds none", () => {
+  const workspaces = ["new", "b", "a"].map((id, index) =>
+    createWorkspace({ id, projectId: "p", createdAt: new Date(2026, 0, 3 - index) }),
+  );
+  const project = {
+    ...projectDescriptorFromTestWorkspace(workspaces[0]),
+    workspaceOrder: ["a", "b"],
+  };
+  const structure = selectWorkspaceStructure(
+    {
+      sessions: {
+        [SERVER_ID]: {
+          projects: new Map([["p", project]]),
+          workspaces: new Map(workspaces.map((workspace) => [workspace.id, workspace])),
+        },
+      },
+    },
+    [SERVER_ID],
+    "manual",
+  );
+  const keys = (ids: string[]) => ids.map((id) => `${SERVER_ID}:${id}`);
+  const shown = (workspaceOrderByProject?: Record<string, string[]>) =>
+    composeWorkspaceStructure({ structure, projectOrder: [], workspaceOrderByProject }).projects[0]
+      .workspaceKeys;
+
+  expect(shown({})).toEqual(keys(["new", "a", "b"]));
+  expect(shown({ p: keys(["new", "b", "a"]) })).toEqual(keys(["new", "a", "b"]));
+  expect(shown()).toEqual(keys(["new", "b", "a"]));
 });

@@ -5,6 +5,7 @@ import { createTempDir } from "../../test-utils/temp-dir.js";
 import { createTestLogger } from "../../test-utils/test-logger.js";
 import { intersectSessionScopes, normalizeScopePath, SessionAuthorization } from "./index.js";
 import { TestAgentStorage as AgentStorage } from "../test-utils/agent-storage.js";
+import type { SessionOutboundMessage } from "../messages.js";
 import { runAccessAdmission } from "../plugins/access-policy.js";
 import {
   checkInboundScope,
@@ -46,6 +47,34 @@ describe("SessionScope path normalization and matching", () => {
     expect(authB.allowsPath(path.join(link, "secret.txt"))).toBe(true);
     expect(auth.allowsPath(path.join(dirA, "sub"))).toBe(true);
     expect(normalizeScopePath("/")).toBe(expectedNormalized(path.parse(path.resolve("/")).root));
+  });
+});
+
+describe("project.workspace_order.set.request", () => {
+  test.each([
+    { workspaceIds: ["wsA", "wsA2"], allowed: true },
+    { workspaceIds: ["wsA"], allowed: false },
+  ])("with access to $workspaceIds: allowed is $allowed", async ({ workspaceIds, allowed }) => {
+    const resolver = makeTestResolver(
+      new SessionAuthorization(["workspace.manage"], { workspaceIds }),
+      {
+        listProjects: async () => [{ id: "p", path: "/srv" }],
+        listWorkspaces: async () =>
+          ["wsA", "wsA2"].map((id) => ({ id, projectId: "p", cwd: `/srv/${id}` })),
+        listActiveWorkspaceIdsForProject: async () => ["wsA", "wsA2"],
+      },
+    );
+    await resolver.refresh();
+    const result = await checkInboundScope(
+      {
+        type: "project.workspace_order.set.request",
+        requestId: "r-order",
+        projectId: "p",
+        workspaceIds: ["wsA"],
+      },
+      resolver,
+    );
+    expect(result.allowed).toBe(allowed);
   });
 });
 
@@ -221,6 +250,50 @@ function makeTestResolver(
     ...overrides,
   });
 }
+
+describe("the saved workspace order of a project", () => {
+  const requestId = "r-project";
+  const messagesWith = (workspaceOrder: string[]): SessionOutboundMessage[] => {
+    const project = {
+      projectId: "p",
+      projectDisplayName: "Project",
+      projectRootPath: "/srv",
+      projectKind: "git" as const,
+      workspaceOrder,
+    };
+    const pageInfo = { nextCursor: null, prevCursor: null, hasMore: false };
+    return [
+      {
+        type: "fetch_workspaces_response",
+        payload: { requestId, entries: [], emptyProjects: [project], pageInfo },
+      },
+      { type: "project.list.response", payload: { requestId, projects: [project] } },
+      { type: "project.update", payload: { kind: "upsert", project } },
+      { type: "project.add.response", payload: { requestId, project, error: null } },
+      { type: "project.create_directory.response", payload: { requestId, project, error: null } },
+      { type: "project.github.clone.response", payload: { requestId, project, error: null } },
+      { type: "workspace_update", payload: { kind: "remove", id: "wsA", emptyProject: project } },
+    ];
+  };
+  const saved = ["wsB", "wsA", "wsArchived"];
+
+  test.each([
+    { grant: "one workspace", scope: { workspaceIds: ["wsA"] }, seen: ["wsA"] },
+    { grant: "the whole project", scope: { projectIds: ["p"] }, seen: saved },
+  ])("names only what a login with $grant may see", async ({ scope, seen }) => {
+    const resolver = makeTestResolver(new SessionAuthorization(["workspace.read"], scope), {
+      listProjects: async () => [{ id: "p", path: "/srv" }],
+      listWorkspaces: async () =>
+        ["wsA", "wsB"].map((id) => ({ id, projectId: "p", cwd: `/srv/${id}` })),
+      peekWorkspaceSync: (id) => ({ id, projectId: "p", cwd: `/srv/${id}` }),
+    });
+    await resolver.refresh();
+
+    expect(messagesWith(saved).map((message) => filterOutboundScope(message, resolver))).toEqual(
+      messagesWith(seen),
+    );
+  });
+});
 
 describe("an unavailable ownership lookup", () => {
   const root = path.resolve("/srv/owned");

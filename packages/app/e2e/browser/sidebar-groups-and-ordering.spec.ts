@@ -1,7 +1,8 @@
 import { randomUUID } from "node:crypto";
 import { readdirSync } from "node:fs";
-import type { Locator, Page } from "@playwright/test";
+import type { Browser, Locator, Page } from "@playwright/test";
 import { buildHostWorkspaceRoute } from "../../src/utils/host-routes";
+import { hideDeveloperToasts } from "../support/developer-ui.mjs";
 import { expect, isolatedHostTest, metroTest, test } from "../support/fixtures";
 import { gotoAppShell } from "../support/helpers/app";
 import { createMockIdleAgent } from "../support/helpers/archive-tab";
@@ -59,6 +60,7 @@ import {
   failArchiveSearch,
   forgetArchivedWorkspaces,
   holdArchivedListAnswers,
+  holdWorkspaceOrderRefusal,
   liveRow,
   openArchivedTabFromSidebarFooter,
   refuseFirstUnarchiveAndHoldSecond,
@@ -489,6 +491,186 @@ async function runSortAndManualOrderJourney(page: Page): Promise<void> {
       });
     },
     () => [() => seed.cleanup()],
+  );
+}
+
+const DEVICE_ORDER_STORAGE_KEY = "sidebar-project-workspace-order";
+
+async function seedManualProject(repoPrefix: string) {
+  const seed = await seedWorkspace({ repoPrefix, title: "Older workspace" });
+  const newer = await seed.client.createWorkspace({
+    source: { kind: "directory", path: seed.repoPath, projectId: seed.projectId },
+    title: "Newer workspace",
+  });
+  if (!newer.workspace) {
+    await seed.cleanup();
+    throw new Error(newer.error ?? "Workspace creation failed");
+  }
+  const olderId = seed.workspaceId;
+  const newerId = newer.workspace.id;
+  const rowSelector = [olderId, newerId]
+    .map((id) => `[data-testid="${workspaceRowTestId(id)}"]`)
+    .join(", ");
+  return {
+    seed,
+    olderId,
+    newerId,
+    rowSelector,
+    expectRows: (page: Page, ids: string[]) =>
+      expectTrackedWorkspaceOrder(page, [olderId, newerId], ids),
+    dragFirstRowAfterSecond: (page: Page, expectedIds: string[]) =>
+      quickDragFirstRowAfterSecond(
+        page,
+        rowSelector,
+        expectedIds.map((id) => workspaceRowTestId(id)),
+      ),
+    expectHostOrder: (ids: string[]) =>
+      expect
+        .poll(async () => {
+          const { projects } = await seed.client.listProjects();
+          return projects.find((project) => project.projectId === seed.projectId)?.workspaceOrder;
+        })
+        .toEqual(ids),
+  };
+}
+
+/** A phone on the same host: its own client id, and no order of its own. */
+async function openPhone(browser: Browser, page: Page) {
+  const context = await browser.newContext({
+    storageState: await page.context().storageState(),
+    viewport: { width: 390, height: 844 },
+    isMobile: true,
+    hasTouch: true,
+  });
+  const phone = await context.newPage();
+  await phone.addInitScript((orderKey) => {
+    localStorage.removeItem("@paseo:client-id-v1");
+    localStorage.removeItem(orderKey);
+  }, DEVICE_ORDER_STORAGE_KEY);
+  await hideDeveloperToasts(phone);
+  await gotoAppShell(phone);
+  await openMobileAgentSidebar(phone);
+  await expectMobileAgentSidebarVisible(phone);
+  return { page: phone, close: () => context.close() };
+}
+
+async function touchDragFirstRowAfterSecond(rows: Locator) {
+  await expect(rows).toHaveCount(2);
+  const source = await visibleBoundingBox(rows.nth(0));
+  const target = await visibleBoundingBox(rows.nth(1));
+  const page = rows.page();
+  const x = source.x + source.width / 2;
+  const startY = source.y + source.height / 2;
+  const endY = target.y + target.height / 2;
+  const input = await page.context().newCDPSession(page);
+  try {
+    await input.send("Input.dispatchTouchEvent", {
+      type: "touchStart",
+      touchPoints: [{ x, y: startY }],
+    });
+    // Movement before dnd-kit lifts the row scrolls the list. It marks the lifted row as pressed.
+    const liftedRow = rows.nth(0).locator("xpath=ancestor::*[@aria-pressed='true']");
+    await expect.poll(() => liftedRow.count(), { intervals: [50] }).toBe(1);
+    for (let move = 1; move <= 8; move += 1) {
+      await input.send("Input.dispatchTouchEvent", {
+        type: "touchMove",
+        touchPoints: [{ x, y: startY + ((endY - startY) * move) / 8 }],
+      });
+    }
+    await input.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+  } finally {
+    await input.detach();
+  }
+}
+
+async function runHostManualOrderJourney(page: Page): Promise<void> {
+  const project = await seedManualProject("sidebar-host-order-");
+  const { seed, olderId, newerId } = project;
+  await withCleanups(
+    async () => {
+      await gotoAppShell(page);
+      await waitForSidebarHydration(page);
+      await selectWorkspaceSort(page, "Manual");
+      await project.expectRows(page, [newerId, olderId]);
+      await project.dragFirstRowAfterSecond(page, [olderId, newerId]);
+      await project.expectHostOrder([olderId, newerId]);
+
+      await test.step("the order survives without the device's copy", async () => {
+        await page.evaluate((key) => localStorage.removeItem(key), DEVICE_ORDER_STORAGE_KEY);
+        await reconnectSidebar(page);
+        await project.expectRows(page, [olderId, newerId]);
+      });
+
+      await test.step("a new workspace leaves the rest in place", async () => {
+        const created = await seed.client.createWorkspace({
+          source: { kind: "directory", path: seed.repoPath, projectId: seed.projectId },
+          title: "Newest workspace",
+        });
+        if (!created.workspace) throw new Error(created.error ?? "Workspace creation failed");
+        const newestId = created.workspace.id;
+        await expectTrackedWorkspaceOrder(
+          page,
+          [olderId, newerId, newestId],
+          [newestId, olderId, newerId],
+        );
+      });
+    },
+    () => [() => seed.cleanup()],
+  );
+}
+
+async function runRefusedManualOrderJourney(page: Page): Promise<void> {
+  const project = await seedManualProject("sidebar-refused-order-");
+  const { seed, olderId, newerId } = project;
+  await withCleanups(
+    async () => {
+      await seed.client.setProjectWorkspaceOrder(seed.projectId, [olderId, newerId]);
+      const refuseSave = await holdWorkspaceOrderRefusal(page, "Test order save failure.");
+      await gotoAppShell(page);
+      await waitForSidebarHydration(page);
+      await selectWorkspaceSort(page, "Manual");
+      await project.expectRows(page, [olderId, newerId]);
+
+      // The rows show the dropped order while the save is still open.
+      await project.dragFirstRowAfterSecond(page, [newerId, olderId]);
+      refuseSave();
+      await expect(
+        page.getByTestId("app-toast-message").filter({ hasText: "Test order save failure." }),
+      ).toBeVisible();
+      await project.expectRows(page, [olderId, newerId]);
+      await project.expectHostOrder([olderId, newerId]);
+    },
+    () => [() => seed.cleanup()],
+  );
+}
+
+async function runSharedManualOrderJourney(browser: Browser, page: Page): Promise<void> {
+  const project = await seedManualProject("sidebar-shared-order-");
+  const { seed, olderId, newerId } = project;
+  const cleanups = [() => seed.cleanup()];
+  await withCleanups(
+    async () => {
+      await gotoAppShell(page);
+      await waitForSidebarHydration(page);
+      await selectWorkspaceSort(page, "Manual");
+      await project.expectRows(page, [newerId, olderId]);
+      const phone = await openPhone(browser, page);
+      cleanups.push(phone.close);
+      await project.expectRows(phone.page, [newerId, olderId]);
+
+      await test.step("a desktop drag reaches the open phone", async () => {
+        await project.dragFirstRowAfterSecond(page, [olderId, newerId]);
+        await project.expectRows(phone.page, [olderId, newerId]);
+      });
+
+      await test.step("a touch drag on the phone reaches the desktop", async () => {
+        await touchDragFirstRowAfterSecond(phone.page.locator(project.rowSelector));
+        await project.expectRows(phone.page, [newerId, olderId]);
+        await project.expectRows(page, [newerId, olderId]);
+        await project.expectHostOrder([newerId, olderId]);
+      });
+    },
+    () => cleanups,
   );
 }
 
@@ -1679,6 +1861,20 @@ test.describe("Sidebar ordering, drag-reorder, and compact group overflow", () =
     page,
   }) => {
     await runSortAndManualOrderJourney(page);
+  });
+
+  test("the host keeps the Manual order, and a new workspace goes on top of it", async ({
+    page,
+  }) => {
+    await runHostManualOrderJourney(page);
+  });
+
+  test("a drag the host refuses goes back and shows the error", async ({ page }) => {
+    await runRefusedManualOrderJourney(page);
+  });
+
+  test("a drag on one device shows on the other", async ({ browser, page }) => {
+    await runSharedManualOrderJourney(browser, page);
   });
 
   test("compact groups retain active overflow, reveal ordered rows, lead with open workspace, and keep Manual drag place", async ({

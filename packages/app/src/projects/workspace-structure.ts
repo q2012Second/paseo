@@ -9,6 +9,8 @@ export interface WorkspaceStructureHostPlacement {
   worktreeSupport: "supported" | "unsupported" | "unknown";
   customIconRevision?: string | null;
   iconRevision?: string;
+  /** Workspace ids in the Manual order the host stores. Undefined when it stores none. */
+  workspaceOrder?: string[];
 }
 
 export interface WorkspaceStructureProject {
@@ -190,6 +192,7 @@ function addProjectToView(input: {
     worktreeSupport: project.projectKind === "git" ? "supported" : "unsupported",
     customIconRevision: project.projectCustomIconRevision,
     iconRevision: project.projectIconRevision,
+    workspaceOrder: project.workspaceOrder,
   };
   const draft = byProject.get(viewKey);
   if (!draft) {

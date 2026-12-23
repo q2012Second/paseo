@@ -36,6 +36,7 @@ import { CLIENT_CAPS } from "@getpaseo/protocol/client-capabilities";
 import { PARENT_AGENT_ID_LABEL } from "@getpaseo/protocol/agent-labels";
 import { createTestLogger } from "../test-utils/test-logger.js";
 import { createTestProjectConfigStore } from "../test-utils/project-config-store.js";
+import { writeJsonFileAtomic } from "./atomic-file.js";
 import { Session } from "./session.js";
 import type { SessionOptions } from "./session.js";
 import { ProjectIconStore } from "../utils/project-custom-icon.js";
@@ -762,6 +763,13 @@ function createSessionForWorkspaceTests(options: WorkspaceSessionOptions = {}): 
             updatedAt: input.timestamp,
           }),
         upsert: async () => {},
+        update: async function (projectId, updater) {
+          const existing = await this.get(projectId);
+          if (!existing) return null;
+          const updated = updater(existing);
+          await this.upsert(updated);
+          return updated;
+        },
         archive: async () => {},
         remove: async () => {},
       },
@@ -10114,7 +10122,7 @@ test("project.rename.request updates a project with no workspaces", async () => 
   );
   session.updateClientCapabilities({ [CLIENT_CAPS.projectUpdates]: true });
 
-  const project = createPersistedProjectRecord({
+  let project = createPersistedProjectRecord({
     projectId: "prj_empty",
     rootPath: REPO_CWD,
     kind: "non_git",
@@ -10123,7 +10131,9 @@ test("project.rename.request updates a project with no workspaces", async () => 
     updatedAt: "2026-07-20T12:00:00.000Z",
   });
   session.projectRegistry.get = async () => project;
-  session.projectRegistry.upsert = async () => project;
+  session.projectRegistry.upsert = async (record: unknown) => {
+    project = record as typeof project;
+  };
   session.workspaceRegistry.listAll = session.workspaceRegistry.listActive = async () => [];
 
   await session.handleMessage({
@@ -10207,6 +10217,253 @@ test("project.rename.request returns accepted=false when project is not found", 
     customName: null,
   });
   expect(response?.payload.error).toBeTruthy();
+});
+
+async function createWorkspaceOrderHarness() {
+  const tempDir = realpathSync(mkdtempSync(path.join(tmpdir(), "session-workspace-order-")));
+  const logger = createTestLogger();
+  let beforeNextProjectWrite: (() => Promise<void>) | null = null;
+  const projectRegistry = new FileBackedProjectRegistry(
+    path.join(tempDir, "projects.json"),
+    logger,
+    {
+      writeRecords: async (filePath, records) => {
+        const beforeWrite = beforeNextProjectWrite;
+        beforeNextProjectWrite = null;
+        await beforeWrite?.();
+        await writeJsonFileAtomic(filePath, records);
+      },
+    },
+  );
+  const workspaceRegistry = createTestWorkspaceRegistry({ paseoHome: tempDir, logger });
+  const timestamp = "2026-03-01T12:00:00.000Z";
+  for (const projectId of ["prj_ordered", "prj_other"]) {
+    await projectRegistry.upsert(
+      createPersistedProjectRecord({
+        projectId,
+        rootPath: path.join(tempDir, projectId),
+        kind: "non_git",
+        displayName: projectId,
+        createdAt: timestamp,
+        updatedAt: timestamp,
+      }),
+    );
+  }
+  const workspaces: Array<Partial<PersistedWorkspaceRecord> & { workspaceId: string }> = [
+    { workspaceId: "ws-a" },
+    { workspaceId: "ws-b" },
+    { workspaceId: "ws-archived", archivedAt: timestamp },
+    { workspaceId: "ws-background", background: true },
+    { workspaceId: "ws-other", projectId: "prj_other" },
+  ];
+  for (const { projectId = "prj_ordered", ...workspace } of workspaces) {
+    await workspaceRegistry.upsert(
+      createPersistedWorkspaceRecord({
+        projectId,
+        cwd: path.join(tempDir, projectId),
+        kind: "directory",
+        displayName: workspace.workspaceId,
+        createdAt: timestamp,
+        updatedAt: timestamp,
+        ...workspace,
+      }),
+    );
+  }
+
+  const emitted: SessionOutboundMessage[] = [];
+  const session = createSessionForWorkspaceTests({
+    paseoHome: path.join(tempDir, "paseo-home"),
+    onMessage: (message) => emitted.push(message),
+    projectRegistry,
+    workspaceRegistry,
+  });
+  return {
+    session,
+    emitted,
+    projectRegistry,
+    setOrder: (projectId: string, workspaceIds: string[]) =>
+      session.handleMessage({
+        type: "project.workspace_order.set.request",
+        projectId,
+        workspaceIds,
+        requestId: "req-order",
+      }),
+    /** Holds the next project write open until `release` runs. */
+    pauseNextProjectWrite: () => {
+      const started = deferred<void>();
+      const release = deferred<void>();
+      beforeNextProjectWrite = () => {
+        started.resolve();
+        return release.promise;
+      };
+      return { started: started.promise, release: () => release.resolve() };
+    },
+    failNextProjectWrite: (message: string) => {
+      beforeNextProjectWrite = async () => {
+        throw new Error(message);
+      };
+    },
+    cleanup: () => rmSync(tempDir, { recursive: true, force: true }),
+  };
+}
+
+test("project.workspace_order.set.request stores the project's own workspaces once each", async () => {
+  const harness = await createWorkspaceOrderHarness();
+  try {
+    await harness.setOrder("prj_ordered", [
+      "ws-b",
+      "ws-archived",
+      "ws-other",
+      "ws-b",
+      "ws-unknown",
+      "ws-background",
+      "ws-a",
+    ]);
+
+    const stored = ["ws-b", "ws-archived", "ws-background", "ws-a"];
+    expect(findByType(harness.emitted, "project.workspace_order.set.response")?.payload).toEqual({
+      requestId: "req-order",
+      projectId: "prj_ordered",
+      accepted: true,
+      workspaceOrder: stored,
+      error: null,
+    });
+    expect((await harness.projectRegistry.get("prj_ordered"))?.workspaceOrder).toEqual(stored);
+
+    await harness.session.handleMessage({ type: "project.list.request", requestId: "req-list" });
+    const projects = findByType(harness.emitted, "project.list.response")?.payload.projects;
+    expect(projects?.map((project) => [project.projectId, project.workspaceOrder])).toEqual([
+      ["prj_ordered", stored],
+      ["prj_other", undefined],
+    ]);
+  } finally {
+    harness.cleanup();
+  }
+});
+
+test("project.workspace_order.set.request refuses an unknown project and writes nothing", async () => {
+  const harness = await createWorkspaceOrderHarness();
+  try {
+    const before = await harness.projectRegistry.list();
+    await harness.setOrder("prj_missing", ["ws-a"]);
+
+    expect(findByType(harness.emitted, "project.workspace_order.set.response")?.payload).toEqual({
+      requestId: "req-order",
+      projectId: "prj_missing",
+      accepted: false,
+      workspaceOrder: null,
+      error: "Project not found",
+    });
+    expect(await harness.projectRegistry.list()).toEqual(before);
+  } finally {
+    harness.cleanup();
+  }
+});
+
+test("project.workspace_order.set.request reports a failed write and keeps the stored order", async () => {
+  const harness = await createWorkspaceOrderHarness();
+  try {
+    await harness.setOrder("prj_ordered", ["ws-b", "ws-a"]);
+    const before = await harness.projectRegistry.get("prj_ordered");
+    harness.emitted.length = 0;
+    harness.failNextProjectWrite("disk full");
+    await harness.setOrder("prj_ordered", ["ws-a", "ws-b"]);
+
+    expect(findByType(harness.emitted, "project.workspace_order.set.response")?.payload).toEqual({
+      requestId: "req-order",
+      projectId: "prj_ordered",
+      accepted: false,
+      workspaceOrder: null,
+      error: "disk full",
+    });
+    expect(await harness.projectRegistry.get("prj_ordered")).toEqual(before);
+  } finally {
+    harness.cleanup();
+  }
+});
+
+test("a stored workspace order survives a project rename and an icon change", async () => {
+  const harness = await createWorkspaceOrderHarness();
+  try {
+    await harness.setOrder("prj_ordered", ["ws-b", "ws-a"]);
+    await harness.session.handleMessage({
+      type: "project.rename.request",
+      projectId: "prj_ordered",
+      customName: "Renamed",
+      requestId: "req-rename",
+    });
+    await harness.session.handleMessage({
+      type: "project.icon.set.request",
+      projectId: "prj_ordered",
+      source: { type: "upload", data: ICON_PNG_1X1.toString("base64") },
+      requestId: "req-icon",
+    });
+
+    expect(await harness.projectRegistry.get("prj_ordered")).toMatchObject({
+      customName: "Renamed",
+      customIconRevision: expect.any(String),
+      workspaceOrder: ["ws-b", "ws-a"],
+    });
+  } finally {
+    harness.cleanup();
+  }
+});
+
+test("a workspace order saved while a project rename runs is kept", async () => {
+  const harness = await createWorkspaceOrderHarness();
+  try {
+    const write = harness.pauseNextProjectWrite();
+    const order = harness.setOrder("prj_ordered", ["ws-b", "ws-a"]);
+    await write.started;
+    const rename = harness.session.handleMessage({
+      type: "project.rename.request",
+      projectId: "prj_ordered",
+      customName: "Renamed",
+      requestId: "req-rename",
+    });
+    await waitForImmediate();
+    write.release();
+    await Promise.all([order, rename]);
+
+    expect(await harness.projectRegistry.get("prj_ordered")).toMatchObject({
+      customName: "Renamed",
+      workspaceOrder: ["ws-b", "ws-a"],
+    });
+  } finally {
+    harness.cleanup();
+  }
+});
+
+test.each([
+  {
+    type: "project.rename.request" as const,
+    projectId: "prj_ordered",
+    customName: "Renamed",
+    requestId: "req-rename",
+  },
+  {
+    type: "project.icon.set.request" as const,
+    projectId: "prj_ordered",
+    source: { type: "upload" as const, data: ICON_PNG_1X1.toString("base64") },
+    requestId: "req-icon",
+  },
+])("$type sends a workspace order saved before it answers", async (request) => {
+  const harness = await createWorkspaceOrderHarness();
+  try {
+    harness.session.updateClientCapabilities({ [CLIENT_CAPS.projectUpdates]: true });
+    harness.projectRegistry.subscribeToMutations(async ({ project }) => {
+      if (!project?.workspaceOrder) await harness.setOrder("prj_ordered", ["ws-b", "ws-a"]);
+    });
+    await harness.session.handleMessage(request);
+
+    const updates = harness.emitted.filter((message) => message.type === "project.update");
+    expect(updates.at(-1)?.payload).toMatchObject({
+      kind: "upsert",
+      project: { projectId: "prj_ordered", workspaceOrder: ["ws-b", "ws-a"] },
+    });
+  } finally {
+    harness.cleanup();
+  }
 });
 
 /**
@@ -11308,6 +11565,13 @@ test("workspace.create worktree source checks out a GitHub PR from githubPrNumbe
       });
       projects.set(project.projectId, project);
       return project;
+    },
+    update: async (projectId, updater) => {
+      const project = projects.get(projectId);
+      if (!project) return null;
+      const updated = updater(project);
+      projects.set(projectId, updated);
+      return updated;
     },
     upsert: async (record) => {
       projects.set(record.projectId, record);

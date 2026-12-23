@@ -1334,6 +1334,7 @@ describe("WorkspaceReconciliationService", () => {
         rootPath: resolved,
         kind: "non_git",
         displayName: path.basename(resolved),
+        workspaceOrder: ["w2", "w1"],
         createdAt: timestamp,
         updatedAt: timestamp,
       }),
@@ -1371,6 +1372,7 @@ describe("WorkspaceReconciliationService", () => {
     const projUpdate = result.changesApplied.find((c) => c.kind === "project_updated");
     expect(projUpdate).toBeDefined();
     expect(projects.get("p1")!.kind).toBe("git");
+    expect(projects.get("p1")!.workspaceOrder).toEqual(["w2", "w1"]);
   });
 
   test("updates workspace kind when a directory becomes a git repo", async () => {

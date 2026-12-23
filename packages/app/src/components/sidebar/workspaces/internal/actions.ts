@@ -1,7 +1,7 @@
 import { useSidebarCollapsedSectionsStore } from "@/stores/sidebar-collapsed-sections-store";
 import { useSidebarOrderStore } from "@/stores/sidebar-order-store";
 import { hasVisibleOrderChanged, mergeWithRemainder } from "@/utils/sidebar-reorder";
-import type { Fold, RowOrder, SectionOrder } from "./types";
+import type { Fold, SectionOrder } from "./types";
 
 export function toggleSidebarFold(fold: Fold): void {
   const collapsed = useSidebarCollapsedSectionsStore.getState();
@@ -21,20 +21,11 @@ export function toggleSidebarFold(fold: Fold): void {
   }
 }
 
-export function persistRowReorder(order: RowOrder, reorderedVisibleKeys: string[]): boolean {
+export function persistPinReorder(reorderedVisibleKeys: string[]): boolean {
   const orderStore = useSidebarOrderStore.getState();
-  if (order.kind === "pins") {
-    const currentOrder = orderStore.getPinnedWorkspaceOrder();
-    if (!hasVisibleOrderChanged({ currentOrder, reorderedVisibleKeys })) return false;
-    orderStore.setPinnedWorkspaceOrder(mergeWithRemainder({ currentOrder, reorderedVisibleKeys }));
-    return true;
-  }
-  const currentOrder = orderStore.getWorkspaceOrder(order.viewKey);
+  const currentOrder = orderStore.getPinnedWorkspaceOrder();
   if (!hasVisibleOrderChanged({ currentOrder, reorderedVisibleKeys })) return false;
-  orderStore.setWorkspaceOrder(
-    order.viewKey,
-    mergeWithRemainder({ currentOrder, reorderedVisibleKeys }),
-  );
+  orderStore.setPinnedWorkspaceOrder(mergeWithRemainder({ currentOrder, reorderedVisibleKeys }));
   return true;
 }
 

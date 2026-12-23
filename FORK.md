@@ -31,6 +31,7 @@ Kind: **generic** = useful to all Paseo users, a pull request candidate. **custo
 | `feat(app): name each usage source in the sidebar strip`                     | generic | not opened yet; 1 branch, see below        | A mouse on a source in the sidebar Usage strip shows its account and values. A long press on touch lists all.       | Upstream names usage sources in the sidebar strip.       |
 | `feat(server): let a send refuse a busy agent`                               | generic | not opened yet; 1 branch, see below        | A plugin, SDK or CLI send can say `refuse`: it starts a turn now, or fails at once with `agent_busy`.               | Upstream ships a refuse send, or an equal option.        |
 | `fix(app): measure the usage strip again after it was hidden`                | generic | not opened yet; 1 branch, see below        | The sidebar Usage strip fits its values after it was hidden, as in a closed phone sidebar.                          | Upstream ignores zero widths in the strip.               |
+| `feat: keep the Manual workspace order on the host`                          | generic | not opened yet; 1 branch, see below        | The order you drag workspaces into is stored per project on the host, so every device shows it.                     | Upstream stores the manual order on the host.            |
 
 - Stock Paseo since [#3585](https://github.com/getpaseo/paseo/pull/3585): a message sent at an open permission request denies that request.
   The custom fix keeps the request open instead. Upstream chose the stock behavior, so this fix waits for an opt-in setting.
@@ -69,6 +70,10 @@ Kind: **generic** = useful to all Paseo users, a pull request candidate. **custo
   `activeTurnBehavior: "refuse"` or `paseo send --behavior refuse`. A refused message leaves no queue entry, title or receipt. Our `board-sync` plugin uses it.
 - The hidden strip widths: branch [`fix/usage-strip-hidden-width`](https://github.com/q2012Second/paseo/tree/fix/usage-strip-hidden-width) on upstream `main`, carried as one commit.
   On web and in the Mac app, a closed phone sidebar reports width 0. The strip took it for a real width, so values were cut off after opening.
+- The workspace order: branch [`feat/project-workspace-order`](https://github.com/q2012Second/paseo/tree/feat/project-workspace-order) on upstream `main`.
+  It shows in the Manual sort only, and each device still picks its own sort. The first drag carries the device's old order over.
+  `paseo project order <project-id> [workspace-ids...]` lists or sets the order. An older host keeps the order on the device, as upstream.
+
 ## Plugins we use
 
 Our own plugins. Their code is not public yet.

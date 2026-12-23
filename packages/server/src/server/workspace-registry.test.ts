@@ -431,6 +431,26 @@ describe("workspace registries", () => {
     ]);
   });
 
+  test("a kind refresh by root keeps a workspace order that is still being written", async () => {
+    const input = {
+      rootPath: path.join(tmpDir, "becomes-git"),
+      displayName: "becomes-git",
+      timestamp: "2026-03-01T00:00:00.000Z",
+    };
+    const project = await projectRegistry.getOrCreateActiveByRoot({ ...input, kind: "non_git" });
+
+    const order = projectRegistry.update(project.projectId, (current) => ({
+      ...current,
+      workspaceOrder: ["ws-2", "ws-1"],
+    }));
+    const refreshed = projectRegistry.getOrCreateActiveByRoot({ ...input, kind: "git" });
+    await order;
+
+    const expected = { ...project, kind: "git", workspaceOrder: ["ws-2", "ws-1"] };
+    expect(await refreshed).toEqual(expected);
+    expect(await projectRegistry.list()).toEqual([expected]);
+  });
+
   test("reuses an active project for Windows lexical-equivalent root spellings", async () => {
     await projectRegistry.initialize();
     const first = await projectRegistry.getOrCreateActiveByRoot({
@@ -540,6 +560,31 @@ describe("workspace registries", () => {
     const record = await projectRegistry.get("remote:github.com/acme/repo");
     expect(record?.customName).toBe("Acme (work)");
     expect(record?.displayName).toBe("acme/repo");
+  });
+
+  test("project record keeps its workspace order across a reload and loads without one", async () => {
+    const filePath = path.join(tmpDir, "projects", "projects.json");
+    const record = (projectId: string) =>
+      createPersistedProjectRecord({
+        projectId,
+        rootPath: `/tmp/${projectId}`,
+        kind: "git",
+        displayName: projectId,
+        createdAt: "2026-03-01T00:00:00.000Z",
+        updatedAt: "2026-03-01T00:00:00.000Z",
+      });
+    await projectRegistry.upsert(record("ordered"));
+    await projectRegistry.upsert(record("unordered"));
+    await projectRegistry.update("ordered", (current) => ({
+      ...current,
+      workspaceOrder: ["ws-2", "ws-1"],
+    }));
+
+    const reloaded = new FileBackedProjectRegistry(filePath, logger);
+    await reloaded.initialize();
+
+    expect((await reloaded.get("ordered"))?.workspaceOrder).toEqual(["ws-2", "ws-1"]);
+    expect(await reloaded.get("unordered")).toEqual(record("unordered"));
   });
 
   test("creates, updates, archives, deletes, and lists workspace records", async () => {

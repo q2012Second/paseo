@@ -84,6 +84,67 @@ describe("project icon revision compatibility", () => {
   });
 });
 
+describe("project workspace order messages", () => {
+  const project = {
+    projectId: "project-1",
+    projectDisplayName: "Project",
+    projectRootPath: "/repo/project",
+    projectKind: "git" as const,
+  };
+
+  test("accepts a project snapshot with and without a stored workspace order", () => {
+    expect(WorkspaceProjectDescriptorPayloadSchema.parse(project)).toEqual(project);
+    expect(
+      WorkspaceProjectDescriptorPayloadSchema.parse({
+        ...project,
+        workspaceOrder: ["ws-2", "ws-1"],
+      }),
+    ).toEqual({ ...project, workspaceOrder: ["ws-2", "ws-1"] });
+  });
+
+  test("parses the set request and both response outcomes", () => {
+    const request = {
+      type: "project.workspace_order.set.request",
+      projectId: "project-1",
+      workspaceIds: ["ws-2", "ws-1"],
+      requestId: "request-1",
+    };
+    const stored = {
+      type: "project.workspace_order.set.response",
+      payload: {
+        requestId: "request-1",
+        projectId: "project-1",
+        accepted: true,
+        workspaceOrder: ["ws-2", "ws-1"],
+        error: null,
+      },
+    };
+    const refused = {
+      type: "project.workspace_order.set.response",
+      payload: {
+        requestId: "request-1",
+        projectId: "project-1",
+        accepted: false,
+        workspaceOrder: null,
+        error: "Project not found",
+      },
+    };
+
+    expect(SessionInboundMessageSchema.parse(request)).toEqual(request);
+    expect(SessionOutboundMessageSchema.parse(stored)).toEqual(stored);
+    expect(SessionOutboundMessageSchema.parse(refused)).toEqual(refused);
+  });
+
+  test("parses the projectWorkspaceOrder feature flag on server_info", () => {
+    const parsed = parseServerInfoStatusPayload({
+      status: "server_info",
+      serverId: "srv-1",
+      features: { projectWorkspaceOrder: true },
+    });
+    expect(parsed?.features?.projectWorkspaceOrder).toBe(true);
+  });
+});
+
 describe("workspace descriptor message compatibility", () => {
   test("old-shaped fetch_workspaces_response without project still parses", () => {
     const parsed = SessionOutboundMessageSchema.parse(

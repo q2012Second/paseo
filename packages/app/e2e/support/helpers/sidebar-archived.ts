@@ -55,6 +55,20 @@ async function failHostRequests(
   gate.routeClientRequests((request) => (fails(request) ? "refuse" : "answer"), error);
 }
 
+/** The host refuses each workspace order save of the page, but not before the returned call. */
+export async function holdWorkspaceOrderRefusal(page: Page, error: string): Promise<() => void> {
+  let holding = true;
+  const gate = await getOrInstallDaemonWebSocketGate(page);
+  const route = gate.routeClientRequests((request) => {
+    if (request.type !== "project.workspace_order.set.request") return "answer";
+    return holding ? "hold" : "refuse";
+  }, error);
+  return () => {
+    holding = false;
+    route.refuse(error);
+  };
+}
+
 export async function failArchiveSearch(page: Page, query: string): Promise<void> {
   await failHostRequests(
     page,
