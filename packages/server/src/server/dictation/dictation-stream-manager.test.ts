@@ -1,4 +1,4 @@
-import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { describe, expect, it, vi, beforeEach, afterEach } from "vitest";
@@ -1696,4 +1696,44 @@ describe("DictationStreamManager (progress-resetting watchdog and debug audio ga
       manager.cleanupAll();
     }
   });
+});
+
+it("removes expired debug audio when a dictation starts and keeps the audio of that dictation", async () => {
+  const sessionId = "0b6f6c1e-3f0a-4c55-9d7e-1a2b3c4d5e6f";
+  const debugDir = mkdtempSync(path.join(tmpdir(), "dictation-debug-"));
+  const sessionFolder = path.join(debugDir, sessionId);
+  const expired = path.join(sessionFolder, "2020-01-01T00-00-00-000Z_expired");
+  mkdirSync(expired, { recursive: true });
+  writeFileSync(path.join(expired, "chunk_000000.pcm"), "old");
+  vi.stubEnv("PASEO_DICTATION_DEBUG", "false");
+  vi.stubEnv("DICTATION_DEBUG_AUDIO_DIR", debugDir);
+  vi.stubEnv("DICTATION_DEBUG_AUDIO_RETENTION_DAYS", "14");
+  const manager = new DictationStreamManager({
+    logger: pino({ level: "silent" }),
+    emit: () => {},
+    sessionId,
+    stt: new FakeSttProvider(new FakeRealtimeSession()),
+  });
+
+  try {
+    await manager.handleStart("current", "audio/pcm;rate=24000;bits=16");
+    await manager.handleChunk({
+      dictationId: "current",
+      seq: 0,
+      audioBase64: buildPcmBase64(2000, 2400),
+      format: "audio/pcm;rate=24000;bits=16",
+    });
+
+    await vi.waitFor(() => {
+      expect(existsSync(expired)).toBe(false);
+      const [recording, ...others] = readdirSync(sessionFolder);
+      expect(others).toEqual([]);
+      expect(recording).toMatch(/_current$/);
+      expect(readdirSync(path.join(sessionFolder, recording))).toEqual(["chunk_000000.pcm"]);
+    });
+  } finally {
+    manager.cleanupAll();
+    vi.unstubAllEnvs();
+    rmSync(debugDir, { recursive: true, force: true });
+  }
 });

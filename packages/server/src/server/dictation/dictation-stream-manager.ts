@@ -3,6 +3,7 @@ import { v4 as uuidv4 } from "uuid";
 import {
   createDictationDebugChunkWriter,
   maybePersistDictationDebugAudio,
+  removeExpiredDictationDebugAudio,
   type DictationDebugChunkWriter,
 } from "../agent/dictation-debug.js";
 import { isPaseoDictationDebugEnabled } from "../agent/recordings-debug.js";
@@ -246,6 +247,7 @@ export class DictationStreamManager {
       { sessionId: this.sessionId, dictationId },
       this.logger,
     );
+    void removeExpiredDictationDebugAudio(this.logger);
 
     let resolveConnectSettled!: () => void;
     const connectSettled = new Promise<void>((resolve) => {
