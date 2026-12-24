@@ -35,6 +35,8 @@ import { DEFAULT_APP_SETTINGS, type ChatDisplay } from "@/hooks/use-settings";
 import { HostRuntimeStoreProvider, type HostRuntimeStore } from "@/runtime/host-runtime";
 import { connectHostRuntime, createConnectedHostClient } from "@/test/connected-host";
 import { releasable } from "@/test/releasable";
+import type { PendingPermission } from "@/types/shared";
+import type { AgentPermissionRequest } from "@getpaseo/protocol/agent-types";
 
 void testI18n;
 
@@ -817,6 +819,119 @@ describe("AgentStreamView completed turn collapse with a scrolled reader", () =>
     renderStream(baseProps("agent-reuse-b", items, [], false));
     await nextFrames();
     expect(container.textContent).not.toContain(SHELL_COMMAND);
+  });
+});
+
+describe("AgentStreamView permission request card", () => {
+  const SETTINGS_PATH = "/Users/dev/.claude/settings.json";
+  const EMPTY_DETAILS = "No additional details available";
+
+  async function mountPermissionCard(
+    call: Pick<AgentPermissionRequest, "name" | "detail" | "input">,
+  ): Promise<HTMLElement> {
+    const agentId = "agent-permission";
+    const permission: PendingPermission = {
+      key: `${agentId}:permission-1`,
+      agentId,
+      request: { id: "permission-1", provider: "claude", kind: "tool", ...call },
+    };
+    mountStream(
+      <AgentStreamView
+        {...baseProps(agentId, [userPrompt("u1", "Check my settings")], [], true)}
+        pendingPermissions={new Map([[permission.key, permission]])}
+      />,
+    );
+    await nextAnimationFrames();
+    const question = container.querySelector('[data-testid="permission-request-question"]');
+    expect(question).not.toBeNull();
+    return question!.parentElement!;
+  }
+
+  function targetLine(card: HTMLElement): Element | null {
+    return card.querySelector('[data-testid="permission-request-target"]');
+  }
+
+  it("names the file of a read request", async () => {
+    const card = await mountPermissionCard({
+      name: "Read",
+      detail: { type: "read", filePath: SETTINGS_PATH },
+      input: { file_path: SETTINGS_PATH },
+    });
+
+    expect(card.textContent).toContain(SETTINGS_PATH);
+    expect(card.textContent).not.toContain(EMPTY_DETAILS);
+  });
+
+  it("names the file of an edit request above its diff", async () => {
+    const card = await mountPermissionCard({
+      name: "Edit",
+      detail: {
+        type: "edit",
+        filePath: SETTINGS_PATH,
+        oldString: "retries = 3",
+        newString: "retries = 5",
+      },
+      input: { file_path: SETTINGS_PATH, old_string: "retries = 3", new_string: "retries = 5" },
+    });
+
+    expect(card.textContent).toContain(SETTINGS_PATH);
+    expect(card.textContent).toContain("retries = 3");
+    expect(card.textContent).toContain("retries = 5");
+  });
+
+  it("shows the pattern and the searched path of a grep request", async () => {
+    const card = await mountPermissionCard({
+      name: "Grep",
+      detail: { type: "search", query: "ANTHROPIC_API_KEY", toolName: "grep" },
+      input: { pattern: "ANTHROPIC_API_KEY", path: "/Users/dev/.config" },
+    });
+
+    expect(card.textContent).toContain("ANTHROPIC_API_KEY");
+    expect(card.textContent).toContain("/Users/dev/.config");
+  });
+
+  it("wraps a long path inside the card", async () => {
+    const longPath = `/Users/dev/${"generatedfixture".repeat(12)}/settings.json`;
+    const card = await mountPermissionCard({
+      name: "Read",
+      detail: { type: "read", filePath: longPath },
+      input: { file_path: longPath },
+    });
+
+    const path = rectOfText(longPath);
+    const bounds = card.getBoundingClientRect();
+    expect(path.left).toBeGreaterThanOrEqual(bounds.left);
+    expect(path.right).toBeLessThanOrEqual(bounds.right);
+    expect(path.bottom).toBeLessThanOrEqual(bounds.bottom);
+    expect(path.height).toBeGreaterThan(30);
+  });
+
+  it("keeps the target out of the app-wide interface font", async () => {
+    const card = await mountPermissionCard({
+      name: "Read",
+      detail: { type: "read", filePath: SETTINGS_PATH },
+      input: { file_path: SETTINGS_PATH },
+    });
+
+    expect(targetLine(card)!.closest("[data-pmono]")).not.toBeNull();
+  });
+
+  it("shows a shell command once, without a target line", async () => {
+    const card = await mountPermissionCard({
+      name: "Bash",
+      detail: { type: "shell", command: "cat ~/.zshrc" },
+      input: { command: "cat ~/.zshrc", description: "Read the shell config" },
+    });
+
+    expect(card.textContent!.split("cat ~/.zshrc")).toHaveLength(2);
+    expect(targetLine(card)).toBeNull();
+  });
+
+  it("says so when a request carries no details", async () => {
+    const card = await mountPermissionCard({ name: "Skill" });
+
+    expect(card.textContent).toContain(EMPTY_DETAILS);
+    expect(targetLine(card)).toBeNull();
   });
 });
 

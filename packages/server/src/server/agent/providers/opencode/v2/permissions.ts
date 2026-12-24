@@ -132,7 +132,7 @@ export class SessionPermissions {
         kind: "tool",
         name: request.action,
         ...(mcp ? { mcp } : {}),
-        description: request.message ?? request.resources.join("\n"),
+        description: [request.message, ...request.resources].filter(Boolean).join("\n"),
         actions: [
           { id: "once", label: "Allow once", behavior: "allow" },
           { id: "always", label: "Always allow", behavior: "allow" },

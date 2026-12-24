@@ -514,6 +514,36 @@ describe("OpenCode v2 requests that OpenCode dropped", () => {
   });
 });
 
+describe("OpenCode v2 permission details", () => {
+  test("keeps the resources of a request that also carries a message", async () => {
+    const harness = new V2Harness();
+    harness.api.permission.list = async () => [
+      {
+        id: "with-message",
+        sessionID: "session",
+        action: "read",
+        resources: ["/etc/hosts"],
+        message: "Check the host list",
+      },
+      { id: "without-message", sessionID: "session", action: "read", resources: ["/etc/hosts"] },
+    ];
+    const client = new OpenCodeV2AgentClient({
+      logger: createTestLogger(),
+      runtime: harness.runtime,
+    });
+    const session = await client.createSession({ provider: "opencode", cwd: "/tmp/project" });
+    try {
+      await expect.poll(() => session.getPendingPermissions()).toHaveLength(2);
+      const [withMessage, withoutMessage] = session.getPendingPermissions();
+
+      expect(withMessage.description).toBe("Check the host list\n/etc/hosts");
+      expect(withoutMessage.description).toBe("/etc/hosts");
+    } finally {
+      await session.close();
+    }
+  });
+});
+
 describe("OpenCode v2 MCP tool identity", () => {
   test("names the server and tool on the permission request and the timeline", async () => {
     const home = await mkdtemp(path.join(tmpdir(), "paseo-opencode-mcp-identity-"));

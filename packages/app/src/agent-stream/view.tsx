@@ -1,4 +1,5 @@
 import { ChatFind, ChatFindExpansion } from "@/agent-stream/chat-find";
+import { permissionRequestSubject } from "@/agent-stream/permission-subject";
 import { permissionRequestTitle } from "@/agent-stream/permission-title";
 import { LoadingSpinner } from "@/components/ui/loading-spinner";
 import { useRetainedValue } from "@/hooks/use-retained-value";
@@ -65,6 +66,7 @@ import { isPromptInActiveSegment } from "@/components/rewind/use-rewind-capabili
 import { returnToTimelineTail } from "./timeline-tail-navigation";
 import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
 import { ToolCallDetailsContent } from "@/components/tool-call-details";
+import { CODE_SURFACE_DATASET } from "@/styles/code-surface";
 import { QuestionFormCard } from "@/components/question-form-card";
 import {
   ToolCallExpansionContext,
@@ -1750,15 +1752,7 @@ function PermissionRequestCard({
     ? t("agentStream.permission.plan")
     : (permissionRequestTitle(request) ?? t("agentStream.permission.required"));
   const description = request.description ?? "";
-  const resolvedToolCallDetail = useMemo(
-    () =>
-      request.detail ?? {
-        type: "unknown" as const,
-        input: request.input ?? null,
-        output: null,
-      },
-    [request.detail, request.input],
-  );
+  const { target, body } = useMemo(() => permissionRequestSubject(request), [request]);
   const resolvedActions = useMemo((): AgentPermissionAction[] => {
     if (request.kind === "question") {
       return [];
@@ -1964,7 +1958,19 @@ function PermissionRequestCard({
         ) : null}
 
         {!isPlanRequest ? (
-          <ToolCallDetailsContent detail={resolvedToolCallDetail} maxHeight={200} />
+          <>
+            {target ? (
+              <Text
+                selectable
+                testID="permission-request-target"
+                style={permissionStyles.target}
+                dataSet={CODE_SURFACE_DATASET}
+              >
+                {target}
+              </Text>
+            ) : null}
+            {body ? <ToolCallDetailsContent detail={body} maxHeight={200} /> : null}
+          </>
         ) : null}
 
         {footer}
@@ -2074,6 +2080,13 @@ const permissionStyles = StyleSheet.create((theme) => ({
     fontSize: theme.fontSize.base,
     lineHeight: 20,
     color: theme.colors.foregroundMuted,
+  },
+  target: {
+    fontFamily: theme.fontFamily.mono,
+    fontSize: theme.fontSize.code,
+    lineHeight: theme.lineHeight.diff,
+    color: theme.colors.foreground,
+    overflowWrap: "anywhere",
   },
   section: {
     gap: theme.spacing[2],
