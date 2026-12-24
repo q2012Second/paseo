@@ -122,6 +122,19 @@ describe("planWorkspaceReorder", () => {
     expect(result?.deviceOrder).toEqual(["h:c", "h:pinned", "h:a", "h:b"]);
   });
 
+  it("keeps the slots of parents and nested workspaces when siblings are dropped", () => {
+    // p holds a, b and c; a holds a1.
+    const result = plan({
+      project: {
+        hosts: [host("h", ["p", "a", "a1", "b", "c"])],
+        workspaceKeys: ["h:p", "h:a", "h:a1", "h:b", "h:c"],
+      },
+      deviceOrder: [],
+      droppedKeys: ["h:c", "h:a", "h:b"],
+    });
+    expect(result?.hostWrites[0].workspaceOrder).toEqual(["p", "c", "a1", "a", "b"]);
+  });
+
   it("lists a new workspace where the drop put it", () => {
     const result = plan({
       project: {

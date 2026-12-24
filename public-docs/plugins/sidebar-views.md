@@ -118,9 +118,10 @@ Existing workspace panels can continue passing a host-local string ID to `useWor
 Workspace snapshots include `project` (null for a workspace that belongs to no project), `pinnedAt`,
 `labels`, `metadata`, `background`, `branch`, `lastPromptAt`, `parentAgent` and `createdAt` (null on
 older hosts). `parentWorkspace` is the ref
-of the workspace whose agent created this one, on the same host. The app requires Paseo 0.18.
-It is null when the host records no parent, as for root workspaces. The parent may be archived, so `useWorkspace` can
-return null for it. Nest dispatched workspaces with
+of the workspace this one is grouped under, on the same host. The app requires Paseo 0.18.
+A workspace that an agent creates starts under that agent's workspace, and `paseo workspace parent` can set, change or
+clear the parent later. It is null when the host records no parent, as for root workspaces. The parent may be archived,
+so `useWorkspace` can return null for it. Nest child workspaces with
 `useWorkspaces({ where: (item) => item.parentWorkspace?.key === reference.key })`. Use
 `indicator` and the localized `indicatorLabel` to display the status Paseo shows. `status` remains the raw daemon
 status. Agent snapshots include their workspace and parent refs, `background`, and

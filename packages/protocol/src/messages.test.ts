@@ -145,6 +145,69 @@ describe("project workspace order messages", () => {
   });
 });
 
+describe("workspace parent messages", () => {
+  const request = {
+    type: "workspace.parent.set.request",
+    workspaceId: "ws-child",
+    parentWorkspaceId: "ws-parent",
+    requestId: "request-1",
+  };
+
+  test("parses a request that sets a parent and one that clears it", () => {
+    const clear = { ...request, parentWorkspaceId: null };
+
+    expect(SessionInboundMessageSchema.parse(request)).toEqual(request);
+    expect(SessionInboundMessageSchema.parse(clear)).toEqual(clear);
+  });
+
+  test("refuses a request without a parent, so a missing field never clears one", () => {
+    const { parentWorkspaceId: _omitted, ...incomplete } = request;
+
+    expect(SessionInboundMessageSchema.safeParse(incomplete).success).toBe(false);
+  });
+
+  test("parses the set, cleared and refused responses", () => {
+    const payload = {
+      requestId: "request-1",
+      workspaceId: "ws-child",
+      accepted: true,
+      parentWorkspaceId: "ws-parent",
+      error: null,
+    };
+    const type = "workspace.parent.set.response";
+    const responses = [
+      { type, payload },
+      { type, payload: { ...payload, parentWorkspaceId: null } },
+      {
+        type,
+        payload: {
+          ...payload,
+          accepted: false,
+          parentWorkspaceId: null,
+          error: "Workspace not found",
+        },
+      },
+    ];
+
+    expect(responses.map((response) => SessionOutboundMessageSchema.parse(response))).toEqual(
+      responses,
+    );
+  });
+
+  test("reads the workspaceParent feature flag, absent on an older host", () => {
+    const serverInfo = { status: "server_info", serverId: "srv-1" };
+
+    expect(
+      parseServerInfoStatusPayload({ ...serverInfo, features: { workspaceParent: true } })?.features
+        ?.workspaceParent,
+    ).toBe(true);
+    expect(
+      parseServerInfoStatusPayload({ ...serverInfo, features: { projectWorkspaceOrder: true } })
+        ?.features,
+    ).toEqual({ projectWorkspaceOrder: true });
+  });
+});
+
 describe("workspace descriptor message compatibility", () => {
   test("old-shaped fetch_workspaces_response without project still parses", () => {
     const parsed = SessionOutboundMessageSchema.parse(

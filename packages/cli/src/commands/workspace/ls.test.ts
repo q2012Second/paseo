@@ -68,4 +68,16 @@ describe("workspace ls", () => {
     expect(output).toMatch(/No project/);
     expect(output).toMatch(/managed/);
   });
+
+  it("puts the parent id, or null, in the JSON rows and not in the table", () => {
+    const root = toWorkspaceRow(descriptor("done"));
+    const child = toWorkspaceRow({ ...descriptor("done"), id: "ws-2", parentWorkspaceId: "ws-1" });
+    const result = { type: "list" as const, data: [root, child], schema: workspaceSchema };
+
+    expect(JSON.parse(render(result, { format: "json" }))).toMatchObject([
+      { workspaceId: "ws-1", parentWorkspaceId: null },
+      { workspaceId: "ws-2", parentWorkspaceId: "ws-1" },
+    ]);
+    expect(render(result, { format: "table", noColor: true })).not.toMatch(/PARENT/);
+  });
 });

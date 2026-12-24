@@ -21,6 +21,8 @@ export interface WorkspaceStructureProject {
   iconWorkingDir: string;
   hosts: WorkspaceStructureHostPlacement[];
   workspaceKeys: string[];
+  /** The parent's workspace key by child key. Absent when no workspace has a parent. */
+  parentKeys?: Record<string, string>;
 }
 
 export interface WorkspaceStructure {
@@ -40,6 +42,7 @@ export type WorkspaceSort = "manual" | "created" | "lastPrompt";
 interface WorkspaceSortItem {
   workspaceName: string;
   workspaceKey: string;
+  parentWorkspaceKey?: string;
   sortTime: number;
 }
 
@@ -103,6 +106,9 @@ export function buildWorkspaceStructure(input: {
         sortTime: workspaceSortTime(workspace, input.workspaceSort),
         workspaceName: workspace.name,
         workspaceKey: `${session.serverId}:${workspace.id}`,
+        ...(workspace.parentWorkspaceId
+          ? { parentWorkspaceKey: `${session.serverId}:${workspace.parentWorkspaceId}` }
+          : {}),
       };
       if (workspace.projectId === null) {
         unownedWorkspaces.push(item);
@@ -118,17 +124,22 @@ export function buildWorkspaceStructure(input: {
     : compareWorkspaceStructureItems;
 
   const projects = Array.from(byProject.values())
-    .map((draft) => ({
-      viewKey: draft.viewKey,
-      projectKey: draft.projectKey,
-      projectName: draft.projectName,
-      projectKind: draft.projectKind,
-      iconWorkingDir: draft.iconWorkingDir,
-      hosts: Array.from(draft.hosts.values()),
-      workspaceKeys: draft.workspaces
-        .sort(compareWorkspaces)
-        .map((workspace) => workspace.workspaceKey),
-    }))
+    .map((draft) => {
+      const project: WorkspaceStructureProject = {
+        viewKey: draft.viewKey,
+        projectKey: draft.projectKey,
+        projectName: draft.projectName,
+        projectKind: draft.projectKind,
+        iconWorkingDir: draft.iconWorkingDir,
+        hosts: Array.from(draft.hosts.values()),
+        workspaceKeys: draft.workspaces
+          .sort(compareWorkspaces)
+          .map((workspace) => workspace.workspaceKey),
+      };
+      const parentKeys = collectParentKeys(draft.workspaces);
+      if (parentKeys) project.parentKeys = parentKeys;
+      return project;
+    })
     .sort(
       (left, right) =>
         compareNames(left.projectName, right.projectName) ||
@@ -140,6 +151,16 @@ export function buildWorkspaceStructure(input: {
       .sort(compareWorkspaces)
       .map((workspace) => workspace.workspaceKey),
   };
+}
+
+function collectParentKeys(
+  workspaces: readonly WorkspaceSortItem[],
+): WorkspaceStructureProject["parentKeys"] {
+  const parentKeys: Record<string, string> = {};
+  for (const { workspaceKey, parentWorkspaceKey } of workspaces) {
+    if (parentWorkspaceKey) parentKeys[workspaceKey] = parentWorkspaceKey;
+  }
+  return Object.keys(parentKeys).length > 0 ? parentKeys : undefined;
 }
 
 export function createProjectViewKey(

@@ -1387,6 +1387,29 @@ it("places workspaces with no project apart, on their host, and keeps them acros
   expect(after.unownedWorkspaces).toBe(before.unownedWorkspaces);
 });
 
+it("gives a row its parent's key and changes only the row whose parent changed", () => {
+  const select = createSidebarWorkspacePlacementSelector();
+  const base = project({ projectKey: "a", workspaceKeys: ["srv:parent", "srv:child"] });
+  const structure = (projects: WorkspaceStructureProject[]) => ({
+    projects,
+    unownedWorkspaceKeys: [],
+    serverIds: ["srv"],
+  });
+  const nest = () => select(structure([{ ...base, parentKeys: { "srv:child": "srv:parent" } }]));
+  const flat = select(structure([base]));
+  const nested = nest();
+
+  expect(nested.workspaces[1]?.parentWorkspaceKey).toBe("srv:parent");
+  expect(nested.workspaces[0]).toBe(flat.workspaces[0]);
+  expect(nested.workspaces[0]).not.toHaveProperty("parentWorkspaceKey");
+  expect(nest().projects[0]).toBe(nested.projects[0]);
+  expect(
+    buildSidebarProjectsFromStructure({
+      projects: [{ ...base, parentKeys: { "srv:child": "srv:parent" } }],
+    })[0]?.workspaces[1]?.parentWorkspaceKey,
+  ).toBe("srv:parent");
+});
+
 it("prepends newly discovered manual workspaces without dropping filtered saved keys", () => {
   const projects = [sidebarProject({ projectKey: "p", workspaceKeys: ["new", "b", "a"] })];
   expect(

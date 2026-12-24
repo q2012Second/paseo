@@ -246,6 +246,53 @@ export async function openWorkspaceSidebarKebab(page: Page, workspaceId: string)
   return serverId;
 }
 
+/** The arrow that folds the rows nested under a workspace. */
+export function workspaceFold(page: Page, workspaceId: string): Locator {
+  return page.getByTestId(`sidebar-workspace-fold-${getServerId()}:${workspaceId}`);
+}
+
+/** The rows nested under a workspace, as one group. */
+export function nestedWorkspaces(page: Page, workspaceId: string): Locator {
+  return page.getByTestId(`sidebar-workspace-children-${getServerId()}:${workspaceId}`);
+}
+
+/** How far each title starts to the right of the first one. */
+export async function readWorkspaceIndents(page: Page, workspaceIds: string[]): Promise<number[]> {
+  const lefts: number[] = [];
+  for (const workspaceId of workspaceIds) {
+    const title = page.getByTestId(`sidebar-workspace-title-${getServerId()}:${workspaceId}`);
+    const bounds = await title.boundingBox();
+    if (!bounds) throw new Error(`Could not measure the title of ${workspaceId}`);
+    lefts.push(Math.round(bounds.x));
+  }
+  return lefts.map((left) => left - lefts[0]!);
+}
+
+/** Drags a row by its own centre onto the centre of another row, with a mouse. */
+export async function dragWorkspaceRowOnto(
+  page: Page,
+  workspaceId: string,
+  targetWorkspaceId: string,
+): Promise<void> {
+  const [row, target] = [workspaceId, targetWorkspaceId].map((id) =>
+    page.getByTestId(`sidebar-workspace-row-${getServerId()}:${id}`),
+  );
+  const from = await row!.boundingBox();
+  const to = await target!.boundingBox();
+  if (!from || !to) throw new Error("Expected two visible workspace rows");
+  const x = from.x + from.width / 2;
+  const startY = from.y + from.height / 2;
+  const endY = to.y + to.height / 2;
+  await page.mouse.move(x, startY);
+  await page.mouse.down();
+  await page.mouse.move(x, startY + 7 * Math.sign(endY - startY));
+  const preview = page.getByTestId("dnd-overlay-preview");
+  await expect(preview).toHaveCount(1);
+  await page.mouse.move(x, endY, { steps: 6 });
+  await page.mouse.up();
+  await expect(preview).toHaveCount(0);
+}
+
 export async function expectWorkspaceListed(page: Page, name: string): Promise<void> {
   await expect(
     page.locator('[data-testid^="sidebar-workspace-row-"]').filter({ hasText: name }).first(),
@@ -363,6 +410,13 @@ export async function selectSidebarGrouping(page: Page, grouping: SidebarGroupin
 export async function selectSidebarSort(page: Page, sort: SidebarSortChoice): Promise<void> {
   await openSidebarDisplayPage(page, "sidebar-display-sort");
   await page.getByTestId(`sidebar-sort-${sort}`).click();
+}
+
+/** Turns off the time at the end of each row, so a row has nothing right of its title. */
+export async function hideWorkspaceTimestamps(page: Page): Promise<void> {
+  await openSidebarDisplayPage(page, "sidebar-display-show");
+  await page.getByTestId("sidebar-workspace-trailing-timestamp").click();
+  await closeSidebarDisplayPreferences(page);
 }
 
 /** The sorts the Sort page offers, in the order it lists them. */

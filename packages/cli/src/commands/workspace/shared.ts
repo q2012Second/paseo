@@ -10,6 +10,7 @@ export interface WorkspaceRow {
   status: WorkspaceDescriptorPayload["status"];
   cwd: string;
   background: boolean;
+  parentWorkspaceId: string | null;
 }
 
 export const workspaceSchema: OutputSchema<WorkspaceRow> = {
@@ -42,5 +43,6 @@ export function toWorkspaceRow(workspace: WorkspaceDescriptorPayload): Workspace
     status: workspace.status,
     cwd: workspace.workspaceDirectory,
     background: workspace.background === true,
+    parentWorkspaceId: workspace.parentWorkspaceId ?? null,
   };
 }

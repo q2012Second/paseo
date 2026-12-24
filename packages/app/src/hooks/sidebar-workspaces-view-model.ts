@@ -32,6 +32,8 @@ export interface SidebarWorkspacePlacement {
   workspaceKind: WorkspaceDescriptor["workspaceKind"];
   background?: boolean;
   name: string;
+  /** The parent can be missing from the sidebar: archived, pinned or filtered out. */
+  parentWorkspaceKey?: string;
 }
 
 export interface SidebarStatusWorkspacePlacement extends SidebarWorkspacePlacement {
@@ -331,6 +333,7 @@ function createStructuralWorkspaceEntry(input: {
     serverIds: input.project.hosts.map((host) => host.serverId),
     workspaceKey: input.workspaceKey,
   });
+  const parentWorkspaceKey = input.project.parentKeys?.[input.workspaceKey];
 
   return {
     workspaceKey: identity.workspaceKey,
@@ -343,6 +346,7 @@ function createStructuralWorkspaceEntry(input: {
     projectKind: input.project.projectKind,
     workspaceKind: "checkout",
     name: identity.workspaceId,
+    ...(parentWorkspaceKey ? { parentWorkspaceKey } : {}),
   };
 }
 
@@ -457,6 +461,7 @@ export function buildSidebarProjectsFromStructure(input: {
       iconWorkingDir: project.iconWorkingDir,
       hosts: project.hosts,
       workspaceKeys: project.workspaceKeys,
+      parentKeys: project.parentKeys,
     })),
   });
 }

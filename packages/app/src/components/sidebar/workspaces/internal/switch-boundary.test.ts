@@ -8,6 +8,7 @@ const RENDERER_FILES = [
   "./sidebar-section.tsx",
   "./sidebar-header.tsx",
   "./sidebar-drag-sequence.tsx",
+  "./sidebar-row-tree.tsx",
   "./sidebar-workspace-row.tsx",
 ] as const;
 

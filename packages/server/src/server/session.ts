@@ -4610,6 +4610,8 @@ export class Session {
         return this.handleWorkspaceMarkUnreadRequest(msg);
       case "project.workspace_order.set.request":
         return this.handleProjectWorkspaceOrderSetRequest(msg);
+      case "workspace.parent.set.request":
+        return this.handleWorkspaceParentSetRequest(msg);
       default:
         return undefined;
     }
@@ -5839,6 +5841,93 @@ export class Session {
       });
       emitResponse(false, null, getErrorMessageOr(error, "Failed to pin workspace"));
     }
+  }
+
+  private async handleWorkspaceParentSetRequest(
+    request: Extract<SessionInboundMessage, { type: "workspace.parent.set.request" }>,
+  ): Promise<void> {
+    const { workspaceId, parentWorkspaceId, requestId } = request;
+    const logContext = { workspaceId, parentWorkspaceId, requestId };
+    this.sessionLogger.info(logContext, "session: workspace.parent.set.request");
+    const emitResponse = (
+      accepted: boolean,
+      storedParentId: string | null,
+      error: string | null,
+    ) => {
+      this.emit({
+        type: "workspace.parent.set.response",
+        payload: { requestId, workspaceId, accepted, parentWorkspaceId: storedParentId, error },
+      });
+    };
+
+    try {
+      const refusal = await this.findWorkspaceParentRefusal(workspaceId, parentWorkspaceId);
+      if (refusal) {
+        emitResponse(false, null, refusal);
+        return;
+      }
+      const updatedAt = new Date().toISOString();
+      const updated = await this.workspaceRegistry.update(workspaceId, (existing) => {
+        const { parentWorkspaceId: _previous, ...record } = existing;
+        return {
+          ...record,
+          ...(parentWorkspaceId === null ? {} : { parentWorkspaceId }),
+          updatedAt,
+        };
+      });
+      if (!updated) {
+        emitResponse(false, null, "Workspace not found");
+        return;
+      }
+      emitResponse(true, parentWorkspaceId, null);
+      await this.workspaceUpdates.emitForWorkspaceIds([workspaceId]);
+    } catch (error) {
+      this.sessionLogger.error(
+        { ...logContext, err: error },
+        "session: workspace.parent.set.request error",
+      );
+      this.emit({
+        type: "activity_log",
+        payload: {
+          id: uuidv4(),
+          timestamp: new Date(),
+          type: "error",
+          content: `Failed to set workspace parent: ${getErrorMessage(error)}`,
+        },
+      });
+      emitResponse(false, null, getErrorMessageOr(error, "Failed to set workspace parent"));
+    }
+  }
+
+  private async findWorkspaceParentRefusal(
+    workspaceId: string,
+    parentWorkspaceId: string | null,
+  ): Promise<string | null> {
+    const workspace = await this.workspaceRegistry.get(workspaceId);
+    if (!workspace) return "Workspace not found";
+    if (parentWorkspaceId === null) return null;
+
+    const parent = await this.workspaceRegistry.get(parentWorkspaceId);
+    if (!parent || parent.archivedAt) return "Parent workspace not found";
+
+    // Stored parents can already form a loop.
+    const visited = new Set<string>();
+    let ancestor: PersistedWorkspaceRecord | null = parent;
+    while (ancestor && !visited.has(ancestor.workspaceId)) {
+      if (ancestor.workspaceId === workspaceId) {
+        return "A workspace cannot be under itself or its own child";
+      }
+      visited.add(ancestor.workspaceId);
+      ancestor = ancestor.parentWorkspaceId
+        ? await this.workspaceRegistry.get(ancestor.parentWorkspaceId)
+        : null;
+    }
+
+    // Two workspaces with no project are not in the same one.
+    if (workspace.projectId === null || parent.projectId !== workspace.projectId) {
+      return "The parent must be in the same project";
+    }
+    return null;
   }
 
   private async handleWorkspaceArchiveListRequest(

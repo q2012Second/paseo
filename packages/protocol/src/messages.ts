@@ -1401,6 +1401,14 @@ export const WorkspacePinSetRequestSchema = z.object({
   requestId: z.string(),
 });
 
+export const WorkspaceParentSetRequestSchema = z.object({
+  type: z.literal("workspace.parent.set.request"),
+  workspaceId: z.string(),
+  // Null clears the parent.
+  parentWorkspaceId: z.string().nullable(),
+  requestId: z.string(),
+});
+
 export const WorkspaceBaseBranchSetRequestSchema = z.object({
   type: z.literal("workspace.base_branch.set.request"),
   workspaceId: z.string(),
@@ -2893,6 +2901,17 @@ export const WorkspacePinSetResponsePayloadSchema = z.object({
 export const WorkspacePinSetResponseSchema = z.object({
   type: z.literal("workspace.pin.set.response"),
   payload: WorkspacePinSetResponsePayloadSchema,
+});
+
+export const WorkspaceParentSetResponseSchema = z.object({
+  type: z.literal("workspace.parent.set.response"),
+  payload: z.object({
+    requestId: z.string(),
+    workspaceId: z.string(),
+    accepted: z.boolean(),
+    parentWorkspaceId: z.string().nullable(),
+    error: z.string().nullable(),
+  }),
 });
 
 export const WorkspaceBaseBranchSetResponseSchema = z.object({
@@ -4419,6 +4438,7 @@ export const SessionInboundMessageSchema = z.discriminatedUnion("type", [
   AgentMetadataUpdateRequestSchema,
   WorkspaceMetadataUpdateRequestSchema,
   WorkspacePinSetRequestSchema,
+  WorkspaceParentSetRequestSchema,
   WorkspaceBaseBranchSetRequestSchema,
   WorkspaceLabelListRequestSchema,
   WorkspaceLabelAssignmentSetRequestSchema,
@@ -5053,6 +5073,8 @@ export const ServerInfoStatusPayloadSchema = z
         workspacePinning: z.boolean().optional(),
         // COMPAT(projectWorkspaceOrder): added in v0.24.0, remove gate after 2027-06-23.
         projectWorkspaceOrder: z.boolean().optional(),
+        // COMPAT(workspaceParent): added in v0.24.0, remove gate after 2027-06-24.
+        workspaceParent: z.boolean().optional(),
         // COMPAT(workspaceMarkUnread): added in v0.5.0, remove after 2027-08-20.
         workspaceMarkUnread: z.boolean().optional(),
         // COMPAT(hubRelationship): added in v0.1.X, drop the gate when floor >= v0.1.X.
@@ -5469,7 +5491,8 @@ export const WorkspaceGitHubRuntimePayloadSchema = z
 
 export const WorkspaceDescriptorPayloadSchema = z
   .object({
-    // Informational creation ancestry; independent of placement and lifecycle.
+    // Groups workspaces in lists; independent of placement and lifecycle. The parent can be
+    // archived or absent from the reader's list.
     parentWorkspaceId: z.string().optional(),
     id: z.string(),
     projectId: z.string().nullable(),
@@ -9265,6 +9288,7 @@ export const SessionOutboundMessageSchema = z.discriminatedUnion("type", [
   AgentMetadataUpdateResponseSchema,
   WorkspaceMetadataUpdateResponseSchema,
   WorkspacePinSetResponseSchema,
+  WorkspaceParentSetResponseSchema,
   WorkspaceBaseBranchSetResponseSchema,
   WorkspaceRecoveryInspectResponseSchema,
   WorkspaceRecoveryRestoreResponseSchema,
@@ -9504,6 +9528,7 @@ export type WorkspaceTitleSetResponsePayload = z.infer<
 >;
 export type WorkspacePinSetResponse = z.infer<typeof WorkspacePinSetResponseSchema>;
 export type WorkspacePinSetResponsePayload = z.infer<typeof WorkspacePinSetResponsePayloadSchema>;
+export type WorkspaceParentSetResponse = z.infer<typeof WorkspaceParentSetResponseSchema>;
 export type WorkspaceRecoveryState = z.infer<typeof WorkspaceRecoveryStateSchema>;
 export type WorkspaceRecoveryInspectResponse = z.infer<
   typeof WorkspaceRecoveryInspectResponseSchema
@@ -9705,6 +9730,7 @@ export type ProjectWorkspaceOrderSetRequest = z.infer<typeof ProjectWorkspaceOrd
 export type ProjectRemoveRequest = z.infer<typeof ProjectRemoveRequestSchema>;
 export type WorkspaceTitleSetRequest = z.infer<typeof WorkspaceTitleSetRequestSchema>;
 export type WorkspacePinSetRequest = z.infer<typeof WorkspacePinSetRequestSchema>;
+export type WorkspaceParentSetRequest = z.infer<typeof WorkspaceParentSetRequestSchema>;
 export type AgentMetadataUpdateRequest = z.infer<typeof AgentMetadataUpdateRequestSchema>;
 export type WorkspaceMetadataUpdateRequest = z.infer<typeof WorkspaceMetadataUpdateRequestSchema>;
 export type AgentMetadataUpdateResponse = z.infer<typeof AgentMetadataUpdateResponseSchema>;

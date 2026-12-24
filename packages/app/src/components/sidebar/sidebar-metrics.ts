@@ -206,6 +206,14 @@ export function leadingLineGap(height: number, glyph: SizingValue): LayoutValue 
  */
 export const SIDEBAR_CONTENT_END_INSET = 12;
 
+/** Deeper rows keep the last indent, so a narrow sidebar still has room for their titles. */
+const MAX_INDENT_DEPTH = 4;
+
+/** The left padding of a row that stands under `depth` parents. */
+export function nestedRowPaddingLeft(depth: number): number {
+  return SPACING[2] + Math.min(depth, MAX_INDENT_DEPTH) * SPACING[4];
+}
+
 /** Trailing glyphs centre this far in from the content's end: a row kebab's place. */
 export const TRAILING_GLYPH_INSET = 2;
 

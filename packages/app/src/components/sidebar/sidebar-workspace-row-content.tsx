@@ -15,6 +15,10 @@ import { archivedMarkStyles, archivedRowRecedes } from "@/components/archived-ma
 import { bySizing } from "@/components/ui/control-geometry";
 import { LoadingSpinner } from "@/components/ui/loading-spinner";
 import { ProjectStatusIndicator } from "@/components/sidebar/project-leading-visual";
+import {
+  SidebarRowChevron,
+  type SidebarFoldPress,
+} from "@/components/sidebar/sidebar-group-header";
 
 import type { SidebarSurfaceBackdrop } from "@/styles/surface-backdrop";
 import {
@@ -52,6 +56,7 @@ import { DensityIcon } from "@/components/ui/density-icon";
 import { SCRIM_WIDTH, TrailingActionScrim } from "@/components/ui/trailing-action-scrim";
 import {
   ARCHIVE_BUTTON_FOOTPRINT,
+  HOVER_ACTIONS_WIDTH,
   SidebarWorkspaceArchiveButton,
 } from "@/components/sidebar/sidebar-workspace-menu";
 import { useWorkspaceLabelDefinitions } from "@/workspace-labels";
@@ -165,6 +170,7 @@ function WorkspaceRowLeadingVisual({
   isLoading,
   isArchived,
   reserveIdleStatusIndicatorSpace,
+  foldedStatusBucket,
 }: {
   workspace: SidebarWorkspaceRowSubject;
   isSelectionMode: boolean;
@@ -175,6 +181,7 @@ function WorkspaceRowLeadingVisual({
   isLoading: boolean;
   isArchived: boolean;
   reserveIdleStatusIndicatorSpace: boolean;
+  foldedStatusBucket: SidebarStateBucket | undefined;
 }) {
   if (isSelectionMode) {
     return (
@@ -197,7 +204,8 @@ function WorkspaceRowLeadingVisual({
   }
   return (
     <WorkspaceStatusIndicator
-      bucket={workspace.statusBucket}
+      statusBucket={workspace.statusBucket}
+      foldedStatusBucket={foldedStatusBucket}
       workspaceKind={workspace.workspaceKind}
       loading={isLoading}
       reserveIdleSpace={reserveIdleStatusIndicatorSpace}
@@ -223,6 +231,8 @@ export const SidebarWorkspaceRowContent = memo(function SidebarWorkspaceRowConte
   showShortcutBadge = false,
   reserveIdleStatusIndicatorSpace = true,
   titleEditor = null,
+  fold,
+  foldedStatusBucket,
   children,
 }: {
   workspace: SidebarWorkspaceRowSubject;
@@ -248,6 +258,10 @@ export const SidebarWorkspaceRowContent = memo(function SidebarWorkspaceRowConte
   reserveIdleStatusIndicatorSpace?: boolean;
   /** Takes the title's place, in a box exactly one title line tall, while renaming in place. */
   titleEditor?: ReactNode;
+  /** Present on a row with rows nested under it. */
+  fold?: SidebarFoldPress;
+  /** The status a folded row shows for the rows it hides, in place of its own. */
+  foldedStatusBucket?: SidebarStateBucket;
   children?: ReactNode;
 }) {
   const {
@@ -280,6 +294,7 @@ export const SidebarWorkspaceRowContent = memo(function SidebarWorkspaceRowConte
             isLoading={isLoading}
             isArchived={isArchived}
             reserveIdleStatusIndicatorSpace={reserveIdleStatusIndicatorSpace}
+            foldedStatusBucket={foldedStatusBucket}
           />
         </View>
         <View style={styles.workspaceContentColumn}>
@@ -299,6 +314,7 @@ export const SidebarWorkspaceRowContent = memo(function SidebarWorkspaceRowConte
               workspaceKey={workspace.workspaceKey}
               waitingOn={workspace.waitingOn}
               heartbeatCount={workspace.heartbeatCount}
+              fold={fold}
             >
               {children}
             </WorkspaceTitleTrailing>
@@ -360,23 +376,26 @@ function useRowTextStyles({
 }
 
 /**
- * The right end of the title line: the waiting count, the heartbeat count, then the slot for the
- * time or diff.
+ * The right end of the title line: the fold, the waiting count, the heartbeat count, then the slot
+ * for the time or diff.
  */
 function WorkspaceTitleTrailing({
   workspaceKey,
   waitingOn,
   heartbeatCount,
+  fold,
   children,
 }: {
   workspaceKey: string;
   waitingOn: number;
   heartbeatCount: number;
+  fold?: SidebarFoldPress;
   children?: ReactNode;
 }) {
   const { waitingCount: showWaitingCount, heartbeats: showHeartbeats } = useSidebarRowItems();
   return (
     <View style={styles.workspaceTitleTrailing}>
+      {fold ? <SidebarRowChevron fold={fold} /> : null}
       {showWaitingCount && waitingOn > 0 ? (
         <View style={styles.titleLineBadge}>
           <WorkspaceWaitingCount
@@ -415,16 +434,19 @@ function WorkspaceSelectionCheckbox({
 }
 
 function WorkspaceStatusIndicator({
-  bucket,
+  statusBucket,
+  foldedStatusBucket,
   workspaceKind,
   loading = false,
   reserveIdleSpace = true,
 }: {
-  bucket: SidebarWorkspaceEntry["statusBucket"];
+  statusBucket: SidebarWorkspaceEntry["statusBucket"];
+  foldedStatusBucket?: SidebarStateBucket;
   workspaceKind: SidebarWorkspaceEntry["workspaceKind"];
   loading?: boolean;
   reserveIdleSpace?: boolean;
 }) {
+  const bucket = foldedStatusBucket ?? statusBucket;
   // Busy is the only status that moves, and it is the ring rather than a dot for the same
   // reason it is a dot elsewhere: every status in the sidebar sits in this one slot, so busy
   // has to fill it without displacing anything. A row starting up and a row working are both
@@ -556,6 +578,7 @@ export const sidebarWorkspaceRowStyles = StyleSheet.create((theme) => {
       justifyContent: metrics.scale === 1 ? "flex-start" : "center",
     },
     trailingActionSlotReserved: { minWidth: 18 },
+    hoverActionsReserved: { minWidth: HOVER_ACTIONS_WIDTH },
     trailingActionOverlay: {
       position: "absolute",
       top: 0,
@@ -660,9 +683,12 @@ export function resolveTrailingActionVisibility({
 
 export function SidebarWorkspaceTrailingActionSlot({
   reserveWidth,
+  reserveHoverActions = false,
   children,
 }: {
   reserveWidth: boolean;
+  /** Keeps the hover actions off a control beside the slot, hovered or not. */
+  reserveHoverActions?: boolean;
   children: ReactNode;
 }) {
   return (
@@ -670,6 +696,7 @@ export function SidebarWorkspaceTrailingActionSlot({
       style={[
         sidebarWorkspaceRowStyles.trailingActionSlot,
         reserveWidth && sidebarWorkspaceRowStyles.trailingActionSlotReserved,
+        reserveHoverActions && sidebarWorkspaceRowStyles.hoverActionsReserved,
       ]}
     >
       {children}

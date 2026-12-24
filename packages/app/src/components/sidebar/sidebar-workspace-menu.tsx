@@ -86,6 +86,8 @@ const ARCHIVE_BUTTON_SIZE = 18;
 const ARCHIVE_BUTTON_KEBAB_GAP = 8;
 /** The width the archive button and its gap take up left of the kebab. */
 export const ARCHIVE_BUTTON_FOOTPRINT = ARCHIVE_BUTTON_SIZE + ARCHIVE_BUTTON_KEBAB_GAP;
+/** The width of everything a pointer row reveals on hover: the archive button, then the kebab. */
+export const HOVER_ACTIONS_WIDTH = ARCHIVE_BUTTON_FOOTPRINT + KEBAB_BOX.pointer;
 
 const triggerIconProps = densityIconProps("sm", foregroundMutedColorMapping);
 const triggerIconHoveredProps = densityIconProps("sm", foregroundColorMapping);

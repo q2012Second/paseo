@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { resolveSidebarGroupVisibility } from "@/components/sidebar/sidebar-group-visibility";
+import {
+  findRowUnderFold,
+  resolveSidebarGroupVisibility,
+} from "@/components/sidebar/sidebar-group-visibility";
 import type { SidebarSort } from "@/components/sidebar/sidebar-sort";
 import type {
   SidebarProjectEntry,
@@ -139,6 +142,7 @@ function baseInput(overrides: Partial<ProjectionInput> = {}): ProjectionInput {
     workspacesCollapsed: false,
     collapsedProjectKeys: new Set(),
     collapsedWorkspaceGroupKeys: new Set(),
+    collapsedWorkspaceKeys: new Set(),
     t: i18n.t,
     expanded: new Set(),
     badges: new Map(),
@@ -820,6 +824,203 @@ describe("buildSidebarProjection (unified Phase 2 data model)", () => {
       expect(resolveNoProjectCreateServerId(noProjectTarget, "srv-2")).toBe("srv-2");
       expect(resolveNoProjectCreateServerId(noProjectTarget, "srv-offline")).toBe("srv-1");
       expect(resolveNoProjectCreateServerId(noProjectTarget, null)).toBe("srv-1");
+    });
+  });
+
+  describe("nested workspaces", () => {
+    const sixDone = ["d1", "d2", "d3", "d4", "d5", "d6"];
+
+    /** "child<parent" names a workspace with a parent; "child" is one without. */
+    function nestedInput(options: {
+      specs: string[];
+      folded?: string[];
+      statuses?: Record<string, SidebarWorkspaceEntry["statusBucket"]>;
+      overrides?: Partial<ProjectionInput>;
+    }): ProjectionInput {
+      const items = options.specs.map((spec) => {
+        const [id = "", parentId] = spec.split("<");
+        const workspace = makeWorkspace(id, options.statuses?.[id]);
+        if (parentId) workspace.placement.parentWorkspaceKey = `srv:${parentId}`;
+        return workspace;
+      });
+      const { placements, entries } = makeWorkspaceCollection(items);
+      return baseInput({
+        projects: [makeProject(placements)],
+        pinnedKeys: { pinnedWorkspaceKeys: [], pinnedAtByKey: {} },
+        workspaceEntriesByKey: entries,
+        collapsedWorkspaceKeys: new Set(options.folded?.map((id) => `srv:${id}`)),
+        ...options.overrides,
+      });
+    }
+
+    /** The project's rows as drawn: an indent per level, and the open row under its fold. */
+    function projectView(input: ProjectionInput, openId?: string) {
+      const openKey = openId ? `srv:${openId}` : null;
+      const { sections } = buildSidebarProjection(input);
+      const resolved = resolveSidebarGroupVisibility(
+        findSection(sections, "project:project")?.rows ?? null,
+        openKey,
+      );
+      const lines = resolved.items.flatMap((row) => {
+        const line = `${"  ".repeat(row.nesting?.depth ?? 0)}${workspaceIdFromKey(row.key)}`;
+        const peek = findRowUnderFold([row], openKey);
+        return peek ? [line, `${line} peeks at ${workspaceIdFromKey(peek.key)}`] : [line];
+      });
+      return {
+        lines,
+        items: resolved.items,
+        leading: resolved.leading ? workspaceIdFromKey(resolved.leading.key) : null,
+        hiddenCount: resolved.more?.hiddenCount ?? 0,
+        visibleIds: collectVisibleKeys(sections, openKey).map(workspaceIdFromKey),
+      };
+    }
+
+    it("numbers project rows in tree order and skips those under a folded parent", () => {
+      const specs = ["child<parent", "other", "parent"];
+      const targetIds = (folded: string[]) =>
+        buildSidebarProjection(nestedInput({ specs, folded })).shortcuts.shortcutTargets.map(
+          (target) => target.workspaceId,
+        );
+
+      expect(targetIds([])).toEqual(["other", "parent", "child"]);
+      expect(targetIds(["parent"])).toEqual(["other", "parent"]);
+    });
+
+    it("keeps status grouping flat, whatever is folded", () => {
+      const projection = buildSidebarProjection(
+        nestedInput({
+          specs: ["child<parent", "other", "parent"],
+          folded: ["parent"],
+          overrides: { groupMode: "status" },
+        }),
+      );
+
+      expect(sectionRowIds(findSection(projection.sections, "status:done"))).toHaveLength(3);
+      expect(projection.shortcuts.shortcutTargets).toHaveLength(3);
+    });
+
+    it("counts tree rows against the limit in the order they are shown", () => {
+      const view = projectView(nestedInput({ specs: [...sixDone, "p", "x", "c<p"] }));
+
+      expect(view.lines).toEqual([...sixDone, "p"]);
+      expect(view.hiddenCount).toBe(2);
+      // The arrow stays: the parent has a child, though the limit hides it.
+      expect(view.items[6]?.nesting).toMatchObject({ hasChildren: true, folded: false });
+    });
+
+    it("shows a done parent past the limit when a row under it is active", () => {
+      const open = projectView(
+        nestedInput({
+          specs: [...sixDone, "d7", "p", "c<p", "c2<p"],
+          statuses: { c: "running" },
+        }),
+      );
+      const folded = projectView(
+        nestedInput({
+          specs: [...sixDone, "d7", "p", "c<p", "g<c", "d8"],
+          statuses: { g: "needs_input" },
+          folded: ["p"],
+        }),
+      );
+
+      expect(open.lines).toEqual([...sixDone, "d7", "p", "  c"]);
+      expect(open.hiddenCount).toBe(1);
+      expect(folded.lines).toEqual([...sixDone, "d7", "p"]);
+      expect(folded.hiddenCount).toBe(1);
+    });
+
+    it("leads with the open row that the limit hides", () => {
+      const view = projectView(nestedInput({ specs: [...sixDone, "p", "c<p", "x"] }), "c");
+
+      expect(view.leading).toBe("c");
+      expect(view.lines).toEqual([...sixDone, "p"]);
+      expect(view.hiddenCount).toBe(1);
+    });
+
+    it("keeps the open row under the folded parent that hides it", () => {
+      const view = projectView(
+        nestedInput({ specs: ["p", "c<p", "g<c", "x"], folded: ["p", "c"] }),
+        "g",
+      );
+
+      expect(view.lines).toEqual(["p", "p peeks at g", "x"]);
+      expect(view.leading).toBeNull();
+      expect(view.visibleIds).toEqual(["p", "g", "x"]);
+    });
+
+    it("shows no second row for an open folded parent", () => {
+      expect(projectView(nestedInput({ specs: ["p", "c<p"], folded: ["p"] }), "p").lines).toEqual([
+        "p",
+      ]);
+    });
+
+    it("leads with the open row when the limit hides the folded parent over it", () => {
+      const specs = [...sixDone, "d7", "p", "c<p"];
+      const limited = projectView(nestedInput({ specs, folded: ["p"] }), "c");
+      const expanded = projectView(
+        nestedInput({ specs, folded: ["p"], overrides: { expanded: new Set(["project"]) } }),
+        "c",
+      );
+
+      expect(limited.leading).toBe("c");
+      expect(limited.lines).toEqual([...sixDone, "d7"]);
+      expect(limited.hiddenCount).toBe(1);
+      expect(limited.visibleIds).toEqual(["c", ...sixDone, "d7"]);
+      expect(expanded.leading).toBeNull();
+      expect(expanded.lines).toEqual([...sixDone, "d7", "p", "p peeks at c"]);
+    });
+
+    it("leads with the open row when its folded parent is under a parent that the limit hides", () => {
+      const view = projectView(
+        nestedInput({ specs: [...sixDone, "d7", "p", "c<p", "g<c"], folded: ["c"] }),
+        "g",
+      );
+
+      expect(view.leading).toBe("g");
+      expect(view.lines).toEqual([...sixDone, "d7"]);
+      expect(view.hiddenCount).toBe(2);
+    });
+
+    it("gives a folded parent the most urgent status under it and an open one none", () => {
+      const specs = ["p", "c<p", "g<c"];
+      const statuses = { p: "running", c: "done", g: "failed" } as const;
+      const statusOf = (folded: string[]) =>
+        projectView(nestedInput({ specs, statuses, folded })).items[0]?.nesting?.foldedStatusBucket;
+
+      expect(statusOf(["p"])).toBe("failed");
+      expect(statusOf([])).toBeUndefined();
+    });
+
+    it("counts only the rows that Show more reveals", () => {
+      const specs = [...sixDone, "d7", "p", "c1<p", "c2<p"];
+
+      expect(projectView(nestedInput({ specs })).hiddenCount).toBe(3);
+      expect(projectView(nestedInput({ specs, folded: ["p"] })).hiddenCount).toBe(1);
+      const shown = projectView(
+        nestedInput({ specs, folded: ["p"], overrides: { expanded: new Set(["project"]) } }),
+      );
+      expect(shown.lines).toEqual([...sixDone, "d7", "p"]);
+    });
+
+    it("folds a collapsed project to the open row, at any depth", () => {
+      const view = projectView(
+        nestedInput({
+          specs: ["p", "c<p"],
+          folded: ["p"],
+          overrides: { collapsedProjectKeys: new Set(["project"]) },
+        }),
+        "c",
+      );
+
+      expect(view.leading).toBe("c");
+      expect(view.lines).toEqual([]);
+    });
+
+    it("reuses the rows of an unchanged tree, the hidden ones included", () => {
+      const options = { specs: ["p", "c<p", "x"], folded: ["p"] };
+      const first = buildSidebarProjection(nestedInput(options));
+
+      expect(buildSidebarProjection(nestedInput(options), first)).toBe(first);
     });
   });
 

@@ -4898,6 +4898,23 @@ export class DaemonClientCore {
     return { pinnedAt: payload.pinnedAt };
   }
 
+  /** Groups the workspace under another one of its project. `null` clears the parent. */
+  async setWorkspaceParent(
+    workspaceId: string,
+    parentWorkspaceId: string | null,
+    requestId?: string,
+  ): Promise<{ parentWorkspaceId: string | null }> {
+    const payload =
+      await this.sendNamespacedCorrelatedSessionRequest<"workspace.parent.set.response">({
+        requestId,
+        message: { type: "workspace.parent.set.request", workspaceId, parentWorkspaceId },
+      });
+    if (!payload.accepted) {
+      throw new Error(payload.error ?? "setWorkspaceParent rejected");
+    }
+    return { parentWorkspaceId: payload.parentWorkspaceId };
+  }
+
   async setWorkspaceBaseBranch(options: {
     workspaceId: string;
     baseRef: string;

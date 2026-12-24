@@ -10,6 +10,7 @@ import {
   toggleArchivedExpanded,
   togglePinnedCollapsed,
   toggleProjectCollapsed,
+  toggleWorkspaceCollapsed,
   toggleWorkspaceGroupCollapsed,
   toggleWorkspacesCollapsed,
 } from "@/stores/sidebar-collapsed-sections-store/state";
@@ -18,6 +19,7 @@ function emptyState(): CollapsedProjectsState {
   return {
     collapsedProjectKeys: new Set(),
     collapsedWorkspaceGroupKeys: new Set(),
+    collapsedWorkspaceKeys: new Set(),
     collapsedPinned: false,
     collapsedWorkspaces: false,
     collapsedPlugins: false,
@@ -42,6 +44,7 @@ describe("sidebar collapsed projects transitions", () => {
     const state: CollapsedProjectsState = {
       collapsedProjectKeys: new Set(["project-a", "project-b"]),
       collapsedWorkspaceGroupKeys: new Set(["running"]),
+      collapsedWorkspaceKeys: new Set(["host:parent"]),
       collapsedPinned: true,
       collapsedWorkspaces: true,
       collapsedPlugins: false,
@@ -51,11 +54,25 @@ describe("sidebar collapsed projects transitions", () => {
     expect(serializeCollapsedProjects(state)).toEqual({
       collapsedProjectKeys: ["project-a", "project-b"],
       collapsedWorkspaceGroupKeys: ["running"],
+      collapsedWorkspaceKeys: ["host:parent"],
       collapsedPinned: true,
       collapsedWorkspaces: true,
       collapsedPlugins: false,
       expandedArchived: true,
     });
+  });
+
+  it("toggles folded parent workspaces and restores them from storage", () => {
+    let state = toggleWorkspaceCollapsed(emptyState(), "host:a");
+    state = toggleWorkspaceCollapsed(state, "host:b");
+    state = toggleWorkspaceCollapsed(state, "host:a");
+    expect(Array.from(state.collapsedWorkspaceKeys)).toEqual(["host:b"]);
+
+    const restored = mergePersistedCollapsedProjects(
+      serializeCollapsedProjects(state),
+      emptyState(),
+    );
+    expect(Array.from(restored.collapsedWorkspaceKeys)).toEqual(["host:b"]);
   });
 
   it("toggles and restores the pinned section collapse flag", () => {
@@ -129,11 +146,13 @@ describe("sidebar collapsed sections across versions", () => {
     expect(restored.collapsedPinned).toBe(true);
     expect(restored.collapsedWorkspaces).toBe(false);
     expect(restored.expandedArchived).toBe(false);
+    expect(Array.from(restored.collapsedWorkspaceKeys)).toEqual([]);
   });
 
   it("keeps it all when a newer build saved a section this build does not know", async () => {
     const restored = await restore({
       collapsedProjectKeys: ["project-a"],
+      collapsedWorkspaceKeys: ["host:parent"],
       collapsedPinned: true,
       collapsedWorkspaces: true,
       expandedArchived: true,
@@ -141,6 +160,7 @@ describe("sidebar collapsed sections across versions", () => {
     });
 
     expect(Array.from(restored.collapsedProjectKeys)).toEqual(["project-a"]);
+    expect(Array.from(restored.collapsedWorkspaceKeys)).toEqual(["host:parent"]);
     expect(restored.collapsedPinned).toBe(true);
     expect(restored.collapsedWorkspaces).toBe(true);
     expect(restored.expandedArchived).toBe(true);

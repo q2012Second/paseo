@@ -1,4 +1,4 @@
-import { memo, useCallback, useMemo, useSyncExternalStore, type MutableRefObject } from "react";
+import { memo, useCallback, useMemo, type MutableRefObject } from "react";
 import { router, type Href } from "expo-router";
 import { useTranslation } from "react-i18next";
 import { View } from "react-native";
@@ -6,7 +6,6 @@ import type { GestureType } from "react-native-gesture-handler";
 import { StyleSheet } from "react-native-unistyles";
 import Plus from "lucide-react-native/icons/plus";
 import type { SortableListRenderItemInfo } from "@/dnd";
-import { useIsSidebarSelectionMode } from "@/sidebar-selection";
 import {
   SidebarFilterEmptyState,
   SidebarProjectEmptyState,
@@ -20,9 +19,10 @@ import { SidebarSectionBody } from "@/components/sidebar/sidebar-section-header"
 import type { ToggleSidebarWorkspacePin } from "@/hooks/use-sidebar-workspace-pin";
 import { buildNewWorkspaceRoute } from "@/utils/host-routes";
 import { resolveProjectCreateHost } from "@/utils/sidebar-project-row-model";
-import { useSidebarModelStores } from "./model-provider";
+import { useSelectedKeyAmong, useSidebarModelStores } from "./model-provider";
 import { SidebarDragSequence } from "./sidebar-drag-sequence";
 import { SidebarHeader } from "./sidebar-header";
+import { SidebarRowTree } from "./sidebar-row-tree";
 import { SidebarWorkspaceRow } from "./sidebar-workspace-row";
 import type {
   Block,
@@ -32,44 +32,28 @@ import type {
   RowOrder,
   SectionOrder,
   SectionRowVisibility,
-  SidebarRowPlacement,
   SidebarSection,
 } from "./types";
 
-const NOOP = () => {};
 const EMPTY_WATCHED_KEYS: readonly string[] = [];
-const rowKeyExtractor = (row: SidebarRowPlacement) => row.key;
 const sectionKeyExtractor = (section: SidebarSection) => section.orderKey ?? section.key;
 
 /**
  * Resolves a section's visible rows against active selection. Sections with no hidden rows
  * (`null` or `kind === "all"`) never subscribe to `selectionStore`; `collapsed` and `truncated`
- * sections subscribe strictly to their hidden/overflow keys.
+ * sections subscribe strictly to their hidden/overflow keys. A row with a fold watches the keys
+ * under it itself.
  */
 function useResolvedSectionRows(rows: SectionRowVisibility | null): ResolvedSectionRows {
-  const stores = useSidebarModelStores();
   const watchedKeys = useMemo(() => {
     if (rows === null || rows.kind === "all") return EMPTY_WATCHED_KEYS;
     const source = rows.kind === "collapsed" ? rows.hiddenItems : rows.overflowItems;
-    return source.map((row) => row.key);
+    return source.flatMap((row) => [
+      row.key,
+      ...(row.nesting?.hiddenRows.map((hidden) => hidden.key) ?? []),
+    ]);
   }, [rows]);
-
-  const subscribe = useCallback(
-    (listener: () => void) =>
-      watchedKeys.length > 0 ? stores.selectionStore.subscribeKeys(watchedKeys, listener) : NOOP,
-    [stores, watchedKeys],
-  );
-
-  const getSnapshot = useCallback(() => {
-    if (watchedKeys.length === 0) return null;
-    const activeKey = stores.selectionStore.getEffectiveKey();
-    if (activeKey !== null && watchedKeys.includes(activeKey)) {
-      return activeKey;
-    }
-    return null;
-  }, [stores, watchedKeys]);
-
-  const matchedKey = useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
+  const matchedKey = useSelectedKeyAmong(watchedKeys);
   return useMemo(() => resolveSidebarGroupVisibility(rows, matchedKey), [matchedKey, rows]);
 }
 
@@ -159,21 +143,15 @@ function TopLevelSectionView({
   if (resolved.listTestID !== null) {
     rowListNode =
       resolved.order !== null ? (
-        <DraggableRowsBlock
-          items={resolved.items}
+        <SidebarRowTree
+          rows={resolved.items}
           order={resolved.order}
           testID={resolved.listTestID}
           callbacks={callbacks}
         />
       ) : (
         <View testID={resolved.listTestID}>
-          {resolved.items.map((row) => (
-            <SidebarWorkspaceRow
-              key={row.key}
-              row={row}
-              onToggleWorkspacePin={callbacks.onToggleWorkspacePin}
-            />
-          ))}
+          <SidebarRowTree rows={resolved.items} order={null} callbacks={callbacks} />
         </View>
       );
   }
@@ -284,13 +262,7 @@ function GroupSectionView({
             onToggleWorkspacePin={callbacks.onToggleWorkspacePin}
           />
         ) : null}
-        {resolved.items.map((row) => (
-          <SidebarWorkspaceRow
-            key={row.key}
-            row={row}
-            onToggleWorkspacePin={callbacks.onToggleWorkspacePin}
-          />
-        ))}
+        <SidebarRowTree rows={resolved.items} order={null} callbacks={callbacks} />
         <SectionMoreLink
           expandKey={section.expandKey}
           more={resolved.more}
@@ -308,8 +280,8 @@ function GroupSectionView({
             onToggleWorkspacePin={callbacks.onToggleWorkspacePin}
           />
         ) : null}
-        <DraggableRowsBlock
-          items={resolved.items}
+        <SidebarRowTree
+          rows={resolved.items}
           order={resolved.order}
           testID={resolved.listTestID}
           callbacks={callbacks}
@@ -408,52 +380,6 @@ function SectionBlockView({
         />
       );
   }
-}
-
-function DraggableRowsBlock({
-  items,
-  order,
-  testID,
-  callbacks,
-}: {
-  items: readonly SidebarRowPlacement[];
-  order: RowOrder;
-  testID: string;
-  callbacks: SidebarSectionCallbacks;
-}) {
-  const { onToggleWorkspacePin, onReorderRows, parentGestureRef } = callbacks;
-  const isSelectionMode = useIsSidebarSelectionMode();
-
-  const renderRow = useCallback(
-    ({ item, isDragging }: SortableListRenderItemInfo<SidebarRowPlacement>) => (
-      <SidebarWorkspaceRow
-        row={item}
-        onToggleWorkspacePin={onToggleWorkspacePin}
-        draggable={!isSelectionMode}
-        isDragging={isDragging}
-      />
-    ),
-    [isSelectionMode, onToggleWorkspacePin],
-  );
-
-  const handleReorderKeys = useCallback(
-    (keys: string[]) => {
-      onReorderRows(order, keys);
-    },
-    [onReorderRows, order],
-  );
-
-  return (
-    <SidebarDragSequence
-      items={items}
-      keyExtractor={rowKeyExtractor}
-      renderItem={renderRow}
-      onReorderKeys={handleReorderKeys}
-      disabled={isSelectionMode}
-      testID={testID}
-      parentGestureRef={parentGestureRef}
-    />
-  );
 }
 
 function DraggableSectionsBlock({

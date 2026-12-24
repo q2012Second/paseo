@@ -457,6 +457,9 @@ function useSidebarFilteredData(options: {
   const collapsedWorkspaceGroupKeys = useSidebarCollapsedSectionsStore(
     (state) => state.collapsedWorkspaceGroupKeys,
   );
+  const collapsedWorkspaceKeys = useSidebarCollapsedSectionsStore(
+    (state) => state.collapsedWorkspaceKeys,
+  );
   const pinnedCollapsed = useSidebarCollapsedSectionsStore((state) => state.collapsedPinned);
   const workspacesCollapsed = useSidebarCollapsedSectionsStore(
     (state) => state.collapsedWorkspaces,
@@ -619,6 +622,7 @@ function useSidebarFilteredData(options: {
     resolvedProjectFilters,
     collapsedProjectKeys,
     collapsedWorkspaceGroupKeys,
+    collapsedWorkspaceKeys,
     pinnedCollapsed,
     workspacesCollapsed,
     pinnedWorkspaceOrder,
@@ -828,6 +832,7 @@ function SidebarVisualProducerCore({
           workspacesCollapsed: data.workspacesCollapsed,
           collapsedProjectKeys: data.collapsedProjectKeys,
           collapsedWorkspaceGroupKeys: data.collapsedWorkspaceGroupKeys,
+          collapsedWorkspaceKeys: data.collapsedWorkspaceKeys,
           t,
           expanded: effectiveExpanded,
           badges,
@@ -849,6 +854,7 @@ function SidebarVisualProducerCore({
       connected,
       data.collapsedProjectKeys,
       data.collapsedWorkspaceGroupKeys,
+      data.collapsedWorkspaceKeys,
       data.filteredProjects,
       data.filteredUnownedWorkspaces,
       data.filteredWorkspaceEntriesByKey,
@@ -948,6 +954,7 @@ function SidebarShortcutProducer({ stores }: { stores: SidebarModelStores }): nu
           workspacesCollapsed: data.workspacesCollapsed,
           collapsedProjectKeys: data.collapsedProjectKeys,
           collapsedWorkspaceGroupKeys: data.collapsedWorkspaceGroupKeys,
+          collapsedWorkspaceKeys: data.collapsedWorkspaceKeys,
           t,
         },
         stores.shortcutStore.getSnapshot().shortcutModel,
@@ -955,6 +962,7 @@ function SidebarShortcutProducer({ stores }: { stores: SidebarModelStores }): nu
     [
       data.collapsedProjectKeys,
       data.collapsedWorkspaceGroupKeys,
+      data.collapsedWorkspaceKeys,
       data.filteredProjects,
       data.filteredUnownedWorkspaces,
       data.filteredWorkspaceEntriesByKey,
@@ -1110,6 +1118,25 @@ export function useIsSidebarRowSelected(workspaceKey: string): boolean {
     () => stores.selectionStore.isKeySelected(workspaceKey),
     [stores, workspaceKey],
   );
+  return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
+}
+
+/**
+ * The selected row's key when it is one of `keys`. Subscribes to those keys alone, so no other
+ * selection change renders the caller.
+ */
+export function useSelectedKeyAmong(keys: readonly string[]): string | null {
+  const stores = useSidebarModelStores();
+  const subscribe = useCallback(
+    (listener: () => void) =>
+      keys.length > 0 ? stores.selectionStore.subscribeKeys(keys, listener) : NOOP,
+    [stores, keys],
+  );
+  const getSnapshot = useCallback(() => {
+    if (keys.length === 0) return null;
+    const activeKey = stores.selectionStore.getEffectiveKey();
+    return activeKey !== null && keys.includes(activeKey) ? activeKey : null;
+  }, [stores, keys]);
   return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
 }
 

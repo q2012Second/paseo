@@ -37,19 +37,25 @@ import { getServerId } from "../support/helpers/server-id";
 import {
   clearSidebarLabelFilter,
   copyBranchNameFromSidebar,
+  dragWorkspaceRowOnto,
   expectDomTestIdOrder,
   expectMobileAgentSidebarHidden,
   expectMobileAgentSidebarVisible,
   expectWorkspaceAbsentFromSidebar,
   filterSidebarByLabel,
+  hideWorkspaceTimestamps,
   listOfferedSidebarSorts,
+  nestedWorkspaces,
   openMobileAgentSidebar,
+  openWorkspaceContextMenu,
   openWorkspaceFromSidebar,
   pinWorkspaceFromSidebar,
   readSidebarSortValue,
+  readWorkspaceIndents,
   selectSidebarGrouping,
   selectSidebarSort,
   selectSidebarStatusGrouping,
+  workspaceFold,
   workspaceRowTestId,
 } from "../support/helpers/sidebar";
 import {
@@ -568,9 +574,8 @@ async function touchDragFirstRowAfterSecond(rows: Locator) {
       type: "touchStart",
       touchPoints: [{ x, y: startY }],
     });
-    // Movement before dnd-kit lifts the row scrolls the list. It marks the lifted row as pressed.
-    const liftedRow = rows.nth(0).locator("xpath=ancestor::*[@aria-pressed='true']");
-    await expect.poll(() => liftedRow.count(), { intervals: [50] }).toBe(1);
+    // Movement before the row lifts scrolls the list.
+    await expect(page.getByTestId("dnd-overlay-preview")).toHaveCount(1);
     for (let move = 1; move <= 8; move += 1) {
       await input.send("Input.dispatchTouchEvent", {
         type: "touchMove",
@@ -672,6 +677,320 @@ async function runSharedManualOrderJourney(browser: Browser, page: Page): Promis
     },
     () => cleanups,
   );
+}
+
+interface WorkspaceFamily {
+  seed: SeededWorkspace;
+  parent: string;
+  first: string;
+  second: string;
+  grandchild: string;
+  other: string;
+  /** Newest first, the order of a list without nesting. */
+  flat: string[];
+}
+
+/** Runs with five workspaces that have no parent yet. */
+async function withWorkspaceFamily(
+  repoPrefix: string,
+  run: (family: WorkspaceFamily) => Promise<void>,
+) {
+  const seed = await seedWorkspace({ repoPrefix, title: "Other" });
+  async function add(title: string) {
+    const created = await seed.client.createWorkspace({
+      source: { kind: "directory", path: seed.repoPath, projectId: seed.projectId },
+      title,
+    });
+    if (!created.workspace) throw new Error(created.error ?? "Workspace creation failed");
+    return created.workspace.id;
+  }
+  await withCleanups(
+    async () => {
+      const other = seed.workspaceId;
+      const grandchild = await add("Grandchild");
+      const second = await add("Second child");
+      const first = await add("First child");
+      const parent = await add("Parent");
+      const flat = [parent, first, second, grandchild, other];
+      await run({ seed, parent, first, second, grandchild, other, flat });
+    },
+    () => [() => seed.cleanup()],
+  );
+}
+
+async function nestFamily({ seed, parent, first, second, grandchild }: WorkspaceFamily) {
+  await seed.client.setWorkspaceParent(first, parent);
+  await seed.client.setWorkspaceParent(second, parent);
+  await seed.client.setWorkspaceParent(grandchild, first);
+}
+
+async function workspaceRowHeights(page: Page, ids: string[]) {
+  const boxes = await Promise.all(ids.map((id) => visibleBoundingBox(workspaceRow(page, id))));
+  return boxes.map((box) => box.height);
+}
+
+async function runWorkspaceNestingJourney(page: Page, family: WorkspaceFamily): Promise<void> {
+  const { parent, first, second, grandchild, other, flat } = family;
+  await gotoAppShell(page);
+  await waitForSidebarHydration(page);
+  await expectTrackedWorkspaceOrder(page, flat, flat);
+  const [flatHeight] = await workspaceRowHeights(page, [parent]);
+
+  await nestFamily(family);
+  await expectTrackedWorkspaceOrder(page, flat, [parent, first, grandchild, second, other]);
+  await expectWorkspaceOrder(nestedWorkspaces(page, parent), [first, grandchild, second]);
+  await expectWorkspaceOrder(nestedWorkspaces(page, first), [grandchild]);
+  expect(await readWorkspaceIndents(page, [other, parent, first, second, grandchild])).toEqual([
+    0, 0, 16, 16, 32,
+  ]);
+
+  await expect(page.locator('[data-testid^="sidebar-workspace-fold-"]')).toHaveCount(2);
+  await expect(workspaceFold(page, parent)).toBeVisible();
+  await expect(workspaceFold(page, first)).toBeVisible();
+  expect(await workspaceRowHeights(page, [parent, first, grandchild, other])).toEqual(
+    Array(4).fill(flatHeight),
+  );
+}
+
+/** The part of the screen a press at the arrow's centre reaches. */
+async function expectFoldOnTop(fold: Locator) {
+  expect(
+    await fold.evaluate((element) => {
+      const { x, y, width, height } = element.getBoundingClientRect();
+      return element.contains(document.elementFromPoint(x + width / 2, y + height / 2));
+    }),
+  ).toBe(true);
+}
+
+async function runWorkspaceFoldJourney(page: Page, family: WorkspaceFamily): Promise<void> {
+  const { seed, parent, first, second, grandchild, other, flat } = family;
+  await nestFamily(family);
+  await gotoAppShell(page);
+  await waitForSidebarHydration(page);
+  const unfolded = [parent, first, grandchild, second, other];
+  const fold = workspaceFold(page, parent);
+  const parentRow = workspaceRow(page, parent);
+  await expectTrackedWorkspaceOrder(page, flat, unfolded);
+  // With nothing at the end of the row, only reserved space keeps the hover actions off the arrow.
+  await hideWorkspaceTimestamps(page);
+  await expect(parentRow).toHaveText("Parent");
+  const urlBefore = page.url();
+
+  await test.step("a hovered row keeps its actions beside the arrow", async () => {
+    await page.mouse.move(1200, 400);
+    const restingPlace = await visibleBoundingBox(fold);
+    await parentRow.hover();
+    const archive = page.getByTestId(`sidebar-workspace-archive-button-${getServerId()}:${parent}`);
+    await expect(archive).toBeVisible();
+    await expect(
+      page.getByTestId(`sidebar-workspace-kebab-${getServerId()}:${parent}`),
+    ).toBeVisible();
+    const hoveredPlace = await visibleBoundingBox(fold);
+    expect(hoveredPlace).toEqual(restingPlace);
+    expect(hoveredPlace.x + hoveredPlace.width).toBeLessThanOrEqual(
+      (await visibleBoundingBox(archive)).x,
+    );
+    await expectFoldOnTop(fold);
+  });
+
+  await test.step("a press hides and shows the rows, and opens or archives nothing", async () => {
+    await expect(fold).toHaveAttribute("aria-expanded", "true");
+    await fold.click();
+    await expectTrackedWorkspaceOrder(page, flat, [parent, other]);
+    await expect(fold).toHaveAttribute("aria-expanded", "false");
+    await fold.press("Enter");
+    await expectTrackedWorkspaceOrder(page, flat, unfolded);
+    expect(page.url()).toBe(urlBefore);
+    await expect(parentRow).toHaveAttribute("aria-selected", "false");
+    const { entries } = await seed.client.fetchWorkspaces({
+      filter: { projectId: seed.projectId },
+    });
+    expect(new Set(entries.map((entry) => entry.id))).toEqual(new Set(flat));
+  });
+
+  await test.step("Space folds too when no composer takes the key", async () => {
+    await page.getByTestId("sidebar-schedules").click();
+    await expect(page).toHaveURL(/\/schedules$/);
+    await fold.press("Space");
+    await expectTrackedWorkspaceOrder(page, flat, [parent, other]);
+    await fold.press("Space");
+    await expectTrackedWorkspaceOrder(page, flat, unfolded);
+    await expect(page).toHaveURL(/\/schedules$/);
+    await page.goBack();
+    await expect(page).toHaveURL(urlBefore);
+  });
+
+  await test.step("a folded parent shows a hidden row's status but keeps its own menu", async () => {
+    await fold.click();
+    await expectTrackedWorkspaceOrder(page, flat, [parent, other]);
+    const agent = await seed.client.createAgent({
+      provider: "mock",
+      model: "e2e-fast-stream",
+      modeId: "load-test",
+      cwd: seed.repoPath,
+      workspaceId: grandchild,
+      title: "Hidden agent",
+    });
+    await promptWorkspace(seed, agent.id);
+    await expect(parentRow.getByTestId("workspace-status-indicator-attention")).toBeVisible();
+    await openWorkspaceContextMenu(page, parent);
+    const menu = page.getByTestId(`sidebar-workspace-context-menu-${getServerId()}:${parent}`);
+    await expect(menu.getByRole("menuitem", { name: "Archive" })).toBeVisible();
+    await expect(menu.getByRole("menuitem", { name: "Mark as read" })).toHaveCount(0);
+  });
+
+  await test.step("the fold survives a reload", async () => {
+    await reconnectSidebar(page);
+    await expectTrackedWorkspaceOrder(page, flat, [parent, other]);
+    await fold.click();
+    await expectTrackedWorkspaceOrder(page, flat, unfolded);
+    await expect(workspaceRow(page, grandchild)).toBeVisible();
+  });
+}
+
+async function runNestedManualDragJourney(page: Page, family: WorkspaceFamily): Promise<void> {
+  const { seed, parent, first, second, grandchild, other, flat } = family;
+  const expectHostOrder = (ids: string[]) =>
+    expect
+      .poll(async () => {
+        const { projects } = await seed.client.listProjects();
+        return projects.find((project) => project.projectId === seed.projectId)?.workspaceOrder;
+      })
+      .toEqual(ids);
+  await nestFamily(family);
+  await gotoAppShell(page);
+  await waitForSidebarHydration(page);
+  await selectWorkspaceSort(page, "Manual");
+  const nested = [parent, first, grandchild, second, other];
+  await expectTrackedWorkspaceOrder(page, flat, nested);
+
+  await test.step("the arrow's keys fold and do not lift the row", async () => {
+    const urlBefore = page.url();
+    // A composer on the screen takes Space for its voice mute shortcut.
+    await page.getByTestId("sidebar-schedules").click();
+    await expect(page).toHaveURL(/\/schedules$/);
+    const fold = workspaceFold(page, parent);
+    for (const key of ["Space", "Enter"]) {
+      await fold.press(key);
+      await expectTrackedWorkspaceOrder(page, flat, [parent, other]);
+      await fold.press("ArrowDown");
+      await fold.press(key);
+      await expectTrackedWorkspaceOrder(page, flat, nested);
+    }
+    await page.goBack();
+    await expect(page).toHaveURL(urlBefore);
+  });
+
+  await test.step("a child goes past its sibling", async () => {
+    await dragWorkspaceRowOnto(page, first, second);
+    await expectTrackedWorkspaceOrder(page, flat, [parent, second, first, grandchild, other]);
+    await expectHostOrder([parent, second, first, grandchild, other]);
+  });
+
+  const moved = [other, parent, second, first, grandchild];
+  await test.step("a parent takes its children along", async () => {
+    await dragWorkspaceRowOnto(page, parent, other);
+    await expectTrackedWorkspaceOrder(page, flat, moved);
+    await expectHostOrder([other, second, first, grandchild, parent]);
+  });
+
+  await test.step("a child dropped outside its group goes back", async () => {
+    await dragWorkspaceRowOnto(page, first, other);
+    await expectTrackedWorkspaceOrder(page, flat, moved);
+    await expectHostOrder([other, second, first, grandchild, parent]);
+  });
+
+  await reconnectSidebar(page);
+  await expectTrackedWorkspaceOrder(page, flat, moved);
+}
+
+async function runPhoneNestingJourney(
+  browser: Browser,
+  page: Page,
+  family: WorkspaceFamily,
+): Promise<void> {
+  const { parent, first, second, grandchild, other, flat } = family;
+  await gotoAppShell(page);
+  await waitForSidebarHydration(page);
+  await selectWorkspaceSort(page, "Manual");
+  await expectTrackedWorkspaceOrder(page, flat, flat);
+  const phone = await openPhone(browser, page);
+  await withCleanups(
+    async () => {
+      await expectTrackedWorkspaceOrder(phone.page, flat, flat);
+
+      await nestFamily(family);
+      const nested = [parent, first, grandchild, second, other];
+      await expectTrackedWorkspaceOrder(phone.page, flat, nested);
+      await expectTrackedWorkspaceOrder(page, flat, nested);
+      expect(await readWorkspaceIndents(phone.page, [other, first, grandchild])).toEqual([
+        0, 16, 32,
+      ]);
+      const [parentHeight, leafHeight] = await workspaceRowHeights(phone.page, [parent, other]);
+      expect(parentHeight).toBe(leafHeight);
+
+      await test.step("a tap on the arrow folds on this device only", async () => {
+        const urlBefore = phone.page.url();
+        await workspaceFold(phone.page, first).tap();
+        await expectTrackedWorkspaceOrder(phone.page, flat, [parent, first, second, other]);
+        expect(phone.page.url()).toBe(urlBefore);
+        await expectTrackedWorkspaceOrder(page, flat, nested);
+        await workspaceFold(phone.page, first).tap();
+        await expectTrackedWorkspaceOrder(phone.page, flat, nested);
+      });
+
+      await test.step("a touch drag among siblings reaches the desktop", async () => {
+        await touchDragFirstRowAfterSecond(
+          workspaceRow(phone.page, first).or(workspaceRow(phone.page, second)),
+        );
+        const dragged = [parent, second, first, grandchild, other];
+        await expectTrackedWorkspaceOrder(phone.page, flat, dragged);
+        await expectTrackedWorkspaceOrder(page, flat, dragged);
+      });
+    },
+    () => [phone.close],
+  );
+}
+
+async function runMissingParentJourney(page: Page, family: WorkspaceFamily): Promise<void> {
+  const { seed, parent, first, second, grandchild, other, flat } = family;
+  await nestFamily(family);
+  await gotoAppShell(page);
+  await waitForSidebarHydration(page);
+  const nested = [parent, first, grandchild, second, other];
+  await expectTrackedWorkspaceOrder(page, flat, nested);
+
+  await test.step("a pinned parent", async () => {
+    await seed.client.setWorkspacePinned(parent, true);
+    await expect(workspaceRow(page.getByTestId("sidebar-pinned-section"), parent)).toBeVisible();
+    await expect(nestedWorkspaces(page, parent)).toHaveCount(0);
+    await expect(workspaceFold(page, parent)).toHaveCount(0);
+    expect(await readWorkspaceIndents(page, [other, first, second, grandchild])).toEqual([
+      0, 0, 0, 16,
+    ]);
+    await seed.client.setWorkspacePinned(parent, false);
+    await expect(nestedWorkspaces(page, parent)).toBeVisible();
+    await expectTrackedWorkspaceOrder(page, flat, nested);
+  });
+
+  await test.step("a cleared parent", async () => {
+    await seed.client.setWorkspaceParent(second, null);
+    // The row mounts again in its new list, so a read can meet it half-way.
+    await expect(async () => {
+      expect(await readWorkspaceIndents(page, [other, first, second, grandchild])).toEqual([
+        0, 16, 0, 32,
+      ]);
+    }).toPass({ timeout: 10_000 });
+    await expectTrackedWorkspaceOrder(page, flat, nested);
+  });
+
+  await test.step("an archived parent", async () => {
+    await seed.client.archiveWorkspace(parent);
+    await expectTrackedWorkspaceOrder(page, flat, [first, grandchild, second, other]);
+    expect(await readWorkspaceIndents(page, [other, first, second, grandchild])).toEqual([
+      0, 0, 0, 16,
+    ]);
+  });
 }
 
 async function runCompactGroupOverflowJourney(page: Page): Promise<void> {
@@ -1881,6 +2200,42 @@ test.describe("Sidebar ordering, drag-reorder, and compact group overflow", () =
     page,
   }) => {
     await runCompactGroupOverflowJourney(page);
+  });
+});
+
+test.describe("Sidebar workspaces nested under a parent", () => {
+  test.describe.configure({ timeout: 180_000 });
+
+  test("workspaces nest under their parent as soon as the host links them", async ({ page }) => {
+    await withWorkspaceFamily("sidebar-tree-", (family) =>
+      runWorkspaceNestingJourney(page, family),
+    );
+  });
+
+  test("the arrow folds the nested rows and does nothing else", async ({ page }) => {
+    await withWorkspaceFamily("sidebar-fold-", (family) => runWorkspaceFoldJourney(page, family));
+  });
+
+  test("a Manual drag moves a workspace among its siblings, with the rows under it", async ({
+    page,
+  }) => {
+    await withWorkspaceFamily("sidebar-tree-drag-", (family) =>
+      runNestedManualDragJourney(page, family),
+    );
+  });
+
+  test("a phone shows the same nesting and shares its drags", async ({ browser, page }) => {
+    await withWorkspaceFamily("sidebar-tree-phone-", (family) =>
+      runPhoneNestingJourney(browser, page, family),
+    );
+  });
+
+  test("nested workspaces go to the top level when their parent leaves the list", async ({
+    page,
+  }) => {
+    await withWorkspaceFamily("sidebar-tree-orphans-", (family) =>
+      runMissingParentJourney(page, family),
+    );
   });
 });
 

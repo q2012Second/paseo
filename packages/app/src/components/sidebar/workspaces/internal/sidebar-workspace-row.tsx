@@ -1,4 +1,8 @@
-import { sidebarMetrics, SIDEBAR_CONTENT_END_INSET } from "@/components/sidebar/sidebar-metrics";
+import {
+  nestedRowPaddingLeft,
+  sidebarMetrics,
+  SIDEBAR_CONTENT_END_INSET,
+} from "@/components/sidebar/sidebar-metrics";
 import { useWorkspaceRowPress } from "../../../../../modules/paseo-press-feedback";
 import { memo, useCallback, useMemo, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
@@ -63,12 +67,17 @@ import {
 import { useSidebarDragPressGuard } from "./sidebar-drag-sequence";
 import { useSidebarWorkspaceSwitch } from "./sidebar-workspace-switch-context";
 import type { SidebarRowPlacement } from "./types";
+import { useSidebarWorkspaceRowFold, type SidebarRowFold } from "./use-sidebar-row-fold";
 
 export interface SidebarWorkspaceRowProps {
   row: SidebarRowPlacement;
   onToggleWorkspacePin: ToggleSidebarWorkspacePin;
   reserveIdleStatusIndicatorSpace?: boolean;
   draggable?: boolean;
+  /** How many indents the row is drawn at. */
+  depth?: number;
+  /** Present on a row with rows nested under it. */
+  fold?: SidebarRowFold;
   isDragging?: boolean;
 }
 
@@ -83,6 +92,8 @@ export const SidebarWorkspaceRow = memo(function SidebarWorkspaceRow({
   onToggleWorkspacePin,
   reserveIdleStatusIndicatorSpace = true,
   draggable = false,
+  depth = 0,
+  fold,
   isDragging = false,
 }: SidebarWorkspaceRowProps) {
   const workspace = useSidebarWorkspaceEntry(row.key);
@@ -94,6 +105,8 @@ export const SidebarWorkspaceRow = memo(function SidebarWorkspaceRow({
       onToggleWorkspacePin={onToggleWorkspacePin}
       reserveIdleStatusIndicatorSpace={reserveIdleStatusIndicatorSpace}
       draggable={draggable}
+      depth={depth}
+      fold={fold}
       isDragging={isDragging}
     />
   );
@@ -105,11 +118,14 @@ function SidebarWorkspaceRowBound({
   onToggleWorkspacePin,
   reserveIdleStatusIndicatorSpace,
   draggable,
+  depth,
+  fold,
   isDragging,
 }: SidebarWorkspaceRowProps & {
   workspace: SidebarWorkspaceEntry;
   reserveIdleStatusIndicatorSpace: boolean;
   draggable: boolean;
+  depth: number;
   isDragging: boolean;
 }) {
   const { hostBadge, project, canPin } = row;
@@ -218,6 +234,8 @@ function SidebarWorkspaceRowBound({
         onTogglePin={onTogglePin}
         reserveIdleStatusIndicatorSpace={reserveIdleStatusIndicatorSpace}
         draggable={draggable}
+        depth={depth}
+        fold={fold}
         isDragging={isDragging}
       />
       {rename.modal}
@@ -249,6 +267,8 @@ interface SidebarWorkspaceRowInnerProps {
   onTogglePin?: () => void;
   reserveIdleStatusIndicatorSpace?: boolean;
   draggable: boolean;
+  depth: number;
+  fold?: SidebarRowFold;
   isDragging: boolean;
 }
 
@@ -276,13 +296,22 @@ function SidebarWorkspaceRowInner({
   onTogglePin,
   reserveIdleStatusIndicatorSpace = true,
   draggable,
+  depth,
+  fold,
   isDragging,
 }: SidebarWorkspaceRowInnerProps) {
+  const { foldPress, accessibilityActions, onAccessibilityAction } = useSidebarWorkspaceRowFold(
+    workspace,
+    fold,
+  );
   const selected = useIsSidebarRowSelected(workspace.workspaceKey);
   const shortcutNumber = useSidebarRowShortcut(workspace.workspaceKey);
   const showShortcutBadge = shortcutNumber !== null;
   const effectiveArchiveShortcutKeys = selected ? archiveShortcutKeys : null;
   const isTouchPlatform = useRevealsWithoutHover();
+  // The hover actions overlay the title, and the fold stands at the title's end: without the
+  // width, a press on the fold would archive.
+  const reserveHoverActions = foldPress !== undefined && !isTouchPlatform;
   const isCompact = useIsCompactFormFactor();
   const showsServiceStatus = showsSidebarServiceStatus && !isCompact;
   const [isHighlighted, setIsHighlighted] = useState(false);
@@ -364,6 +393,7 @@ function SidebarWorkspaceRowInner({
             restingBackdrop === sidebarSurface
               ? undefined
               : getSidebarBackdropStyle(restingBackdrop),
+          depth,
         });
         const backdrop = getSidebarRowBackdrop({
           surface: sidebarSurface,
@@ -402,6 +432,8 @@ function SidebarWorkspaceRowInner({
               aria-checked={isSelectionMode ? isBulkSelected : undefined}
               accessibilityRole={isSelectionMode ? "checkbox" : "button"}
               accessibilityState={accessibilityState}
+              accessibilityActions={accessibilityActions}
+              onAccessibilityAction={onAccessibilityAction}
               style={workspaceRowStyle}
               highlightStyle={isEditingTitle ? undefined : surfaceStyles.selected}
               onHighlightChange={setIsHighlighted}
@@ -426,8 +458,10 @@ function SidebarWorkspaceRowInner({
                 showShortcutBadge={showShortcutBadge}
                 reserveIdleStatusIndicatorSpace={reserveIdleStatusIndicatorSpace}
                 titleEditor={titleEditor}
+                fold={foldPress}
+                foldedStatusBucket={fold?.statusBucket}
               >
-                {renderSlot ? (
+                {renderSlot || reserveHoverActions ? (
                   <SidebarWorkspaceActionSlot
                     workspace={workspace}
                     backdrop={backdrop}
@@ -438,6 +472,7 @@ function SidebarWorkspaceRowInner({
                     showArchivingSpinner={showArchivingSpinner}
                     showScrim={showScrim}
                     reserveSlotWidth={reserveSlotWidth}
+                    reserveHoverActions={reserveHoverActions}
                     isPinned={isPinned}
                     onTogglePin={onTogglePin}
                     onCopyPath={onCopyPath}
@@ -481,6 +516,7 @@ function SidebarWorkspaceActionSlot({
   showArchivingSpinner,
   showScrim,
   reserveSlotWidth,
+  reserveHoverActions,
   isPinned,
   onTogglePin,
   onCopyPath,
@@ -505,6 +541,7 @@ function SidebarWorkspaceActionSlot({
   showArchivingSpinner: boolean;
   showScrim: boolean;
   reserveSlotWidth: boolean;
+  reserveHoverActions: boolean;
   isPinned?: boolean;
   onTogglePin?: () => void;
   onCopyPath?: () => void;
@@ -522,7 +559,10 @@ function SidebarWorkspaceActionSlot({
 }) {
   const kebab = useOpenKebabMenuVisibility(showKebab);
   return (
-    <SidebarWorkspaceTrailingActionSlot reserveWidth={reserveSlotWidth}>
+    <SidebarWorkspaceTrailingActionSlot
+      reserveWidth={reserveSlotWidth}
+      reserveHoverActions={reserveHoverActions}
+    >
       <SidebarWorkspaceTrailingActionBase presentation={trailingPresentation}>
         <SidebarWorkspaceTrailingContent
           workspace={workspace}
@@ -568,11 +608,18 @@ function SidebarWorkspaceActionSlot({
 function getSidebarWorkspaceRowStyle({
   isDragging,
   fillStyle,
+  depth,
 }: {
   isDragging: boolean;
   fillStyle: ViewStyle | undefined;
+  depth: number;
 }) {
-  return [styles.workspaceRow, fillStyle, isDragging && styles.workspaceRowDragging];
+  return [
+    styles.workspaceRow,
+    depth > 0 && { paddingLeft: nestedRowPaddingLeft(depth) },
+    fillStyle,
+    isDragging && styles.workspaceRowDragging,
+  ];
 }
 
 const styles = StyleSheet.create((theme) => {

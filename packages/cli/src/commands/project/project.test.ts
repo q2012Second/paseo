@@ -114,6 +114,23 @@ describe("project commands", () => {
       expect(close).toHaveBeenCalled();
     });
 
+    it("gives the parent of each workspace, null without one", async () => {
+      const [root] = workspacePages[0];
+      fetchWorkspaces.mockResolvedValueOnce({
+        entries: [
+          root,
+          { ...workspace("child", "2026-01-05T00:00:00.000Z"), parentWorkspaceId: root.id },
+        ],
+        pageInfo: { nextCursor: null },
+      });
+
+      const { data } = await runOrderCommand("project-1", [], options, {} as never);
+      expect(data).toMatchObject([
+        { workspaceId: "child", parentWorkspaceId: "oldest" },
+        { workspaceId: "oldest", parentWorkspaceId: null },
+      ]);
+    });
+
     it("stores a full order and lists it", async () => {
       const full = ["middle", "background", "oldest", "newest"];
 

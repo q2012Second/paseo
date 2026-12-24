@@ -23,7 +23,8 @@ export type WorkspaceRef = Pick<SidebarWorkspaceEntry, "serverId" | "workspaceId
 export type Fold =
   | { kind: "pinned" | "workspaces" }
   | { kind: "project"; viewKey: string }
-  | { kind: "group"; key: string };
+  | { kind: "group"; key: string }
+  | { kind: "workspace"; key: string };
 
 export type RowOrder = { kind: "pins" } | { kind: "workspaces"; viewKey: string };
 
@@ -75,11 +76,27 @@ export interface Header {
   inlineChevronTestID?: string;
 }
 
+/** Where a row stands in its section's tree. */
+export interface SidebarRowNesting {
+  parentKey: string | null;
+  /** How many parents the row stands under. */
+  depth: number;
+  /** True even when the limit hides every child. */
+  hasChildren: boolean;
+  folded: boolean;
+  /** A folded row's status: the most urgent one of the rows it stands for. */
+  foldedStatusBucket?: SidebarStateBucket;
+  /** The rows this row's fold hides, at every level; the active one peeks under it. */
+  hiddenRows: readonly SidebarRowPlacement[];
+}
+
 export interface SidebarRowPlacement {
   key: string;
   project: { name: string; icon: string | null } | null;
   hostBadge: HostBadgeModel | null;
   canPin: boolean;
+  /** Absent on a row with no parent and no children. */
+  nesting?: SidebarRowNesting;
 }
 
 export type SectionRowVisibility = SidebarRowVisibility<SidebarRowPlacement, RowOrder>;
@@ -145,6 +162,8 @@ export interface SidebarProjectionInput {
   workspacesCollapsed: boolean;
   collapsedProjectKeys: ReadonlySet<string>;
   collapsedWorkspaceGroupKeys: ReadonlySet<string>;
+  /** Workspaces whose nested rows are folded away. */
+  collapsedWorkspaceKeys: ReadonlySet<string>;
   t: TFunction;
 }
 

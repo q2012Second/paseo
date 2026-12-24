@@ -62,6 +62,10 @@ export interface SeedDaemonClient {
   }>;
   setWorkspaceTitle(workspaceId: string, title: string | null): Promise<{ title: string | null }>;
   setWorkspacePinned(workspaceId: string, pinned: boolean): Promise<{ pinnedAt: string | null }>;
+  setWorkspaceParent(
+    workspaceId: string,
+    parentWorkspaceId: string | null,
+  ): Promise<{ parentWorkspaceId: string | null }>;
   clearWorkspaceAttention(workspaceId: string): Promise<void>;
   setWorkspaceLabel(input: {
     workspaceId: string;

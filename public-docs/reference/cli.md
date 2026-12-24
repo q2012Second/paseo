@@ -233,16 +233,17 @@ paseo agent update abc123 --thinking high
 
 ## Workspaces, projects, and scripts {#workspaces-projects-and-scripts}
 
-:::entry[`paseo workspace <create|ls|rename|archive|setup>` — Manage workspaces {#paseo-workspace}]
-Creates, lists, renames, sets up, and archives workspaces.
+:::entry[`paseo workspace <create|ls|rename|parent|archive|setup>` — Manage workspaces {#paseo-workspace}]
+Creates, lists, renames, groups, sets up, and archives workspaces.
 
-| Subcommand                                      | Description                                                                               |
-| ----------------------------------------------- | ----------------------------------------------------------------------------------------- |
-| `paseo workspace create`                        | Create a workspace backed by a managed directory, local directory, or git worktree.       |
-| `paseo workspace ls`                            | List active workspaces. Pass `--background` to include background workspaces.             |
-| `paseo workspace rename <workspace-id> [title]` | Set a workspace title, or pass `--reset` to revert to the branch or directory name.       |
-| `paseo workspace archive <workspace-id>`        | Archive a workspace and its sessions. Pass `--force` to proceed despite archive warnings. |
-| `paseo workspace setup <workspace-id>`          | Allow and run workspace setup for a workspace.                                            |
+| Subcommand                                          | Description                                                                               |
+| --------------------------------------------------- | ----------------------------------------------------------------------------------------- |
+| `paseo workspace create`                            | Create a workspace backed by a managed directory, local directory, or git worktree.       |
+| `paseo workspace ls`                                | List active workspaces. Pass `--background` to include background workspaces.             |
+| `paseo workspace rename <workspace-id> [title]`     | Set a workspace title, or pass `--reset` to revert to the branch or directory name.       |
+| `paseo workspace parent <workspace-id> [parent-id]` | Put a workspace under another one. Without a parent ID, clear its parent.                 |
+| `paseo workspace archive <workspace-id>`            | Archive a workspace and its sessions. Pass `--force` to proceed despite archive warnings. |
+| `paseo workspace setup <workspace-id>`              | Allow and run workspace setup for a workspace.                                            |
 
 **`workspace create` flags**:
 
@@ -268,21 +269,25 @@ paseo workspace create --isolation local --path ~/dev/my-app --title main
 paseo workspace create --isolation worktree --path ~/dev/my-app --mode branch-off --new-branch feat/auth --base origin/main
 paseo workspace ls --background
 paseo workspace rename ws_123 "Auth rework"
+paseo workspace parent ws_123 ws_456
+paseo workspace parent ws_123          # clear the parent
 paseo workspace archive ws_123
 ```
+
+For `workspace parent`, both workspaces must be in the same project. A workspace cannot go under itself or under one of its own children. If the host refuses the parent, the command fails and changes nothing. With `--json`, `paseo workspace ls` and `paseo project order` give each workspace's `parentWorkspaceId`, or `null`. An older host answers with a request to update it.
 
 :::
 
 :::entry[`paseo project <create|ls|rename|order|delete>` — Manage projects {#paseo-project}]
 Registers and manages project roots on the selected daemon.
 
-| Subcommand                                 | Flags and behavior                                                                                                                                                                                                   |
-| ------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `paseo project create [path]`              | Register a directory as a project. Defaults to the current directory (pass a daemon-local path when using `--host`).                                                                                                 |
-| `paseo project ls`                         | List projects known to the daemon.                                                                                                                                                                                   |
-| `paseo project rename <project-id> [name]` | Set a custom project display name, or pass `--reset` to revert to the directory name.                                                                                                                                |
+| Subcommand                                            | Flags and behavior                                                                                                                                                                                                                                                                                                                                                     |
+| ----------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `paseo project create [path]`                         | Register a directory as a project. Defaults to the current directory (pass a daemon-local path when using `--host`).                                                                                                                                                                                                                                                   |
+| `paseo project ls`                                    | List projects known to the daemon.                                                                                                                                                                                                                                                                                                                                     |
+| `paseo project rename <project-id> [name]`            | Set a custom project display name, or pass `--reset` to revert to the directory name.                                                                                                                                                                                                                                                                                  |
 | `paseo project order <project-id> [workspace-ids...]` | List the project's workspaces in the order of the sidebar's Manual sort. With workspace IDs, move those to the top in that sequence; the others follow in their current order. Every device connected to the host shows the new order. If a workspace is not in the project, the command fails and changes nothing. An older host answers with a request to update it. |
-| `paseo project delete <project-id>`        | Archive active workspaces, dispose Paseo-managed worktrees, and remove the project without deleting the project directory. Exits `1` with `PROJECT_REMOVE_BLOCKED` on workspace warnings unless `--force` is passed. |
+| `paseo project delete <project-id>`                   | Archive active workspaces, dispose Paseo-managed worktrees, and remove the project without deleting the project directory. Exits `1` with `PROJECT_REMOVE_BLOCKED` on workspace warnings unless `--force` is passed.                                                                                                                                                   |
 
 ```bash
 paseo project create ~/dev/my-app

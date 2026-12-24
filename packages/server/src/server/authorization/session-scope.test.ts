@@ -50,6 +50,38 @@ describe("SessionScope path normalization and matching", () => {
   });
 });
 
+describe("workspace.parent.set.request", () => {
+  test.each([
+    { workspaceId: "wsA", parentWorkspaceId: "wsA2", allowed: true },
+    { workspaceId: "wsA", parentWorkspaceId: null, allowed: true },
+    { workspaceId: "wsA", parentWorkspaceId: "wsB", allowed: false },
+    { workspaceId: "wsB", parentWorkspaceId: "wsA", allowed: false },
+    { workspaceId: "wsB", parentWorkspaceId: null, allowed: false },
+  ])(
+    "$workspaceId under $parentWorkspaceId: allowed is $allowed",
+    async ({ workspaceId, parentWorkspaceId, allowed }) => {
+      const resolver = makeTestResolver(
+        new SessionAuthorization(["workspace.manage"], { workspaceIds: ["wsA", "wsA2"] }),
+        {
+          listWorkspaces: async () =>
+            ["wsA", "wsA2", "wsB"].map((id) => ({ id, projectId: "p", cwd: `/srv/${id}` })),
+        },
+      );
+      await resolver.refresh();
+      const result = await checkInboundScope(
+        {
+          type: "workspace.parent.set.request",
+          requestId: "r-parent",
+          workspaceId,
+          parentWorkspaceId,
+        },
+        resolver,
+      );
+      expect(result.allowed).toBe(allowed);
+    },
+  );
+});
+
 describe("project.workspace_order.set.request", () => {
   test.each([
     { workspaceIds: ["wsA", "wsA2"], allowed: true },

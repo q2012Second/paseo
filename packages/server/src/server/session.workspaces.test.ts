@@ -10219,8 +10219,8 @@ test("project.rename.request returns accepted=false when project is not found", 
   expect(response?.payload.error).toBeTruthy();
 });
 
-async function createWorkspaceOrderHarness() {
-  const tempDir = realpathSync(mkdtempSync(path.join(tmpdir(), "session-workspace-order-")));
+async function createProjectWorkspacesHarness() {
+  const tempDir = realpathSync(mkdtempSync(path.join(tmpdir(), "session-project-workspaces-")));
   const logger = createTestLogger();
   let beforeNextProjectWrite: (() => Promise<void>) | null = null;
   const projectRegistry = new FileBackedProjectRegistry(
@@ -10235,7 +10235,18 @@ async function createWorkspaceOrderHarness() {
       },
     },
   );
-  const workspaceRegistry = createTestWorkspaceRegistry({ paseoHome: tempDir, logger });
+  let nextWorkspaceWriteError: Error | null = null;
+  const workspaceRegistry = createTestWorkspaceRegistry({
+    paseoHome: tempDir,
+    logger,
+    database: interceptDatabase(openTestWorkspaceDatabase(), {
+      beforeWrite: () => {
+        const error = nextWorkspaceWriteError;
+        nextWorkspaceWriteError = null;
+        if (error) throw error;
+      },
+    }),
+  });
   const timestamp = "2026-03-01T12:00:00.000Z";
   for (const projectId of ["prj_ordered", "prj_other"]) {
     await projectRegistry.upsert(
@@ -10281,6 +10292,23 @@ async function createWorkspaceOrderHarness() {
     session,
     emitted,
     projectRegistry,
+    workspaceRegistry,
+    setParent: async (workspaceId: string, parentWorkspaceId: string | null) => {
+      emitted.length = 0;
+      await session.handleMessage({
+        type: "workspace.parent.set.request",
+        workspaceId,
+        parentWorkspaceId,
+        requestId: "req-parent",
+      });
+      return findByType(emitted, "workspace.parent.set.response")?.payload;
+    },
+    /** Stores a parent without the request's checks, as older data can hold it. */
+    storeParent: (workspaceId: string, parentWorkspaceId: string) =>
+      workspaceRegistry.update(workspaceId, (record) => ({ ...record, parentWorkspaceId })),
+    failNextWorkspaceWrite: (message: string) => {
+      nextWorkspaceWriteError = new Error(message);
+    },
     setOrder: (projectId: string, workspaceIds: string[]) =>
       session.handleMessage({
         type: "project.workspace_order.set.request",
@@ -10308,7 +10336,7 @@ async function createWorkspaceOrderHarness() {
 }
 
 test("project.workspace_order.set.request stores the project's own workspaces once each", async () => {
-  const harness = await createWorkspaceOrderHarness();
+  const harness = await createProjectWorkspacesHarness();
   try {
     await harness.setOrder("prj_ordered", [
       "ws-b",
@@ -10342,7 +10370,7 @@ test("project.workspace_order.set.request stores the project's own workspaces on
 });
 
 test("project.workspace_order.set.request refuses an unknown project and writes nothing", async () => {
-  const harness = await createWorkspaceOrderHarness();
+  const harness = await createProjectWorkspacesHarness();
   try {
     const before = await harness.projectRegistry.list();
     await harness.setOrder("prj_missing", ["ws-a"]);
@@ -10361,7 +10389,7 @@ test("project.workspace_order.set.request refuses an unknown project and writes 
 });
 
 test("project.workspace_order.set.request reports a failed write and keeps the stored order", async () => {
-  const harness = await createWorkspaceOrderHarness();
+  const harness = await createProjectWorkspacesHarness();
   try {
     await harness.setOrder("prj_ordered", ["ws-b", "ws-a"]);
     const before = await harness.projectRegistry.get("prj_ordered");
@@ -10383,7 +10411,7 @@ test("project.workspace_order.set.request reports a failed write and keeps the s
 });
 
 test("a stored workspace order survives a project rename and an icon change", async () => {
-  const harness = await createWorkspaceOrderHarness();
+  const harness = await createProjectWorkspacesHarness();
   try {
     await harness.setOrder("prj_ordered", ["ws-b", "ws-a"]);
     await harness.session.handleMessage({
@@ -10410,7 +10438,7 @@ test("a stored workspace order survives a project rename and an icon change", as
 });
 
 test("a workspace order saved while a project rename runs is kept", async () => {
-  const harness = await createWorkspaceOrderHarness();
+  const harness = await createProjectWorkspacesHarness();
   try {
     const write = harness.pauseNextProjectWrite();
     const order = harness.setOrder("prj_ordered", ["ws-b", "ws-a"]);
@@ -10448,7 +10476,7 @@ test.each([
     requestId: "req-icon",
   },
 ])("$type sends a workspace order saved before it answers", async (request) => {
-  const harness = await createWorkspaceOrderHarness();
+  const harness = await createProjectWorkspacesHarness();
   try {
     harness.session.updateClientCapabilities({ [CLIENT_CAPS.projectUpdates]: true });
     harness.projectRegistry.subscribeToMutations(async ({ project }) => {
@@ -10737,6 +10765,144 @@ test("workspace.pin.set.request stores the pin timestamp and emits an updated de
       pinnedAt: response?.payload.pinnedAt,
     },
   });
+});
+
+test("workspace.parent.set.request sets, changes and clears the parent", async () => {
+  const harness = await createProjectWorkspacesHarness();
+  try {
+    await harness.session.handleMessage({
+      type: "fetch_workspaces_request",
+      requestId: "sub-workspaces",
+      subscribe: { subscriptionId: "sub-workspaces" },
+    });
+    const before = await harness.workspaceRegistry.get("ws-a");
+    const accepted = {
+      requestId: "req-parent",
+      workspaceId: "ws-a",
+      accepted: true,
+      error: null,
+    };
+
+    for (const parentWorkspaceId of ["ws-b", "ws-background"]) {
+      expect(await harness.setParent("ws-a", parentWorkspaceId)).toEqual({
+        ...accepted,
+        parentWorkspaceId,
+      });
+      expect(await harness.workspaceRegistry.get("ws-a")).toEqual({
+        ...before,
+        parentWorkspaceId,
+        updatedAt: expect.any(String),
+      });
+      expect(findByType(harness.emitted, "workspace_update")?.payload).toMatchObject({
+        kind: "upsert",
+        workspace: { id: "ws-a", parentWorkspaceId },
+      });
+    }
+
+    expect(await harness.setParent("ws-a", null)).toEqual({ ...accepted, parentWorkspaceId: null });
+    const cleared = await harness.workspaceRegistry.get("ws-a");
+    expect(cleared).toEqual({ ...before, updatedAt: expect.any(String) });
+    expect(cleared).not.toHaveProperty("parentWorkspaceId");
+    const update = findByType(harness.emitted, "workspace_update")?.payload;
+    expect(update).toMatchObject({ kind: "upsert", workspace: { id: "ws-a" } });
+    expect(update).not.toMatchObject({ workspace: { parentWorkspaceId: expect.anything() } });
+  } finally {
+    harness.cleanup();
+  }
+});
+
+test.each([
+  ["an unknown workspace", "ws-missing", "ws-a", "Workspace not found"],
+  ["a clear of an unknown workspace", "ws-missing", null, "Workspace not found"],
+  ["an unknown parent", "ws-a", "ws-missing", "Parent workspace not found"],
+  ["an empty parent id", "ws-b", "", "Parent workspace not found"],
+  ["an archived parent", "ws-a", "ws-archived", "Parent workspace not found"],
+  ["a parent in another project", "ws-a", "ws-other", "The parent must be in the same project"],
+  ["itself", "ws-a", "ws-a", "A workspace cannot be under itself or its own child"],
+  ["its own child", "ws-a", "ws-b", "A workspace cannot be under itself or its own child"],
+  [
+    "its own grandchild",
+    "ws-a",
+    "ws-background",
+    "A workspace cannot be under itself or its own child",
+  ],
+])(
+  "workspace.parent.set.request refuses %s and writes nothing",
+  async (_case, workspaceId, parentWorkspaceId, error) => {
+    const harness = await createProjectWorkspacesHarness();
+    try {
+      await harness.storeParent("ws-b", "ws-a");
+      await harness.storeParent("ws-background", "ws-b");
+      const before = await harness.workspaceRegistry.listAll();
+
+      expect(await harness.setParent(workspaceId, parentWorkspaceId)).toEqual({
+        requestId: "req-parent",
+        workspaceId,
+        accepted: false,
+        parentWorkspaceId: null,
+        error,
+      });
+      expect(await harness.workspaceRegistry.listAll()).toEqual(before);
+    } finally {
+      harness.cleanup();
+    }
+  },
+);
+
+test("workspace.parent.set.request refuses a parent for workspaces with no project", async () => {
+  const harness = await createProjectWorkspacesHarness();
+  try {
+    for (const workspaceId of ["ws-a", "ws-b"]) {
+      await harness.workspaceRegistry.update(workspaceId, (record) => ({
+        ...record,
+        projectId: null,
+      }));
+    }
+    const before = await harness.workspaceRegistry.listAll();
+
+    expect(await harness.setParent("ws-a", "ws-b")).toMatchObject({
+      accepted: false,
+      error: "The parent must be in the same project",
+    });
+    expect(await harness.workspaceRegistry.listAll()).toEqual(before);
+  } finally {
+    harness.cleanup();
+  }
+});
+
+test("workspace.parent.set.request answers when the stored parents already form a loop", async () => {
+  const harness = await createProjectWorkspacesHarness();
+  try {
+    await harness.storeParent("ws-a", "ws-b");
+    await harness.storeParent("ws-b", "ws-a");
+
+    expect(await harness.setParent("ws-background", "ws-a")).toMatchObject({
+      accepted: true,
+      parentWorkspaceId: "ws-a",
+    });
+  } finally {
+    harness.cleanup();
+  }
+});
+
+test("workspace.parent.set.request reports a failed write and keeps the stored parent", async () => {
+  const harness = await createProjectWorkspacesHarness();
+  try {
+    await harness.setParent("ws-a", "ws-b");
+    const before = await harness.workspaceRegistry.get("ws-a");
+    harness.failNextWorkspaceWrite("disk full");
+
+    expect(await harness.setParent("ws-a", null)).toEqual({
+      requestId: "req-parent",
+      workspaceId: "ws-a",
+      accepted: false,
+      parentWorkspaceId: null,
+      error: "disk full",
+    });
+    expect(await harness.workspaceRegistry.get("ws-a")).toEqual(before);
+  } finally {
+    harness.cleanup();
+  }
 });
 
 test("workspace.title.set.request with whitespace-only title clears the title", async () => {

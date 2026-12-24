@@ -233,16 +233,17 @@ paseo agent update abc123 --thinking high
 
 ## 工作区、项目与脚本 {#workspaces-projects-and-scripts}
 
-:::entry[`paseo workspace <create|ls|rename|archive|setup>` — 管理工作区 {#paseo-workspace}]
-创建、列出、重命名、初始化并归档工作区。
+:::entry[`paseo workspace <create|ls|rename|parent|archive|setup>` — 管理工作区 {#paseo-workspace}]
+创建、列出、重命名、分组、初始化并归档工作区。
 
-| 子命令                                          | 说明                                                      |
-| ----------------------------------------------- | --------------------------------------------------------- |
-| `paseo workspace create`                        | 使用托管目录、本地目录或 git worktree 创建工作区。        |
-| `paseo workspace ls`                            | 列出活跃工作区。传入 `--background` 同时包含后台工作区。  |
-| `paseo workspace rename <workspace-id> [title]` | 设置工作区标题，或传入 `--reset` 恢复为分支名或目录名。   |
-| `paseo workspace archive <workspace-id>`        | 归档工作区及其会话。传入 `--force` 忽略归档警告强制执行。 |
-| `paseo workspace setup <workspace-id>`          | 批准并运行该工作区的初始化设置。                          |
+| 子命令                                              | 说明                                                                   |
+| --------------------------------------------------- | ---------------------------------------------------------------------- |
+| `paseo workspace create`                            | 使用托管目录、本地目录或 git worktree 创建工作区。                     |
+| `paseo workspace ls`                                | 列出活跃工作区。传入 `--background` 同时包含后台工作区。               |
+| `paseo workspace rename <workspace-id> [title]`     | 设置工作区标题，或传入 `--reset` 恢复为分支名或目录名。                |
+| `paseo workspace parent <workspace-id> [parent-id]` | 把一个工作区放到另一个工作区之下。省略父工作区 ID 时清除它的父工作区。 |
+| `paseo workspace archive <workspace-id>`            | 归档工作区及其会话。传入 `--force` 忽略归档警告强制执行。              |
+| `paseo workspace setup <workspace-id>`              | 批准并运行该工作区的初始化设置。                                       |
 
 **`workspace create` 参数**：
 
@@ -268,21 +269,25 @@ paseo workspace create --isolation local --path ~/dev/my-app --title main
 paseo workspace create --isolation worktree --path ~/dev/my-app --mode branch-off --new-branch feat/auth --base origin/main
 paseo workspace ls --background
 paseo workspace rename ws_123 "Auth rework"
+paseo workspace parent ws_123 ws_456
+paseo workspace parent ws_123          # clear the parent
 paseo workspace archive ws_123
 ```
+
+使用 `workspace parent` 时，两个工作区必须属于同一个项目。工作区不能放在它自己或它的子工作区之下。如果主机拒绝该父工作区，命令会失败，并且不做任何更改。使用 `--json` 时，`paseo workspace ls` 和 `paseo project order` 会给出每个工作区的 `parentWorkspaceId`，没有父工作区时为 `null`。较旧的主机会提示你先更新主机。
 
 :::
 
 :::entry[`paseo project <create|ls|rename|order|delete>` — 管理项目 {#paseo-project}]
 在选定 daemon 上注册和管理项目根目录。
 
-| 子命令                                     | 参数与行为                                                                                                                                                             |
-| ------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `paseo project create [path]`              | 将目录注册为项目。默认为当前目录（配合 `--host` 时请提供目标 daemon 本机可访问的路径）。                                                                               |
-| `paseo project ls`                         | 列出 daemon 已知的所有项目。                                                                                                                                           |
-| `paseo project rename <project-id> [name]` | 设置自定义项目显示名称，或传入 `--reset` 恢复为目录名。                                                                                                                |
+| 子命令                                                | 参数与行为                                                                                                                                                                                                                                               |
+| ----------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `paseo project create [path]`                         | 将目录注册为项目。默认为当前目录（配合 `--host` 时请提供目标 daemon 本机可访问的路径）。                                                                                                                                                                 |
+| `paseo project ls`                                    | 列出 daemon 已知的所有项目。                                                                                                                                                                                                                             |
+| `paseo project rename <project-id> [name]`            | 设置自定义项目显示名称，或传入 `--reset` 恢复为目录名。                                                                                                                                                                                                  |
 | `paseo project order <project-id> [workspace-ids...]` | 按侧边栏“手动”排序的顺序列出项目的工作区。传入工作区 ID 时，它们会按给出的顺序移到最前面，其余工作区保持当前顺序排在后面。连接到该主机的每台设备都会显示新顺序。如果某个工作区不属于该项目，命令会失败，并且不做任何更改。较旧的主机会提示你先更新主机。 |
-| `paseo project delete <project-id>`        | 归档其活跃工作区、清理 Paseo 托管的 worktree 并移除项目记录，不删除项目目录本身。若工作区存在警告且未传入 `--force`，会以状态码 `1` 和 `PROJECT_REMOVE_BLOCKED` 退出。 |
+| `paseo project delete <project-id>`                   | 归档其活跃工作区、清理 Paseo 托管的 worktree 并移除项目记录，不删除项目目录本身。若工作区存在警告且未传入 `--force`，会以状态码 `1` 和 `PROJECT_REMOVE_BLOCKED` 退出。                                                                                   |
 
 ```bash
 paseo project create ~/dev/my-app

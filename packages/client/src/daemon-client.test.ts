@@ -6197,6 +6197,64 @@ test("setProjectWorkspaceOrder resolves to the order the host stored and rejects
   await expect(refused).rejects.toThrow("Project not found");
 });
 
+test("setWorkspaceParent resolves to the stored parent and rejects a refusal", async () => {
+  const mock = createMockTransport();
+  const client = new DaemonClient({
+    url: "ws://test",
+    clientId: "clsk_unit_test",
+    logger: createMockLogger(),
+    reconnect: { enabled: false },
+    transportFactory: () => mock.transport,
+  });
+  clients.push(client);
+
+  const connectPromise = client.connect();
+  mock.triggerOpen();
+  await connectPromise;
+
+  const respond = (payload: {
+    requestId: string;
+    accepted: boolean;
+    parentWorkspaceId: string | null;
+    error: string | null;
+  }) =>
+    mock.triggerMessage(
+      wrapSessionMessage({
+        type: "workspace.parent.set.response",
+        payload: { workspaceId: "ws-child", ...payload },
+      }),
+    );
+
+  const stored = client.setWorkspaceParent("ws-child", "ws-parent", "req-set");
+  expect(parseSentFrame(mock.sent[0])).toEqual({
+    type: "workspace.parent.set.request",
+    requestId: "req-set",
+    workspaceId: "ws-child",
+    parentWorkspaceId: "ws-parent",
+  });
+  respond({ requestId: "req-set", accepted: true, parentWorkspaceId: "ws-parent", error: null });
+  await expect(stored).resolves.toEqual({ parentWorkspaceId: "ws-parent" });
+
+  const cleared = client.setWorkspaceParent("ws-child", null, "req-clear");
+  expect(parseSentFrame(mock.sent[1])).toEqual({
+    type: "workspace.parent.set.request",
+    requestId: "req-clear",
+    workspaceId: "ws-child",
+    parentWorkspaceId: null,
+  });
+  respond({ requestId: "req-clear", accepted: true, parentWorkspaceId: null, error: null });
+  await expect(cleared).resolves.toEqual({ parentWorkspaceId: null });
+
+  const refused = client.setWorkspaceParent("ws-child", "ws-gone", "req-refused");
+  respond({
+    requestId: "req-refused",
+    accepted: false,
+    parentWorkspaceId: null,
+    error: "Parent workspace not found",
+  });
+  await expect(refused).rejects.toThrow("Parent workspace not found");
+});
+
 test("sends worktree base-ref fields in create_paseo_worktree_request", async () => {
   const logger = createMockLogger();
   const mock = createMockTransport();

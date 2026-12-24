@@ -5,11 +5,12 @@ import {
   TRAILING_GLYPH_INSET,
   trailingRailMargin,
 } from "@/components/sidebar/sidebar-metrics";
-import { useCallback, type ReactNode } from "react";
+import { useCallback, useMemo, type ReactNode } from "react";
 import {
   Text,
   View,
   type GestureResponderEvent,
+  type Insets,
   type StyleProp,
   type ViewStyle,
 } from "react-native";
@@ -32,6 +33,10 @@ import type { Theme } from "@/styles/theme";
 const ThemedPlus = withUnistyles(Plus);
 const foregroundColorMapping = (theme: Theme) => ({ color: theme.colors.foreground });
 const foregroundMutedColorMapping = (theme: Theme) => ({ color: theme.colors.foregroundMuted });
+
+const ROW_FOLD_TOUCH_SIZE = 32;
+/** None on the right, where the row's hover actions start. */
+const ROW_FOLD_HIT_SLOP = { top: 6, bottom: 6, left: 6, right: 0 } as const;
 
 /**
  * The shape both groupings share, so a project and a status group read as the same level.
@@ -97,6 +102,17 @@ export const sidebarGroupStyles = StyleSheet.create((theme) => {
       alignItems: "center",
       justifyContent: "center",
       flexShrink: 0,
+    },
+    // The negative margin keeps the touch box to one title line, so a row with a fold is as tall as
+    // one without. The z-index keeps the glyph above the scrim that fades the title on hover.
+    rowFoldTarget: {
+      width: bySizing({ touch: ROW_FOLD_TOUCH_SIZE, pointer: metrics.titleLine }),
+      height: bySizing({ touch: ROW_FOLD_TOUCH_SIZE, pointer: metrics.titleLine }),
+      margin: bySizing({ touch: (metrics.titleLine - ROW_FOLD_TOUCH_SIZE) / 2, pointer: 0 }),
+      alignItems: "center",
+      justifyContent: "center",
+      flexShrink: 0,
+      zIndex: 1,
     },
   };
 });
@@ -169,11 +185,47 @@ export function SidebarGroupChevron({
   );
 }
 
+/** The fold of a workspace row over the rows nested under it, on the row's title line. */
+export function SidebarRowChevron({ fold }: { fold: SidebarFoldPress }) {
+  return (
+    <SidebarFoldTarget
+      fold={fold}
+      style={sidebarGroupStyles.rowFoldTarget}
+      hitSlop={ROW_FOLD_HIT_SLOP}
+    >
+      <View pointerEvents="none" aria-hidden>
+        <DensityIcon icon={chevronIcon(!fold.expanded, "down")} size="xs" color="foregroundMuted" />
+      </View>
+    </SidebarFoldTarget>
+  );
+}
+
 export interface SidebarFoldPress {
   expanded: boolean;
   accessibilityLabel: string;
   onPress: () => void;
   testID: string;
+}
+
+interface FoldKeyEvent {
+  key: string;
+  repeat: boolean;
+  preventDefault: () => void;
+}
+
+function foldWebProps(onPress: () => void) {
+  if (!isWeb) return undefined;
+  return {
+    // The drag handle around the row lifts it for the same keys.
+    dataSet: { dndIgnore: "true" },
+    onKeyDown: (event: FoldKeyEvent) => {
+      if (event.key !== "Enter" && event.key !== " ") return;
+      // The row or header around the fold is a <button>, which the browser clicks for a key in it.
+      event.preventDefault();
+      // React Native Web's Pressable presses for Enter here, but for Space only with a button role.
+      if (event.key === " " && !event.repeat) onPress();
+    },
+  };
 }
 
 /**
@@ -183,10 +235,12 @@ export interface SidebarFoldPress {
 function SidebarFoldTarget({
   fold,
   style,
+  hitSlop,
   children,
 }: {
   fold: SidebarFoldPress;
   style?: StyleProp<ViewStyle>;
+  hitSlop?: Insets;
   children: ReactNode;
 }) {
   const { expanded, accessibilityLabel, onPress, testID } = fold;
@@ -198,9 +252,12 @@ function SidebarFoldTarget({
     },
     [onPress],
   );
+  const webProps = useMemo(() => foldWebProps(onPress), [onPress]);
   return (
     <PressHighlight
+      {...webProps}
       style={style}
+      hitSlop={hitSlop}
       accessibilityRole={isWeb ? undefined : "button"}
       accessibilityLabel={accessibilityLabel}
       aria-expanded={expanded}

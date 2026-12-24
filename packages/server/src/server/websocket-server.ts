@@ -3899,6 +3899,8 @@ export class VoiceAssistantWebSocketServer {
         workspacePinning: true,
         // COMPAT(projectWorkspaceOrder): added in v0.24.0, remove gate after 2027-06-23.
         projectWorkspaceOrder: true,
+        // COMPAT(workspaceParent): added in v0.24.0, remove gate after 2027-06-24.
+        workspaceParent: true,
         // COMPAT(workspaceMarkUnread): added in v0.5.0, remove after 2027-08-20.
         workspaceMarkUnread: true,
         // COMPAT(hubRelationship): added in v0.1.X, drop the gate when floor >= v0.1.X.

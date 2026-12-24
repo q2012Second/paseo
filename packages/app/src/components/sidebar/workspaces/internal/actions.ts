@@ -18,6 +18,9 @@ export function toggleSidebarFold(fold: Fold): void {
     case "group":
       collapsed.toggleWorkspaceGroupCollapsed(fold.key);
       break;
+    case "workspace":
+      collapsed.toggleWorkspaceCollapsed(fold.key);
+      break;
   }
 }
 

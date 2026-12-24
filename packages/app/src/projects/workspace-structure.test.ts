@@ -188,6 +188,38 @@ describe("buildWorkspaceStructureProjects", () => {
   });
 });
 
+test("keys a parent by the host of its child when two hosts share workspace ids", () => {
+  const projects = [project({ id: "p", key: "p", root: "/p" })];
+  const child = { ...workspace("child", "p", "/p"), parentWorkspaceId: "parent" };
+  const result = buildWorkspaceStructureProjects({
+    sessions: [
+      { serverId: "host-a", projects, workspaces: [workspace("parent", "p", "/p"), child] },
+      {
+        serverId: "host-b",
+        projects,
+        workspaces: [workspace("parent", "p", "/p"), workspace("child", "p", "/p")],
+      },
+    ],
+  });
+
+  expect(result).toHaveLength(1);
+  expect(result[0].parentKeys).toEqual({ "host-a:child": "host-a:parent" });
+});
+
+test("has no parent keys when no workspace has a parent", () => {
+  const [result] = buildWorkspaceStructureProjects({
+    sessions: [
+      {
+        serverId: "host",
+        projects: [project({ id: "p", key: "p", root: "/p" })],
+        workspaces: [workspace("only", "p", "/p")],
+      },
+    ],
+  });
+
+  expect(result).not.toHaveProperty("parentKeys");
+});
+
 test("sorts by creation or human prompt without changing picker name order", () => {
   const old = {
     ...workspace("old", "p", "/p"),

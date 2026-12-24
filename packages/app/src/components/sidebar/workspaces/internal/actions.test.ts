@@ -15,6 +15,7 @@ describe("sidebar workspaces actions", () => {
       collapsedWorkspaces: false,
       collapsedProjectKeys: new Set(),
       collapsedWorkspaceGroupKeys: new Set(),
+      collapsedWorkspaceKeys: new Set(),
     });
   });
 
@@ -61,11 +62,13 @@ describe("sidebar workspaces actions", () => {
     toggleSidebarFold({ kind: "workspaces" });
     toggleSidebarFold({ kind: "project", viewKey: "proj:alpha" });
     toggleSidebarFold({ kind: "group", key: "running" });
+    toggleSidebarFold({ kind: "workspace", key: "s1:a" });
 
     const state = useSidebarCollapsedSectionsStore.getState();
     expect(state.collapsedPinned).toBe(true);
     expect(state.collapsedWorkspaces).toBe(true);
     expect(state.collapsedProjectKeys.has("proj:alpha")).toBe(true);
     expect(state.collapsedWorkspaceGroupKeys.has("running")).toBe(true);
+    expect(state.collapsedWorkspaceKeys.has("s1:a")).toBe(true);
   });
 });

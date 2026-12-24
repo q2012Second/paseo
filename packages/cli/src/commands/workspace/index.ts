@@ -4,6 +4,7 @@ import { addJsonAndDaemonHostOptions } from "../../utils/command-options.js";
 import { runArchiveCommand } from "./archive.js";
 import { runCreateCommand } from "./create.js";
 import { runLsCommand } from "./ls.js";
+import { runParentCommand } from "./parent.js";
 import { runRenameCommand } from "./rename.js";
 import { runSetupCommand } from "./setup.js";
 
@@ -63,6 +64,15 @@ export function createWorkspaceCommand(): Command {
       // the first word of an unquoted multi-word title and silently drop the rest.
       .allowExcessArguments(false),
   ).action(withOutput(runRenameCommand));
+
+  addJsonAndDaemonHostOptions(
+    workspace
+      .command("parent")
+      .description("Group a workspace under another one of its project, or clear its parent")
+      .argument("<workspace-id>", "Workspace id")
+      .argument("[parent-id]", "Parent workspace id (default: clear the parent)")
+      .allowExcessArguments(false),
+  ).action(withOutput(runParentCommand));
 
   addJsonAndDaemonHostOptions(
     workspace

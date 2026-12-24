@@ -1,8 +1,11 @@
 import type { SidebarStateBucket } from "@/hooks/sidebar-workspaces-view-model";
 
-export type SidebarGroupVisibilityPolicy<T> =
-  | { kind: "pinned" }
-  | { kind: "workspaces"; getStatusBucket: (item: T) => SidebarStateBucket };
+export interface WorkspaceVisibilityPolicy<T> {
+  kind: "workspaces";
+  getStatusBucket: (item: T) => SidebarStateBucket;
+}
+
+export type SidebarGroupVisibilityPolicy<T> = { kind: "pinned" } | WorkspaceVisibilityPolicy<T>;
 
 export type SidebarRowVisibility<Row, Order = unknown> =
   | {
@@ -40,6 +43,25 @@ export interface ResolvedSidebarRowVisibility<Row, Order = unknown> {
   more: { expanded: boolean; hiddenCount: number; testID: string } | null;
 }
 
+/** A row whose fold can hide other rows. */
+interface FoldableRow<Row> {
+  key: string;
+  nesting?: { hiddenRows: readonly Row[] };
+}
+
+/** The row of `key` when the fold of one of `rows` hides it. */
+export function findRowUnderFold<Row extends FoldableRow<Row>>(
+  rows: readonly Row[],
+  key: string | null,
+): Row | null {
+  if (key === null) return null;
+  for (const row of rows) {
+    const hidden = row.nesting?.hiddenRows.find((candidate) => candidate.key === key);
+    if (hidden) return hidden;
+  }
+  return null;
+}
+
 const EMPTY_ROWS: readonly never[] = [];
 
 const EMPTY_RESOLVED_VISIBILITY: ResolvedSidebarRowVisibility<never, never> = {
@@ -55,7 +77,7 @@ const EMPTY_RESOLVED_VISIBILITY: ResolvedSidebarRowVisibility<never, never> = {
 // no row, so it counts as Done and claims no slot past the limit.
 export function createWorkspaceVisibilityPolicy<T extends { workspaceKey: string }>(
   entriesByKey: ReadonlyMap<string, { statusBucket: SidebarStateBucket }>,
-): SidebarGroupVisibilityPolicy<T> {
+): WorkspaceVisibilityPolicy<T> {
   return {
     kind: "workspaces",
     getStatusBucket: (item) => entriesByKey.get(item.workspaceKey)?.statusBucket ?? "done",
@@ -145,9 +167,10 @@ export function partitionSidebarGroupRows<Item, Row, Order>(args: {
 
 /**
  * Resolves a partitioned section's visible rows, collapsed peek, promoted overflow leader, and
- * "Show more" state against `activeSelectionKey` without touching structural placement.
+ * "Show more" state against `activeSelectionKey` without touching structural placement. An active
+ * row under the fold of a visible row is not in the result: it peeks right under that row.
  */
-export function resolveSidebarGroupVisibility<Row extends { key: string }, Order>(
+export function resolveSidebarGroupVisibility<Row extends FoldableRow<Row>, Order>(
   rows: SidebarRowVisibility<Row, Order> | null,
   activeSelectionKey: string | null,
 ): ResolvedSidebarRowVisibility<Row, Order> {
@@ -196,7 +219,7 @@ export function resolveSidebarGroupVisibility<Row extends { key: string }, Order
         };
       }
       return {
-        leading: matchedOverflow,
+        leading: matchedOverflow ?? findRowUnderFold(rows.overflowItems, activeSelectionKey),
         items: rows.baselineItems,
         order: rows.order,
         listTestID: rows.listTestID,
