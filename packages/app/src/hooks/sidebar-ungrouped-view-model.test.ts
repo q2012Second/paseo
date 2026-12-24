@@ -30,6 +30,7 @@ function ws(
     archiveUnpushedCommitCount: null,
     scripts: [],
     hasRunningScripts: false,
+    chats: null,
     ...input,
   };
 }

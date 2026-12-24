@@ -28,10 +28,25 @@ export function resolveSidebarWorkspaceAccessibilityLabel(input: {
     input.hostBadgeLabel,
     input.pullRequestLabel,
     input.serviceLabel,
-    input.workspace.statusBucket === "done"
-      ? null
-      : getStatusBucketLabel(input.workspace.statusBucket, input.t),
+    resolveRowStatusLabel(input.workspace.statusBucket, input.t),
   ]
     .filter((label): label is string => Boolean(label))
     .join(", ");
+}
+
+export function resolveSidebarChatAccessibilityLabel(input: {
+  title: string;
+  statusBucket: SidebarWorkspaceEntry["statusBucket"];
+  t: TFunction;
+}): string {
+  const statusLabel = resolveRowStatusLabel(input.statusBucket, input.t);
+  return statusLabel ? `${input.title}, ${statusLabel}` : input.title;
+}
+
+// An idle row shows no status glyph, so it announces none.
+function resolveRowStatusLabel(
+  statusBucket: SidebarWorkspaceEntry["statusBucket"],
+  t: TFunction,
+): string | null {
+  return statusBucket === "done" ? null : getStatusBucketLabel(statusBucket, t);
 }

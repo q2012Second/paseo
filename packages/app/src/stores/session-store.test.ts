@@ -926,6 +926,62 @@ describe("removeWorkspace", () => {
   });
 });
 
+describe("workspaceChats", () => {
+  function workspaceAgent(id: string, overrides: Partial<Agent> = {}): Agent {
+    return { ...createTestAgent(id), workspaceId: "workspace", title: id, ...overrides };
+  }
+
+  function putAgent(agent: Agent): void {
+    useSessionStore
+      .getState()
+      .setAgents("test-server", (agents) => new Map(agents).set(agent.id, agent));
+  }
+
+  function readNestedChats() {
+    return useSessionStore.getState().sessions["test-server"]?.workspaceChats.get("workspace")
+      ?.nested;
+  }
+
+  it("follows a chat that is added, renamed, blocked on a permission and archived", () => {
+    initializeTestSession();
+    putAgent(workspaceAgent("main"));
+    expect(readNestedChats()).toBeUndefined();
+
+    const child = workspaceAgent("nested", { parentAgentId: "main" });
+    putAgent(child);
+    expect(readNestedChats()).toEqual([
+      { agentId: "nested", title: "nested", parentAgentId: null, statusBucket: "done" },
+    ]);
+
+    putAgent({ ...child, title: "Renamed" });
+    expect(readNestedChats()).toMatchObject([{ title: "Renamed" }]);
+
+    putAgent({
+      ...child,
+      pendingPermissions: [
+        { id: "permission", provider: "codex", name: "shell", kind: "tool", input: {} },
+      ],
+    });
+    expect(readNestedChats()).toMatchObject([{ statusBucket: "needs_input" }]);
+
+    putAgent({ ...child, archivedAt: new Date(1) });
+    expect(readNestedChats()).toBeUndefined();
+  });
+
+  it("follows an optimistic change and its rollback", () => {
+    const store = useSessionStore.getState();
+    initializeTestSession();
+    putAgent(workspaceAgent("main"));
+    putAgent(workspaceAgent("nested", { parentAgentId: "main" }));
+
+    store.setAgentOverlay("test-server", "nested", (agent) => ({ ...agent, title: "Renamed" }));
+    expect(readNestedChats()).toMatchObject([{ title: "Renamed" }]);
+
+    store.setAgentOverlay("test-server", "nested", null);
+    expect(readNestedChats()).toMatchObject([{ title: "nested" }]);
+  });
+});
+
 describe("setAgentOverlay", () => {
   it("rolls back cleanly when an overlaid agent moves from agentDetails to agents mid-write", () => {
     const store = useSessionStore.getState();

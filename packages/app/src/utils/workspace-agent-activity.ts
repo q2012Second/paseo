@@ -1,7 +1,7 @@
 import { getWorkspaceStateBucketPriority } from "@getpaseo/protocol/agent-state-bucket";
 import type { Agent, WorkspaceDescriptor } from "@/stores/session-store";
 import { isWorkspaceRootAgent } from "@/subagents/policies";
-import { deriveSidebarStateBucket } from "./sidebar-agent-state";
+import { deriveSidebarStateBucket, type SidebarStateBucket } from "./sidebar-agent-state";
 
 export interface WorkspaceAgentActivity {
   agentId: string;
@@ -12,6 +12,17 @@ export interface WorkspaceAgentActivity {
 function workspaceAgentStatus(agent: Agent): Agent["status"] {
   if (agent.turn.phase !== "idle") return "running";
   return agent.status === "running" ? "idle" : agent.status;
+}
+
+export function deriveWorkspaceAgentStatus(agent: Agent): SidebarStateBucket {
+  return deriveSidebarStateBucket({
+    status: workspaceAgentStatus(agent),
+    backgroundWork: agent.backgroundWork,
+    waitingOn: agent.waitingOn,
+    pendingPermissionCount: agent.pendingPermissions.length,
+    requiresAttention: agent.requiresAttention,
+    attentionReason: agent.attentionReason,
+  });
 }
 
 export function buildWorkspaceAgentActivityIndex(
@@ -32,14 +43,7 @@ export function buildWorkspaceAgentActivityIndex(
     }
 
     const enteredAt = agent.attentionTimestamp ?? agent.updatedAt;
-    const status = deriveSidebarStateBucket({
-      status: workspaceAgentStatus(agent),
-      backgroundWork: agent.backgroundWork,
-      waitingOn: agent.waitingOn,
-      pendingPermissionCount: agent.pendingPermissions.length,
-      requiresAttention: agent.requiresAttention,
-      attentionReason: agent.attentionReason,
-    });
+    const status = deriveWorkspaceAgentStatus(agent);
     const current = activityByWorkspaceId.get(agent.workspaceId);
     if (!outranks(status, enteredAt, current)) {
       continue;

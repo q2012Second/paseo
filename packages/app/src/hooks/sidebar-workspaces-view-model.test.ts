@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { Agent, WorkspaceDescriptor } from "@/stores/session-store";
 import type { WorkspaceStructureProject } from "@/projects/workspace-structure";
 import { buildWorkspaceAgentActivityIndex } from "@/utils/workspace-agent-activity";
+import { buildWorkspaceChatsIndex, type WorkspaceChats } from "@/utils/workspace-chats";
 import {
   appendMissingOrderKeys,
   applyStoredOrdering,
@@ -16,6 +17,7 @@ import {
   shouldShowSidebarHostLabels,
   type ProjectStatusSession,
   type SidebarProjectEntry,
+  type SidebarWorkspaceEntry,
   type SidebarWorkspacePlacement,
 } from "./sidebar-workspaces-view-model";
 
@@ -371,6 +373,7 @@ describe("shared sidebar workspace model", () => {
         {
           serverId: "host-a",
           workspaceAgentActivity: new Map(),
+          workspaceChats: new Map(),
           workspaces: new Map([
             [
               "main",
@@ -387,6 +390,7 @@ describe("shared sidebar workspace model", () => {
         {
           serverId: "host-b",
           workspaceAgentActivity: new Map(),
+          workspaceChats: new Map(),
           workspaces: new Map([
             [
               "feature",
@@ -474,6 +478,7 @@ describe("shared sidebar workspace model", () => {
       {
         serverId: "srv",
         workspaceAgentActivity: new Map(),
+        workspaceChats: new Map(),
         workspaces: new Map([
           ["one", one],
           ["two", two],
@@ -529,6 +534,7 @@ describe("shared sidebar workspace model", () => {
         {
           serverId: "srv",
           workspaceAgentActivity: new Map(),
+          workspaceChats: new Map(),
           workspaces: new Map([
             ["one", one],
             ["two", two],
@@ -542,6 +548,7 @@ describe("shared sidebar workspace model", () => {
         {
           serverId: "srv",
           workspaceAgentActivity: new Map(),
+          workspaceChats: new Map(),
           workspaces: new Map([
             ["one", one],
             ["two", { ...two, status: "running" }],
@@ -567,6 +574,7 @@ describe("shared sidebar workspace model", () => {
         {
           serverId: "srv",
           workspaceAgentActivity: new Map(),
+          workspaceChats: new Map(),
           workspaces: new Map([
             [
               "lead",
@@ -621,6 +629,7 @@ describe("shared sidebar workspace model", () => {
           {
             serverId: "srv",
             workspaceAgentActivity: new Map(),
+            workspaceChats: new Map(),
             workspaces: new Map([
               [
                 "one",
@@ -660,6 +669,7 @@ describe("shared sidebar workspace model", () => {
         {
           serverId: "srv",
           workspaceAgentActivity: new Map(),
+          workspaceChats: new Map(),
           workspaces: new Map([
             [
               "beating",
@@ -716,6 +726,7 @@ describe("shared sidebar workspace model", () => {
           {
             serverId: "srv",
             workspaceAgentActivity: new Map(),
+            workspaceChats: new Map(),
             workspaces: new Map([
               [
                 "one",
@@ -769,7 +780,14 @@ describe("shared sidebar workspace model", () => {
     );
     const previousEntries = buildSidebarWorkspaceEntries({
       placements: model.workspaces,
-      sessions: [{ serverId: "srv", workspaces, workspaceAgentActivity: activity }],
+      sessions: [
+        {
+          serverId: "srv",
+          workspaces,
+          workspaceAgentActivity: activity,
+          workspaceChats: new Map(),
+        },
+      ],
     });
 
     // A usage update moves the first agent's updatedAt past the second's.
@@ -782,11 +800,49 @@ describe("shared sidebar workspace model", () => {
     );
     const nextEntries = buildSidebarWorkspaceEntries({
       placements: model.workspaces,
-      sessions: [{ serverId: "srv", workspaces, workspaceAgentActivity: nextActivity }],
+      sessions: [
+        {
+          serverId: "srv",
+          workspaces,
+          workspaceAgentActivity: nextActivity,
+          workspaceChats: new Map(),
+        },
+      ],
       previousEntries,
     });
 
     expect(nextEntries).toBe(previousEntries);
+  });
+
+  it("replaces only the entry of the workspace whose nested chats change", () => {
+    const model = buildSidebarWorkspacePlacementModel({
+      projects: [project({ projectKey: "project", workspaceKeys: ["srv:one", "srv:two"] })],
+      unownedWorkspaceKeys: [],
+      serverIds: ["srv"],
+    });
+    const { workspaces, workspaceAgentActivity } = sessionWith({
+      workspaces: [projectWorkspace("one", "done"), projectWorkspace("two", "done")],
+    });
+    const chats: WorkspaceChats = {
+      mainAgentId: "main",
+      nested: [{ agentId: "nested", title: "A", parentAgentId: null, statusBucket: "done" }],
+    };
+    const build = (
+      workspaceChats: Map<string, WorkspaceChats>,
+      previousEntries?: ReadonlyMap<string, SidebarWorkspaceEntry>,
+    ) =>
+      buildSidebarWorkspaceEntries({
+        placements: model.workspaces,
+        sessions: [{ serverId: "srv", workspaces, workspaceAgentActivity, workspaceChats }],
+        previousEntries,
+      });
+
+    const before = build(new Map());
+    const after = build(new Map([["one", chats]]), before);
+
+    expect(before.get("srv:one")?.chats).toBeNull();
+    expect(after.get("srv:one")?.chats).toBe(chats);
+    expect(after.get("srv:two")).toBe(before.get("srv:two"));
   });
 
   it("keeps a structurally disambiguated project key in status entries", () => {
@@ -802,6 +858,7 @@ describe("shared sidebar workspace model", () => {
         {
           serverId: "srv",
           workspaceAgentActivity: new Map(),
+          workspaceChats: new Map(),
           workspaces: new Map([
             [
               "clone-a",
@@ -1125,11 +1182,11 @@ function sessionWith(input: {
   workspaces: WorkspaceDescriptor[];
   agents?: Agent[];
 }): ProjectStatusSession {
+  const agents = new Map((input.agents ?? []).map((entry) => [entry.id, entry]));
   return {
     workspaces: new Map(input.workspaces.map((entry) => [entry.id, entry])),
-    workspaceAgentActivity: buildWorkspaceAgentActivityIndex(
-      new Map((input.agents ?? []).map((entry) => [entry.id, entry])),
-    ),
+    workspaceAgentActivity: buildWorkspaceAgentActivityIndex(agents),
+    workspaceChats: buildWorkspaceChatsIndex(agents),
   };
 }
 
@@ -1253,6 +1310,27 @@ describe("deriveProjectStatusBucket", () => {
         },
       }),
     ).toBe("attention");
+  });
+
+  it("surfaces a nested chat that waits on a permission", () => {
+    const child: Agent = {
+      ...agent({ id: "nested", workspaceId: "ws-1", status: "running", parentAgentId: "main" }),
+      pendingPermissions: [
+        { id: "permission", provider: "codex", name: "shell", kind: "tool", input: {} },
+      ],
+    };
+
+    expect(
+      deriveProjectStatusBucket({
+        workspaces: [workspacePlacement({ workspaceId: "ws-1" })],
+        sessions: {
+          srv: sessionWith({
+            workspaces: [projectWorkspace("ws-1", "running")],
+            agents: [agent({ id: "main", workspaceId: "ws-1", status: "running" }), child],
+          }),
+        },
+      }),
+    ).toBe("needs_input");
   });
 
   it("aggregates across the hosts a project spans", () => {

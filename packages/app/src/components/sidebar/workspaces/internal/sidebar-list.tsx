@@ -51,6 +51,7 @@ export function SidebarWorkspaceList({
     return registerSidebarVisibleWorkspaceKeysReader(() =>
       collectVisibleKeys(
         stores.visualStore.getSnapshot().projection.sections,
+        stores.selectionStore.getOpenRowKey(),
         stores.selectionStore.getEffectiveKey(),
       ),
     );

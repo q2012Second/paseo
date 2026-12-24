@@ -17,7 +17,7 @@ import { LoadingSpinner } from "@/components/ui/loading-spinner";
 import { ProjectStatusIndicator } from "@/components/sidebar/project-leading-visual";
 import {
   SidebarRowChevron,
-  type SidebarFoldPress,
+  type SidebarRowFoldPress,
 } from "@/components/sidebar/sidebar-group-header";
 
 import type { SidebarSurfaceBackdrop } from "@/styles/surface-backdrop";
@@ -40,6 +40,7 @@ import { WorkspaceHeartbeatCount } from "@/components/sidebar/workspace-heartbea
 import { WorkspaceWaitingCount } from "@/components/sidebar/workspace-waiting-count";
 import {
   AttentionDot,
+  FailedDot,
   IdleDot,
   NeedsInputGlyph,
   statusGlyphStyles,
@@ -188,13 +189,14 @@ function WorkspaceRowLeadingVisual({
       <WorkspaceSelectionCheckbox checked={isBulkSelected} workspaceKey={workspace.workspaceKey} />
     );
   }
+  const statusBucket = foldedStatusBucket ?? workspace.statusBucket;
   if (leadingProjectName && workspace.projectViewKey !== null) {
     return (
       <ProjectStatusIndicator
         iconDataUri={leadingProjectIconDataUri}
         displayName={leadingProjectName}
         projectViewKey={workspace.projectViewKey}
-        statusBucket={workspace.statusBucket}
+        statusBucket={statusBucket}
         backdrop={backdrop}
         loading={isLoading}
         archived={isArchived}
@@ -204,8 +206,7 @@ function WorkspaceRowLeadingVisual({
   }
   return (
     <WorkspaceStatusIndicator
-      statusBucket={workspace.statusBucket}
-      foldedStatusBucket={foldedStatusBucket}
+      statusBucket={statusBucket}
       workspaceKind={workspace.workspaceKind}
       loading={isLoading}
       reserveIdleSpace={reserveIdleStatusIndicatorSpace}
@@ -259,7 +260,7 @@ export const SidebarWorkspaceRowContent = memo(function SidebarWorkspaceRowConte
   /** Takes the title's place, in a box exactly one title line tall, while renaming in place. */
   titleEditor?: ReactNode;
   /** Present on a row with rows nested under it. */
-  fold?: SidebarFoldPress;
+  fold?: SidebarRowFoldPress;
   /** The status a folded row shows for the rows it hides, in place of its own. */
   foldedStatusBucket?: SidebarStateBucket;
   children?: ReactNode;
@@ -389,7 +390,7 @@ function WorkspaceTitleTrailing({
   workspaceKey: string;
   waitingOn: number;
   heartbeatCount: number;
-  fold?: SidebarFoldPress;
+  fold?: SidebarRowFoldPress;
   children?: ReactNode;
 }) {
   const { waitingCount: showWaitingCount, heartbeats: showHeartbeats } = useSidebarRowItems();
@@ -433,20 +434,18 @@ function WorkspaceSelectionCheckbox({
   );
 }
 
-function WorkspaceStatusIndicator({
-  statusBucket,
-  foldedStatusBucket,
+export function WorkspaceStatusIndicator({
+  statusBucket: bucket,
   workspaceKind,
   loading = false,
   reserveIdleSpace = true,
 }: {
-  statusBucket: SidebarWorkspaceEntry["statusBucket"];
-  foldedStatusBucket?: SidebarStateBucket;
-  workspaceKind: SidebarWorkspaceEntry["workspaceKind"];
+  statusBucket: SidebarStateBucket;
+  /** Absent on a chat's row, which has no kind to draw. */
+  workspaceKind?: SidebarWorkspaceEntry["workspaceKind"];
   loading?: boolean;
   reserveIdleSpace?: boolean;
 }) {
-  const bucket = foldedStatusBucket ?? statusBucket;
   // Busy is the only status that moves, and it is the ring rather than a dot for the same
   // reason it is a dot elsewhere: every status in the sidebar sits in this one slot, so busy
   // has to fill it without displacing anything. A row starting up and a row working are both
@@ -501,6 +500,14 @@ function WorkspaceStatusIndicator({
         <IdleDot />
       </View>
     ) : null;
+  }
+
+  if (!workspaceKind) {
+    return (
+      <View style={statusGlyphStyles.slot} testID={`workspace-status-indicator-${bucket}`}>
+        <FailedDot />
+      </View>
+    );
   }
 
   let KindIcon: typeof Monitor;

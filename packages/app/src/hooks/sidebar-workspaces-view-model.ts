@@ -13,6 +13,7 @@ import { projectNameForWorkspace } from "@/components/sidebar/workspace-meta-row
 import { aggregateSidebarStateBuckets } from "@/utils/sidebar-agent-state";
 import { shortenPath } from "@/utils/shorten-path";
 import type { WorkspaceAgentActivity } from "@/utils/workspace-agent-activity";
+import type { WorkspaceChats } from "@/utils/workspace-chats";
 import { resolveWorkspaceMapKeyByIdentity } from "@/utils/workspace-identity";
 
 const EMPTY_PROJECTS: SidebarProjectEntry[] = [];
@@ -46,6 +47,8 @@ export interface SidebarStatusWorkspacePlacement extends SidebarWorkspacePlaceme
 }
 
 export interface SidebarWorkspaceEntry extends SidebarStatusWorkspacePlacement {
+  /** The chats with a row of their own. Null when the workspace row stands for all of them. */
+  chats: WorkspaceChats | null;
   // The times the Created and Last prompt sorts order by. Null from a host that predates them.
   createdAt: Date | null;
   lastUserMessageAt: Date | null;
@@ -89,11 +92,13 @@ export interface SidebarWorkspaceSession {
   serverId: string;
   workspaces: Map<string, WorkspaceDescriptor>;
   workspaceAgentActivity: Map<string, WorkspaceAgentActivity>;
+  workspaceChats: Map<string, WorkspaceChats>;
 }
 
 interface SidebarWorkspaceSessionSource {
   workspaces: Map<string, WorkspaceDescriptor>;
   workspaceAgentActivity: Map<string, WorkspaceAgentActivity>;
+  workspaceChats: Map<string, WorkspaceChats>;
 }
 
 export function selectSidebarWorkspaceSessions(
@@ -110,6 +115,7 @@ export function selectSidebarWorkspaceSessions(
       serverId,
       workspaces: session.workspaces,
       workspaceAgentActivity: session.workspaceAgentActivity,
+      workspaceChats: session.workspaceChats,
     });
   }
   return selected;
@@ -130,7 +136,8 @@ export function areSidebarWorkspaceSessionsEqual(
       !rightSession ||
       leftSession.serverId !== rightSession.serverId ||
       leftSession.workspaces !== rightSession.workspaces ||
-      leftSession.workspaceAgentActivity !== rightSession.workspaceAgentActivity
+      leftSession.workspaceAgentActivity !== rightSession.workspaceAgentActivity ||
+      leftSession.workspaceChats !== rightSession.workspaceChats
     ) {
       return false;
     }
@@ -144,6 +151,7 @@ export function createSidebarWorkspaceEntry(input: {
   projectViewKey?: string | null;
   pendingCreateAttempts?: Record<string, PendingCreateAttempt>;
   workspaceAgentActivity?: ReadonlyMap<string, WorkspaceAgentActivity>;
+  workspaceChats?: ReadonlyMap<string, WorkspaceChats>;
 }): SidebarWorkspaceEntry {
   const projectViewKey =
     input.projectViewKey === undefined ? input.workspace.projectId : input.projectViewKey;
@@ -166,6 +174,7 @@ export function createSidebarWorkspaceEntry(input: {
     pinnedAt: input.workspace.pinnedAt,
     labels: input.workspace.labels ?? EMPTY_WORKSPACE_LABELS,
     currentBranch: resolveWorkspaceBranch(input.workspace),
+    chats: input.workspaceChats?.get(input.workspace.id) ?? null,
     statusBucket: effectiveStatus.status,
     statusEnteredAt: effectiveStatus.enteredAt,
     waitingOn: input.workspace.waitingOn ?? 0,
@@ -190,11 +199,12 @@ const EMPTY_WORKSPACE_LABELS: string[] = [];
 export interface ProjectStatusSession {
   workspaces: Map<string, WorkspaceDescriptor>;
   workspaceAgentActivity: Map<string, WorkspaceAgentActivity>;
+  workspaceChats: Map<string, WorkspaceChats>;
 }
 
 /**
- * Most urgent status among a project's workspaces. Backs the status dot on a collapsed
- * project row, which otherwise hides every workspace-level signal it contains.
+ * Most urgent status among a project's workspaces and their nested chats. Backs the status dot
+ * on a collapsed project row, which otherwise hides every signal it contains.
  *
  * Workspaces the session hasn't hydrated yet are skipped rather than counted as done —
  * an unknown workspace shouldn't drag the aggregate anywhere. Reuses the same
@@ -234,6 +244,9 @@ export function deriveProjectStatusBucket(input: {
           pendingCreateAttempts: input.pendingCreateAttempts,
           workspaceAgentActivity: session.workspaceAgentActivity,
         }).status,
+        ...(session.workspaceChats.get(workspace.id)?.nested ?? []).map(
+          (chat) => chat.statusBucket,
+        ),
       );
     }
   }
@@ -422,6 +435,7 @@ export function buildSidebarWorkspaceEntries(input: {
       projectViewKey: placement.projectViewKey,
       pendingCreateAttempts: input.pendingCreateAttempts,
       workspaceAgentActivity: session.workspaceAgentActivity,
+      workspaceChats: session.workspaceChats,
     });
     const previousEntry = input.previousEntries?.get(placement.workspaceKey);
     const nextEntry =

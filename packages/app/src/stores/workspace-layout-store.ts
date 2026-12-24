@@ -2285,9 +2285,7 @@ export function createWorkspaceLayoutStore(
         },
         focusWorkspace: (workspaceKey) => {
           const state = get();
-          const paneId =
-            state.layoutByWorkspace[workspaceKey]?.focusedPaneId ??
-            state.focusRestorationByWorkspace[workspaceKey]?.restorePaneId;
+          const paneId = selectFocusedPaneId(state, workspaceKey);
           if (paneId) state.focusPane(workspaceKey, paneId);
         },
         focusPane: (workspaceKey, paneId) => {

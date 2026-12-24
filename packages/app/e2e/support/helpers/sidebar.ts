@@ -256,6 +256,26 @@ export function nestedWorkspaces(page: Page, workspaceId: string): Locator {
   return page.getByTestId(`sidebar-workspace-children-${getServerId()}:${workspaceId}`);
 }
 
+/** The sidebar row of a chat that its workspace's row does not stand for. */
+export function chatRow(page: Page, agentId: string): Locator {
+  return page.getByTestId(`sidebar-chat-row-${agentId}`);
+}
+
+/** The rows nested under a chat, as one group. */
+export function nestedChats(page: Page, agentId: string): Locator {
+  return page.getByTestId(`sidebar-workspace-children-${getServerId()}:chat:${agentId}`);
+}
+
+/** The number beside the arrow of a workspace: how many rows are nested below it. */
+export function workspaceFoldCount(page: Page, workspaceId: string): Locator {
+  return page.getByTestId(`sidebar-fold-count-${getServerId()}:${workspaceId}`);
+}
+
+/** The mark beside the arrow of a workspace: a row below it waits on the user. */
+export function workspaceFoldNeedsInput(page: Page, workspaceId: string): Locator {
+  return page.getByTestId(`sidebar-fold-needs-input-${getServerId()}:${workspaceId}`);
+}
+
 /** How far each title starts to the right of the first one. */
 export async function readWorkspaceIndents(page: Page, workspaceIds: string[]): Promise<number[]> {
   const lefts: number[] = [];

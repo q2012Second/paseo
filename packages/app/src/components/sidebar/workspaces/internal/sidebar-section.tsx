@@ -19,7 +19,11 @@ import { SidebarSectionBody } from "@/components/sidebar/sidebar-section-header"
 import type { ToggleSidebarWorkspacePin } from "@/hooks/use-sidebar-workspace-pin";
 import { buildNewWorkspaceRoute } from "@/utils/host-routes";
 import { resolveProjectCreateHost } from "@/utils/sidebar-project-row-model";
-import { useSelectedKeyAmong, useSidebarModelStores } from "./model-provider";
+import {
+  useOpenWorkspaceKeyAmong,
+  useSelectedKeyAmong,
+  useSidebarModelStores,
+} from "./model-provider";
 import { SidebarDragSequence } from "./sidebar-drag-sequence";
 import { SidebarHeader } from "./sidebar-header";
 import { SidebarRowTree } from "./sidebar-row-tree";
@@ -48,13 +52,19 @@ function useResolvedSectionRows(rows: SectionRowVisibility | null): ResolvedSect
   const watchedKeys = useMemo(() => {
     if (rows === null || rows.kind === "all") return EMPTY_WATCHED_KEYS;
     const source = rows.kind === "collapsed" ? rows.hiddenItems : rows.overflowItems;
-    return source.flatMap((row) => [
-      row.key,
-      ...(row.nesting?.hiddenRows.map((hidden) => hidden.key) ?? []),
-    ]);
+    const keys: string[] = [];
+    for (const row of source) {
+      keys.push(row.key);
+      for (const hidden of row.nesting?.hiddenRows ?? []) keys.push(hidden.key);
+    }
+    return keys;
   }, [rows]);
-  const matchedKey = useSelectedKeyAmong(watchedKeys);
-  return useMemo(() => resolveSidebarGroupVisibility(rows, matchedKey), [matchedKey, rows]);
+  const rowKey = useSelectedKeyAmong(watchedKeys);
+  const workspaceKey = useOpenWorkspaceKeyAmong(watchedKeys);
+  return useMemo(
+    () => resolveSidebarGroupVisibility(rows, rowKey, workspaceKey),
+    [rowKey, rows, workspaceKey],
+  );
 }
 
 export interface SidebarSectionCallbacks {
@@ -162,6 +172,7 @@ function TopLevelSectionView({
         <SidebarWorkspaceRow
           key={resolved.leading.key}
           row={resolved.leading}
+          leads
           onToggleWorkspacePin={callbacks.onToggleWorkspacePin}
         />
       ) : null}
@@ -238,6 +249,7 @@ function GroupSectionView({
             <SidebarWorkspaceRow
               key={resolved.leading.key}
               row={resolved.leading}
+              leads
               onToggleWorkspacePin={callbacks.onToggleWorkspacePin}
             />
           </View>
@@ -259,6 +271,7 @@ function GroupSectionView({
           <SidebarWorkspaceRow
             key={resolved.leading.key}
             row={resolved.leading}
+            leads
             onToggleWorkspacePin={callbacks.onToggleWorkspacePin}
           />
         ) : null}
@@ -277,6 +290,7 @@ function GroupSectionView({
           <SidebarWorkspaceRow
             key={resolved.leading.key}
             row={resolved.leading}
+            leads
             onToggleWorkspacePin={callbacks.onToggleWorkspacePin}
           />
         ) : null}

@@ -5,6 +5,7 @@ import { expect, test, type Page } from "../support/fixtures";
 import { expectNearBottom } from "../support/helpers/agent-bottom-anchor";
 import { gateNextAgentMessage } from "../support/helpers/agent-message-gate";
 import { expectAgentIdle } from "../support/helpers/agent-stream";
+import { selectWorkspaceAgentTab } from "../support/helpers/archive-tab";
 import {
   appendSettledTimelineTurns,
   createSettledMockAgent,
@@ -1024,9 +1025,9 @@ test.describe("Composer queue", () => {
 
       await test.step("switching away from a retained tab and back catches up on host-queued rows", async () => {
         await queueMessage(page, initial);
-        await page.getByRole("button", { name: senderTitle, exact: true }).click();
+        await selectWorkspaceAgentTab(page, sender.id);
         await queueThroughHost(agent, [hidden]);
-        await page.getByRole("button", { name: "Queue first", exact: true }).click();
+        await selectWorkspaceAgentTab(page, agent.agentId);
         await expect(queuedRows(page)).toContainText([initial, hidden]);
       });
 

@@ -39,6 +39,7 @@ function ws(
     archiveUnpushedCommitCount: null,
     scripts: [],
     hasRunningScripts: false,
+    chats: null,
     workspaceKey: input.workspaceKey,
   };
 }

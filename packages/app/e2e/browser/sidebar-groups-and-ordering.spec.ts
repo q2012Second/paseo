@@ -76,6 +76,7 @@ import {
   type HeldArchiveAnswers,
 } from "../support/helpers/sidebar-archived";
 import { withCleanups } from "../support/helpers/sidebar-views";
+import { seedParentWithSubagent, seedSubagent } from "../support/helpers/subagents";
 import {
   expectDirectoryPresence,
   pressArchiveShortcut,
@@ -771,9 +772,10 @@ async function runWorkspaceFoldJourney(page: Page, family: WorkspaceFamily): Pro
   const fold = workspaceFold(page, parent);
   const parentRow = workspaceRow(page, parent);
   await expectTrackedWorkspaceOrder(page, flat, unfolded);
-  // With nothing at the end of the row, only reserved space keeps the hover actions off the arrow.
+  // With only the arrow and its count at the end of the row, only reserved space keeps the hover
+  // actions off them.
   await hideWorkspaceTimestamps(page);
-  await expect(parentRow).toHaveText("Parent");
+  await expect(parentRow).toHaveText("Parent3");
   const urlBefore = page.url();
 
   await test.step("a hovered row keeps its actions beside the arrow", async () => {
@@ -2203,6 +2205,50 @@ test.describe("Sidebar ordering, drag-reorder, and compact group overflow", () =
   });
 });
 
+async function runChatDragJourney(page: Page): Promise<void> {
+  const { seed, olderId, newerId, rowSelector, expectRows, expectHostOrder } =
+    await seedManualProject("sidebar-chat-drag-");
+  await withCleanups(
+    async () => {
+      const target = { client: seed.client, repoPath: seed.repoPath, workspaceId: newerId };
+      const { parent, child: older } = await seedParentWithSubagent(target, {
+        parentTitle: "Main chat",
+        childTitle: "Older chat",
+      });
+      const newer = await seedSubagent(target, { parentId: parent.id, title: "Newer chat" });
+      await gotoAppShell(page);
+      await waitForSidebarHydration(page);
+      await selectWorkspaceSort(page, "Manual");
+      const nested = nestedWorkspaces(page, newerId);
+      const chatSelector = '[data-testid^="sidebar-chat-row-"]';
+      const chatOrder = [newer, older].map((chat) => `sidebar-chat-row-${chat.id}`);
+      await expectRows(page, [newerId, olderId]);
+      await expectDomTestIdOrder(nested, chatSelector, chatOrder);
+
+      await test.step("a chat stays where it is", async () => {
+        await dragWithoutReordering(nested, chatSelector, chatOrder);
+        await expectRows(page, [newerId, olderId]);
+      });
+
+      await test.step("a workspace moves with its chats", async () => {
+        await dragWorkspaceRowOnto(page, newerId, olderId);
+        await expectRows(page, [olderId, newerId]);
+        await expectDomTestIdOrder(nested, chatSelector, chatOrder);
+        const workspaces = page.locator(rowSelector);
+        const [olderBox, newerBox, chatBox] = await Promise.all(
+          [workspaces.nth(0), workspaces.nth(1), nested.locator(chatSelector).nth(0)].map(
+            visibleBoundingBox,
+          ),
+        );
+        expect(newerBox!.y).toBeGreaterThan(olderBox!.y);
+        expect(chatBox!.y).toBeGreaterThan(newerBox!.y);
+        await expectHostOrder([olderId, newerId]);
+      });
+    },
+    () => [() => seed.cleanup()],
+  );
+}
+
 test.describe("Sidebar workspaces nested under a parent", () => {
   test.describe.configure({ timeout: 180_000 });
 
@@ -2222,6 +2268,12 @@ test.describe("Sidebar workspaces nested under a parent", () => {
     await withWorkspaceFamily("sidebar-tree-drag-", (family) =>
       runNestedManualDragJourney(page, family),
     );
+  });
+
+  test("a Manual drag takes a workspace's chats along, and a chat does not drag", async ({
+    page,
+  }) => {
+    await runChatDragJourney(page);
   });
 
   test("a phone shows the same nesting and shares its drags", async ({ browser, page }) => {

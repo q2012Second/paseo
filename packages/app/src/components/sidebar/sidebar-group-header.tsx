@@ -21,6 +21,7 @@ import ChevronDown from "lucide-react-native/icons/chevron-down";
 import ChevronRight from "lucide-react-native/icons/chevron-right";
 import ChevronUp from "lucide-react-native/icons/chevron-up";
 import { useSidebarSurfaceStyles } from "@/components/sidebar-surface";
+import { NeedsInputGlyph } from "@/components/sidebar/status-glyph";
 import { bySizing, iconSizeFor, TOUCH_TARGET } from "@/components/ui/control-geometry";
 import { DensityIcon } from "@/components/ui/density-icon";
 import { PressHighlight } from "@/components/ui/press-highlight";
@@ -106,13 +107,23 @@ export const sidebarGroupStyles = StyleSheet.create((theme) => {
     // The negative margin keeps the touch box to one title line, so a row with a fold is as tall as
     // one without. The z-index keeps the glyph above the scrim that fades the title on hover.
     rowFoldTarget: {
-      width: bySizing({ touch: ROW_FOLD_TOUCH_SIZE, pointer: metrics.titleLine }),
       height: bySizing({ touch: ROW_FOLD_TOUCH_SIZE, pointer: metrics.titleLine }),
+      paddingHorizontal: bySizing({
+        touch: (ROW_FOLD_TOUCH_SIZE - iconSizeFor("xs").touch) / 2,
+        pointer: (metrics.titleLine - iconSizeFor("xs").pointer) / 2,
+      }),
       margin: bySizing({ touch: (metrics.titleLine - ROW_FOLD_TOUCH_SIZE) / 2, pointer: 0 }),
+      flexDirection: "row",
       alignItems: "center",
       justifyContent: "center",
+      gap: theme.spacing[1],
       flexShrink: 0,
       zIndex: 1,
+    },
+    rowFoldCount: {
+      color: theme.colors.foregroundMuted,
+      fontSize: theme.fontSize.sm,
+      lineHeight: metrics.textLine,
     },
   };
 });
@@ -185,8 +196,11 @@ export function SidebarGroupChevron({
   );
 }
 
-/** The fold of a workspace row over the rows nested under it, on the row's title line. */
-export function SidebarRowChevron({ fold }: { fold: SidebarFoldPress }) {
+/**
+ * The fold of a row over the rows nested under it, on the row's title line: the arrow, a mark while
+ * a row below waits on the user, and how many rows are below.
+ */
+export function SidebarRowChevron({ fold }: { fold: SidebarRowFoldPress }) {
   return (
     <SidebarFoldTarget
       fold={fold}
@@ -196,6 +210,18 @@ export function SidebarRowChevron({ fold }: { fold: SidebarFoldPress }) {
       <View pointerEvents="none" aria-hidden>
         <DensityIcon icon={chevronIcon(!fold.expanded, "down")} size="xs" color="foregroundMuted" />
       </View>
+      {fold.needsInput ? (
+        <View pointerEvents="none" aria-hidden testID={`sidebar-fold-needs-input-${fold.rowKey}`}>
+          <NeedsInputGlyph />
+        </View>
+      ) : null}
+      <Text
+        style={sidebarGroupStyles.rowFoldCount}
+        aria-hidden
+        testID={`sidebar-fold-count-${fold.rowKey}`}
+      >
+        {fold.count}
+      </Text>
     </SidebarFoldTarget>
   );
 }
@@ -205,6 +231,14 @@ export interface SidebarFoldPress {
   accessibilityLabel: string;
   onPress: () => void;
   testID: string;
+}
+
+export interface SidebarRowFoldPress extends SidebarFoldPress {
+  rowKey: string;
+  /** How many rows are below, at every level. */
+  count: number;
+  /** A row below waits on the user. */
+  needsInput: boolean;
 }
 
 interface FoldKeyEvent {

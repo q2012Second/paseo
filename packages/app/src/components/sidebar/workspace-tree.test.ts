@@ -1,131 +1,252 @@
 import { describe, expect, it } from "vitest";
 import type { SidebarStateBucket } from "@/hooks/sidebar-workspaces-view-model";
+import type { NestedChat } from "@/utils/workspace-chats";
 import {
+  buildSidebarRowItems,
   buildWorkspaceTree,
   flattenUnfolded,
   layOutWorkspaceTree,
-  type WorkspaceTreeItem,
+  limitTreeRows,
+  type SidebarRowItem,
+  type TreeWorkspace,
   type WorkspaceTreeNode,
   type WorkspaceTreeRow,
 } from "./workspace-tree";
 
+type Statuses = Record<string, SidebarStateBucket>;
+
 /** "child<parent" names a workspace with a parent; "child" is one without. */
-function workspaces(...specs: string[]): WorkspaceTreeItem[] {
+function workspaces(...specs: string[]): TreeWorkspace[] {
   return specs.map((spec) => {
     const [workspaceKey = "", parentWorkspaceKey] = spec.split("<");
-    return { workspaceKey, parentWorkspaceKey };
+    return { serverId: "host-a", workspaceKey, parentWorkspaceKey };
   });
 }
 
-function keys(items: readonly WorkspaceTreeItem[]): string[] {
-  return items.map((item) => item.workspaceKey);
+/** "child<parent" names a chat under another chat; "child" is one under its workspace. */
+function nestedChats(specs: readonly string[], statuses: Statuses): NestedChat[] {
+  return specs.map((spec) => {
+    const [agentId = "", parentAgentId] = spec.split("<");
+    return {
+      agentId,
+      title: agentId,
+      parentAgentId: parentAgentId ?? null,
+      statusBucket: statuses[agentId] ?? "done",
+    };
+  });
 }
 
-function treeLines(nodes: readonly WorkspaceTreeNode<WorkspaceTreeItem>[], depth = 0): string[] {
+function rowItems(input: {
+  workspaces: TreeWorkspace[];
+  chats?: Record<string, string[]>;
+  statuses?: Statuses;
+  flat?: boolean;
+}): SidebarRowItem<TreeWorkspace>[] {
+  const statuses = input.statuses ?? {};
+  return buildSidebarRowItems({
+    workspaces: input.workspaces,
+    nestWorkspaces: !input.flat,
+    getEntry: ({ workspaceKey }) => {
+      const specs = input.chats?.[workspaceKey];
+      return {
+        statusBucket: statuses[workspaceKey] ?? "done",
+        chats: specs ? { mainAgentId: "main", nested: nestedChats(specs, statuses) } : null,
+      };
+    },
+  });
+}
+
+/** A chat row reads "#chat", so it never looks like a workspace row. */
+function rowName(item: SidebarRowItem<TreeWorkspace>): string {
+  return item.kind === "chat" ? `#${item.agentId}` : item.workspace.workspaceKey;
+}
+
+function treeLines(nodes: readonly WorkspaceTreeNode<TreeWorkspace>[], depth = 0): string[] {
   return nodes.flatMap((node) => [
-    `${"  ".repeat(depth)}${node.item.workspaceKey}`,
+    `${"  ".repeat(depth)}${rowName(node.item)}`,
     ...treeLines(node.children, depth + 1),
   ]);
 }
 
-function layOut(input: {
-  items: WorkspaceTreeItem[];
-  folded?: string[];
-  statuses?: Record<string, SidebarStateBucket>;
-}): WorkspaceTreeRow<WorkspaceTreeItem>[] {
-  return layOutWorkspaceTree({
-    items: input.items,
-    foldedKeys: new Set(input.folded),
-    getStatusBucket: (item) => input.statuses?.[item.workspaceKey] ?? "done",
-  });
+function layOut(
+  input: Parameters<typeof rowItems>[0] & { folded?: string[] },
+): WorkspaceTreeRow<TreeWorkspace>[] {
+  return layOutWorkspaceTree({ items: rowItems(input), foldedKeys: new Set(input.folded) });
 }
 
-function rowLines(rows: readonly WorkspaceTreeRow<WorkspaceTreeItem>[]): string[] {
-  return rows.map((row) => `${"  ".repeat(row.depth)}${row.item.workspaceKey}`);
+function rowLines(rows: readonly WorkspaceTreeRow<TreeWorkspace>[]): string[] {
+  return rows.map((row) => `${"  ".repeat(row.depth)}${rowName(row.item)}`);
 }
 
 describe("buildWorkspaceTree", () => {
-  it("nests three levels and keeps the flat sequence among siblings", () => {
-    const tree = buildWorkspaceTree(workspaces("top", "a<top", "a1<a", "b<top", "a2<a", "other"));
+  function lines(...specs: string[]): string[] {
+    return treeLines(buildWorkspaceTree(rowItems({ workspaces: workspaces(...specs) })));
+  }
 
-    expect(treeLines(tree)).toEqual(["top", "  a", "    a1", "    a2", "  b", "other"]);
+  it("nests three levels and keeps the flat sequence among siblings", () => {
+    expect(lines("top", "a<top", "a1<a", "b<top", "a2<a", "other")).toEqual([
+      "top",
+      "  a",
+      "    a1",
+      "    a2",
+      "  b",
+      "other",
+    ]);
   });
 
   it("nests a child that stands before its parent in the flat list", () => {
-    expect(treeLines(buildWorkspaceTree(workspaces("child<top", "other", "top")))).toEqual([
-      "other",
-      "top",
-      "  child",
-    ]);
+    expect(lines("child<top", "other", "top")).toEqual(["other", "top", "  child"]);
   });
 
   it("puts a child whose parent is not in the list at the top level", () => {
-    expect(treeLines(buildWorkspaceTree(workspaces("child<gone", "grandchild<child")))).toEqual([
-      "child",
-      "  grandchild",
-    ]);
+    expect(lines("child<gone", "grandchild<child")).toEqual(["child", "  grandchild"]);
   });
 
   it("puts the members of a parent loop at the top level and keeps rows nested under them", () => {
-    expect(
-      treeLines(buildWorkspaceTree(workspaces("under<a", "a<b", "b<a", "self<self", "deep<under"))),
-    ).toEqual(["a", "  under", "    deep", "b", "self"]);
+    expect(lines("under<a", "a<b", "b<a", "self<self", "deep<under")).toEqual([
+      "a",
+      "  under",
+      "    deep",
+      "b",
+      "self",
+    ]);
+  });
+
+  const mixed = {
+    workspaces: workspaces("top", "nested<top", "other"),
+    chats: { top: ["second", "grandchild<first", "first"], nested: ["inner"] },
+  };
+
+  it("puts the chats of a workspace above the workspaces nested under it", () => {
+    expect(treeLines(buildWorkspaceTree(rowItems(mixed)))).toEqual([
+      "top",
+      "  #second",
+      "  #first",
+      "    #grandchild",
+      "  nested",
+      "    #inner",
+      "other",
+    ]);
+  });
+
+  it("nests only the chats in a flat list", () => {
+    expect(treeLines(buildWorkspaceTree(rowItems({ ...mixed, flat: true })))).toEqual([
+      "top",
+      "  #second",
+      "  #first",
+      "    #grandchild",
+      "nested",
+      "  #inner",
+      "other",
+    ]);
   });
 });
 
 describe("layOutWorkspaceTree", () => {
-  it("lists the rows in tree order with their parents and depths", () => {
-    const rows = layOut({ items: workspaces("child<top", "other", "top", "deep<child") });
+  it("lists the rows in tree order with their parents, depths and counts", () => {
+    const rows = layOut({ workspaces: workspaces("child<top", "other", "top", "deep<child") });
 
     expect(rowLines(rows)).toEqual(["other", "top", "  child", "    deep"]);
     expect(rows.map((row) => row.parentKey)).toEqual([null, null, "top", "child"]);
-    expect(rows.map((row) => row.hasChildren)).toEqual([false, true, true, false]);
+    expect(rows.map((row) => row.descendantCount)).toEqual([0, 2, 1, 0]);
   });
 
   it("hides every level under a fold and lists what it hides", () => {
     const [folded, other] = layOut({
-      items: workspaces("p", "c<p", "g<c", "other"),
+      workspaces: workspaces("p", "c<p", "g<c", "other"),
+      chats: { c: ["chat"] },
       folded: ["p", "c"],
     });
 
-    expect(folded).toMatchObject({ depth: 0, hasChildren: true, folded: true });
-    expect(keys(folded?.hiddenItems ?? [])).toEqual(["c", "g"]);
+    expect(folded).toMatchObject({ depth: 0, descendantCount: 3, folded: true });
+    expect(folded?.hiddenItems.map(rowName)).toEqual(["c", "#chat", "g"]);
     expect(other).toMatchObject({ folded: false, hiddenItems: [] });
   });
 
   it("keeps an inner fold when the outer one opens", () => {
-    const rows = layOut({ items: workspaces("p", "c<p", "g<c"), folded: ["c"] });
+    const rows = layOut({ workspaces: workspaces("p", "c<p", "g<c"), folded: ["c"] });
 
     expect(rowLines(rows)).toEqual(["p", "  c"]);
     expect(rows[1]).toMatchObject({ folded: true });
   });
 
   it("ignores a fold on a row without children", () => {
-    expect(layOut({ items: workspaces("p"), folded: ["p"] })[0]).toMatchObject({
-      hasChildren: false,
+    expect(layOut({ workspaces: workspaces("p"), folded: ["p"] })[0]).toMatchObject({
+      descendantCount: 0,
       folded: false,
     });
   });
 
   it("gives a row the most urgent status of its subtree, folded or not", () => {
-    const items = workspaces("p", "c<p", "g<c", "d<p");
-    const statuses = { p: "running", c: "done", g: "failed" } as const;
+    const input = {
+      workspaces: workspaces("p", "c<p", "g<c", "d<p"),
+      statuses: { p: "running", c: "done", g: "failed" } as const,
+    };
 
-    expect(layOut({ items, statuses }).map((row) => row.statusBucket)).toEqual([
+    expect(layOut(input).map((row) => row.statusBucket)).toEqual([
       "failed",
       "failed",
       "failed",
       "done",
     ]);
-    expect(layOut({ items, statuses, folded: ["p"] })[0]?.statusBucket).toBe("failed");
+    expect(layOut({ ...input, folded: ["p"] })[0]?.statusBucket).toBe("failed");
+  });
+
+  it("marks the rows above one that waits on the user, and not that row itself", () => {
+    const rows = layOut({
+      workspaces: workspaces("p", "c<p", "d<p"),
+      statuses: { c: "needs_input" },
+    });
+
+    expect(rows.map((row) => row.descendantNeedsInput)).toEqual([true, false, false]);
+  });
+});
+
+describe("limitTreeRows", () => {
+  const nineChats = ["c1", "c2", "c3", "c4", "c5", "c6", "c7", "c8", "c9"];
+  const eightWorkspaces = ["w1", "w2", "w3", "w4", "w5", "w6", "w7", "w8"];
+
+  function names(rows: ReadonlySet<WorkspaceTreeRow<TreeWorkspace>>): string[] {
+    return Array.from(rows, (row) => rowName(row.item));
+  }
+
+  it("limits the chats of each workspace on their own, active ones past the limit included", () => {
+    const rows = layOut({
+      workspaces: workspaces("a", "b"),
+      chats: { a: nineChats, b: ["only"] },
+      statuses: { c9: "running" },
+    });
+    const { baseline, chatsPastLimit } = limitTreeRows(rows, "workspaces");
+
+    expect(names(chatsPastLimit)).toEqual(["#c8"]);
+    expect(names(baseline).sort()).toEqual(
+      ["a", "b", "#only", ...nineChats.filter((id) => id !== "c8").map((id) => `#${id}`)].sort(),
+    );
+  });
+
+  it("keeps the chats of a workspace past the limit out of the baseline", () => {
+    const rows = layOut({ workspaces: workspaces(...eightWorkspaces), chats: { w8: ["a"] } });
+    const { baseline, chatsPastLimit } = limitTreeRows(rows, "workspaces");
+
+    expect(names(baseline)).toEqual(eightWorkspaces.slice(0, 7));
+    expect(names(chatsPastLimit)).toEqual([]);
+  });
+
+  it("ignores the status in the pinned list", () => {
+    const ids = Array.from({ length: 22 }, (_, index) => `w${index + 1}`);
+    const rows = layOut({ workspaces: workspaces(...ids), statuses: { w22: "running" } });
+
+    expect(names(limitTreeRows(rows, "pinned").baseline)).toEqual(ids.slice(0, 20));
   });
 });
 
 describe("flattenUnfolded", () => {
-  it("walks the tree and skips rows under a folded parent", () => {
-    const items = workspaces("child<top", "folded", "inner<folded", "top");
+  it("walks the tree and skips workspaces under a folded parent", () => {
+    const rows = workspaces("child<top", "folded", "inner<folded", "top");
+    const keys = (folded: string[]) =>
+      flattenUnfolded(rows, new Set(folded)).map((row) => row.workspaceKey);
 
-    expect(keys(flattenUnfolded(items, new Set(["folded"])))).toEqual(["folded", "top", "child"]);
-    expect(keys(flattenUnfolded(items, new Set()))).toEqual(["folded", "inner", "top", "child"]);
+    expect(keys(["folded"])).toEqual(["folded", "top", "child"]);
+    expect(keys([])).toEqual(["folded", "inner", "top", "child"]);
   });
 });

@@ -4,12 +4,14 @@ import {
   findRowUnderFold,
   partitionSidebarGroupRows,
   resolveSidebarGroupVisibility,
-  type SidebarGroupVisibilityPolicy,
 } from "@/components/sidebar/sidebar-group-visibility";
 import { resolveUngroupedSortForHosts } from "@/components/sidebar/sidebar-sort";
 import {
+  buildSidebarRowItems,
   flattenUnfolded,
   layOutWorkspaceTree,
+  limitTreeRows,
+  type SidebarRowItem,
   type WorkspaceTreeRow,
 } from "@/components/sidebar/workspace-tree";
 import { buildStatusGroups, type StatusGroup } from "@/hooks/sidebar-status-view-model";
@@ -50,6 +52,7 @@ import type {
   SectionRowVisibility,
   SidebarProjection,
   SidebarProjectionInput,
+  SidebarRowChat,
   SidebarRowNesting,
   SidebarRowPlacement,
   SidebarSection,
@@ -60,18 +63,6 @@ const UNGROUPED_GROUP_KEY = "all";
 /** The project-mode group of workspaces that belong to no project. Folds like any group. */
 export const NO_PROJECT_GROUP_KEY = "no-project";
 export const PINNED_EXPAND_KEY = "pinned";
-
-const PINNED_VISIBILITY_POLICY = { kind: "pinned" } as const;
-const STATUS_GROUP_VISIBILITY_POLICY: SidebarGroupVisibilityPolicy<SidebarWorkspaceEntry> = {
-  kind: "workspaces",
-  getStatusBucket: (workspace) => workspace.statusBucket,
-};
-const TREE_VISIBILITY_POLICY: SidebarGroupVisibilityPolicy<
-  WorkspaceTreeRow<SidebarWorkspacePlacement>
-> = {
-  kind: "workspaces",
-  getStatusBucket: (row) => row.statusBucket,
-};
 
 const EMPTY_BLOCKS: readonly Block[] = [];
 const EMPTY_SECTIONS: readonly SidebarSection[] = [];
@@ -382,10 +373,19 @@ function areRowNestingsEqual(
   return (
     a.parentKey === b.parentKey &&
     a.depth === b.depth &&
-    a.hasChildren === b.hasChildren &&
+    a.descendantCount === b.descendantCount &&
+    a.descendantNeedsInput === b.descendantNeedsInput &&
     a.folded === b.folded &&
     a.foldedStatusBucket === b.foldedStatusBucket &&
     areArraysShallowEqual(a.hiddenRows, b.hiddenRows)
+  );
+}
+
+function areRowChatsEqual(a: SidebarRowChat | undefined, b: SidebarRowChat | undefined): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  return (
+    a.workspaceKey === b.workspaceKey && a.agentId === b.agentId && a.pastLimit === b.pastLimit
   );
 }
 
@@ -403,6 +403,7 @@ function reuseRow(reuse: ProjectionReuseIndex, sectionKey: string, next: Sidebar
     projectSame &&
     areHostBadgesEqual(prev.hostBadge, next.hostBadge) &&
     prev.canPin === next.canPin &&
+    areRowChatsEqual(prev.chat, next.chat) &&
     areRowNestingsEqual(prev.nesting, next.nesting)
   ) {
     return prev;
@@ -585,26 +586,31 @@ function aggregateCollapsedProjectStatus(
   for (const placement of workspaces) {
     const entry = entriesByKey.get(placement.workspaceKey);
     if (entry) {
-      buckets.push(entry.statusBucket);
+      buckets.push(
+        entry.statusBucket,
+        ...(entry.chats?.nested ?? []).map((chat) => chat.statusBucket),
+      );
     }
   }
   return aggregateSidebarStateBuckets(buckets);
 }
 
+/** The workspaces on screen top to bottom. Chats are left out: select mode does not select them. */
 export function collectVisibleKeys(
   sections: readonly SidebarSection[],
-  activeSelectionKey: string | null,
+  activeRowKey: string | null,
+  activeWorkspaceKey: string | null = activeRowKey,
 ): string[] {
   const keys: string[] = [];
   const visit = (section: SidebarSection) => {
-    const resolved = resolveSidebarGroupVisibility(section.rows, activeSelectionKey);
+    const resolved = resolveSidebarGroupVisibility(section.rows, activeRowKey, activeWorkspaceKey);
     if (resolved.leading) {
       keys.push(resolved.leading.key);
     }
     for (const row of resolved.items) {
-      keys.push(row.key);
-      const peek = findRowUnderFold([row], activeSelectionKey);
-      if (peek) keys.push(peek.key);
+      if (!row.chat) keys.push(row.key);
+      const peek = findRowUnderFold([row], activeRowKey);
+      if (peek && !peek.chat) keys.push(peek.key);
     }
     for (const block of section.body) {
       if (block.kind === "sections") {
@@ -620,17 +626,20 @@ export function collectVisibleKeys(
   return keys;
 }
 
+type RowProjectSource = "none" | "placement" | "entry";
+
 interface RowBuilders {
   fromPlacement: (
     sectionKey: string,
     placement: SidebarWorkspacePlacement,
-    projectSource: "none" | "placement" | "entry",
+    projectSource: RowProjectSource,
   ) => SidebarRowPlacement | null;
   fromEntry: (sectionKey: string, entry: SidebarWorkspaceEntry) => SidebarRowPlacement;
-  /** A row of a project's tree, with the rows its fold hides. */
+  /** A row of a tree, with the rows its fold hides. */
   fromTreeRow: (
     sectionKey: string,
     treeRow: WorkspaceTreeRow<SidebarWorkspacePlacement>,
+    options: { projectSource: RowProjectSource; pastLimit: boolean },
   ) => SidebarRowPlacement | null;
 }
 
@@ -661,7 +670,12 @@ function createRowBuilders(args: {
       ...(nesting ? { nesting } : {}),
     });
 
-  const fromPlacement: RowBuilders["fromPlacement"] = (sectionKey, placement, projectSource) => {
+  const fromPlacement = (
+    sectionKey: string,
+    placement: SidebarWorkspacePlacement,
+    projectSource: RowProjectSource,
+    nesting?: SidebarRowNesting,
+  ): SidebarRowPlacement | null => {
     const entry = input.workspaceEntriesByKey.get(placement.workspaceKey);
     if (!entry) return null;
     let project: { name: string; icon: string | null } | null = null;
@@ -670,30 +684,108 @@ function createRowBuilders(args: {
     } else if (projectSource === "entry") {
       project = resolveProject(entry.projectName, entry.projectViewKey);
     }
-    return buildRow(sectionKey, entry, project);
+    return buildRow(sectionKey, entry, project, nesting);
+  };
+
+  const fromItem = (
+    sectionKey: string,
+    item: SidebarRowItem<SidebarWorkspacePlacement>,
+    options: { projectSource: RowProjectSource; pastLimit: boolean },
+    nesting?: SidebarRowNesting,
+  ): SidebarRowPlacement | null => {
+    if (item.kind === "workspace") {
+      return fromPlacement(sectionKey, item.workspace, options.projectSource, nesting);
+    }
+    return reuseRow(reuse, sectionKey, {
+      key: item.key,
+      project: null,
+      hostBadge: null,
+      canPin: false,
+      chat: {
+        workspaceKey: item.workspaceKey,
+        agentId: item.agentId,
+        pastLimit: options.pastLimit,
+      },
+      ...(nesting ? { nesting } : {}),
+    });
   };
 
   return {
     fromPlacement,
-    fromTreeRow: (sectionKey, treeRow) => {
-      const { item, parentKey, depth, hasChildren, folded, statusBucket, hiddenItems } = treeRow;
-      if (parentKey === null && !hasChildren) return fromPlacement(sectionKey, item, "none");
-      const entry = input.workspaceEntriesByKey.get(item.workspaceKey);
-      if (!entry) return null;
-      return buildRow(sectionKey, entry, null, {
+    fromTreeRow: (sectionKey, treeRow, options) => {
+      const { item, parentKey, depth, descendantCount, folded } = treeRow;
+      if (parentKey === null && descendantCount === 0) return fromItem(sectionKey, item, options);
+      return fromItem(sectionKey, item, options, {
         parentKey,
         depth,
-        hasChildren,
+        descendantCount,
+        descendantNeedsInput: treeRow.descendantNeedsInput,
         folded,
-        ...(folded ? { foldedStatusBucket: statusBucket } : {}),
-        hiddenRows: hiddenItems.flatMap(
-          (hidden) => fromPlacement(sectionKey, hidden, "none") ?? [],
+        ...(folded ? { foldedStatusBucket: treeRow.statusBucket } : {}),
+        hiddenRows: treeRow.hiddenItems.flatMap(
+          (hidden) =>
+            fromItem(sectionKey, hidden, {
+              projectSource: options.projectSource,
+              pastLimit: false,
+            }) ?? [],
         ),
       });
     },
     fromEntry: (sectionKey, entry) =>
       buildRow(sectionKey, entry, resolveProject(entry.projectName, entry.projectViewKey)),
   };
+}
+
+/**
+ * The rows of one list. Open, it shows the chats under each workspace, and in a project the
+ * workspaces under their parents. Folded to its header, it keeps the workspaces alone, one of
+ * which can lead.
+ */
+function buildListRows(args: {
+  input: ProjectionInput;
+  rows: RowBuilders;
+  sectionKey: string;
+  workspaces: readonly SidebarWorkspacePlacement[];
+  projectSource: RowProjectSource;
+  nestWorkspaces: boolean;
+  limit: "workspaces" | "pinned";
+  collapsed: boolean;
+  expanded: boolean;
+  order: RowOrder | null;
+  listTestID: string;
+  moreTestID: string;
+  leadingListTestID?: string;
+}): SectionRowVisibility {
+  const { input, rows, sectionKey, workspaces, projectSource, nestWorkspaces, limit } = args;
+  const { collapsed, expanded, order, listTestID, moreTestID, leadingListTestID } = args;
+  const list = { collapsed, expanded, order, listTestID, moreTestID, leadingListTestID };
+  if (collapsed) {
+    return partitionSidebarGroupRows({
+      ...list,
+      items: workspaces,
+      policy: createWorkspaceVisibilityPolicy(input.workspaceEntriesByKey),
+      toRow: (placement) => rows.fromPlacement(sectionKey, placement, projectSource),
+    });
+  }
+  const treeRows = layOutWorkspaceTree({
+    items: buildSidebarRowItems({
+      workspaces,
+      getEntry: (placement) => input.workspaceEntriesByKey.get(placement.workspaceKey),
+      nestWorkspaces,
+    }),
+    foldedKeys: input.collapsedWorkspaceKeys,
+  });
+  const { baseline, chatsPastLimit } = limitTreeRows(treeRows, limit);
+  return partitionSidebarGroupRows({
+    ...list,
+    items: treeRows,
+    policy: { kind: "baseline", items: baseline },
+    toRow: (treeRow) =>
+      rows.fromTreeRow(sectionKey, treeRow, {
+        projectSource,
+        pastLimit: chatsPastLimit.has(treeRow),
+      }),
+  });
 }
 
 function buildPinnedSection(args: {
@@ -712,12 +804,16 @@ function buildPinnedSection(args: {
 
   const sectionKey = "section:pinned";
   const pinnedExpanded = input.expanded.has(PINNED_EXPAND_KEY);
-  const sectionRows: SectionRowVisibility = partitionSidebarGroupRows({
-    items: pinnedItems,
+  const sectionRows = buildListRows({
+    input,
+    rows,
+    sectionKey,
+    workspaces: pinnedItems,
+    projectSource: pinnedProjectSource,
+    nestWorkspaces: false,
+    limit: "pinned",
     collapsed: input.pinnedCollapsed,
     expanded: pinnedExpanded,
-    policy: PINNED_VISIBILITY_POLICY,
-    toRow: (item) => rows.fromPlacement(sectionKey, item, pinnedProjectSource),
     order: { kind: "pins" },
     listTestID: "sidebar-pinned-list",
     moreTestID: "sidebar-pinned-show-more",
@@ -962,7 +1058,7 @@ function buildStatusWorkspacesSection(args: {
       group,
       input,
       reuse,
-      makeRowFromEntry: rows.fromEntry,
+      rows,
     }),
   );
   let body: readonly Block[];
@@ -1005,10 +1101,10 @@ function buildFlatWorkspacesSection(args: {
   const flatSection =
     dynamic.ungroupedRows.length > 0
       ? buildFlatUngroupedSection({
-          rows: dynamic.ungroupedRows,
+          workspaces: dynamic.ungroupedRows,
           input,
           reuse,
-          makeRowFromEntry: rows.fromEntry,
+          rows,
         })
       : null;
 
@@ -1060,9 +1156,6 @@ function buildProjectModeBody(args: {
 }): readonly Block[] {
   const { input, reuse, unpinnedProjects, unpinnedUnownedWorkspaces, rows } = args;
   const blocks: Block[] = [];
-  const workspacePolicy = createWorkspaceVisibilityPolicy<SidebarWorkspacePlacement>(
-    input.workspaceEntriesByKey,
-  );
   const manualSort = input.workspaceSort === "manual";
 
   const supportsMultiplicityByServerId = new Map<string, boolean>();
@@ -1077,12 +1170,16 @@ function buildProjectModeBody(args: {
     const noProjectKey = `group:${NO_PROJECT_GROUP_KEY}`;
     const noProjectCollapsed = input.collapsedWorkspaceGroupKeys.has(NO_PROJECT_GROUP_KEY);
     const noProjectExpanded = input.expanded.has(NO_PROJECT_GROUP_KEY);
-    const noProjectRows = partitionSidebarGroupRows({
-      items: unpinnedUnownedWorkspaces,
+    const noProjectRows = buildListRows({
+      input,
+      rows,
+      sectionKey: noProjectKey,
+      workspaces: unpinnedUnownedWorkspaces,
+      projectSource: "none",
+      nestWorkspaces: false,
+      limit: "workspaces",
       collapsed: noProjectCollapsed,
       expanded: noProjectExpanded,
-      policy: workspacePolicy,
-      toRow: (item) => rows.fromPlacement(noProjectKey, item, "none"),
       order: null,
       listTestID: "sidebar-workspace-list-no-project",
       moreTestID: "sidebar-no-project-show-more",
@@ -1163,32 +1260,21 @@ function buildProjectModeBody(args: {
 
     let projectRows: SectionRowVisibility | null = null;
     let body: readonly Block[] = EMPTY_BLOCKS;
-    if (collapsed) {
-      projectRows = partitionSidebarGroupRows({
-        items: project.workspaces,
-        collapsed: true,
-        expanded: false,
-        policy: workspacePolicy,
-        toRow: (item) => rows.fromPlacement(projectKey, item, "none"),
-        order: null,
-        listTestID: `sidebar-workspace-list-${project.viewKey}`,
-        moreTestID: `sidebar-project-show-more-${project.viewKey}`,
-        leadingListTestID: `sidebar-workspace-list-${project.viewKey}`,
-      });
-    } else if (project.workspaces.length > 0) {
-      projectRows = partitionSidebarGroupRows({
-        items: layOutWorkspaceTree({
-          items: project.workspaces,
-          foldedKeys: input.collapsedWorkspaceKeys,
-          getStatusBucket: workspacePolicy.getStatusBucket,
-        }),
-        collapsed: false,
+    if (collapsed || project.workspaces.length > 0) {
+      projectRows = buildListRows({
+        input,
+        rows,
+        sectionKey: projectKey,
+        workspaces: project.workspaces,
+        projectSource: "none",
+        nestWorkspaces: true,
+        limit: "workspaces",
+        collapsed,
         expanded: projectExpanded,
-        policy: TREE_VISIBILITY_POLICY,
-        toRow: (treeRow) => rows.fromTreeRow(projectKey, treeRow),
         order: manualSort ? { kind: "workspaces", viewKey: project.viewKey } : null,
         listTestID: `sidebar-workspace-list-${project.viewKey}`,
         moreTestID: `sidebar-project-show-more-${project.viewKey}`,
+        leadingListTestID: `sidebar-workspace-list-${project.viewKey}`,
       });
     } else if (createTarget) {
       body = [{ kind: "create", target: createTarget }];
@@ -1246,18 +1332,22 @@ function buildStatusGroupSection(args: {
   group: StatusGroup;
   input: ProjectionInput;
   reuse: ProjectionReuseIndex;
-  makeRowFromEntry: (sectionKey: string, entry: SidebarWorkspaceEntry) => SidebarRowPlacement;
+  rows: RowBuilders;
 }): SidebarSection {
-  const { group, input, reuse, makeRowFromEntry } = args;
+  const { group, input, reuse, rows } = args;
   const sectionKey = `status:${group.bucket}`;
   const collapsed = input.collapsedWorkspaceGroupKeys.has(group.bucket);
   const groupExpanded = input.expanded.has(group.bucket);
-  const sectionRows: SectionRowVisibility = partitionSidebarGroupRows({
-    items: group.rows,
+  const sectionRows = buildListRows({
+    input,
+    rows,
+    sectionKey,
+    workspaces: group.rows,
+    projectSource: "entry",
+    nestWorkspaces: false,
+    limit: "workspaces",
     collapsed,
     expanded: groupExpanded,
-    policy: STATUS_GROUP_VISIBILITY_POLICY,
-    toRow: (entry) => makeRowFromEntry(sectionKey, entry),
     order: null,
     listTestID: `sidebar-status-group-rows-${group.bucket}`,
     moreTestID: `sidebar-status-group-show-more-${group.bucket}`,
@@ -1288,21 +1378,25 @@ function buildStatusGroupSection(args: {
 }
 
 function buildFlatUngroupedSection(args: {
-  rows: SidebarWorkspaceEntry[];
+  workspaces: SidebarWorkspaceEntry[];
   input: ProjectionInput;
   reuse: ProjectionReuseIndex;
-  makeRowFromEntry: (sectionKey: string, entry: SidebarWorkspaceEntry) => SidebarRowPlacement;
+  rows: RowBuilders;
 }): SidebarSection {
-  const { rows, input, reuse, makeRowFromEntry } = args;
+  const { workspaces, input, reuse, rows } = args;
   const sectionKey = `flat:${UNGROUPED_GROUP_KEY}`;
   const groupExpanded = input.expanded.has(UNGROUPED_GROUP_KEY);
   // Headerless group ignores any stale fold entry for "all".
-  const sectionRows: SectionRowVisibility = partitionSidebarGroupRows({
-    items: rows,
+  const sectionRows = buildListRows({
+    input,
+    rows,
+    sectionKey,
+    workspaces,
+    projectSource: "entry",
+    nestWorkspaces: false,
+    limit: "workspaces",
     collapsed: false,
     expanded: groupExpanded,
-    policy: STATUS_GROUP_VISIBILITY_POLICY,
-    toRow: (entry) => makeRowFromEntry(sectionKey, entry),
     order: null,
     listTestID: `sidebar-status-group-rows-${UNGROUPED_GROUP_KEY}`,
     moreTestID: `sidebar-status-group-show-more-${UNGROUPED_GROUP_KEY}`,

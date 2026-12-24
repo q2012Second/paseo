@@ -63,6 +63,7 @@ import {
   buildWorkspaceAgentActivityIndex,
   type WorkspaceAgentActivity,
 } from "@/utils/workspace-agent-activity";
+import { buildWorkspaceChatsIndex, type WorkspaceChats } from "@/utils/workspace-chats";
 import {
   resolveTimelineTurnPresentation,
   resolveTurnPresentation,
@@ -810,6 +811,7 @@ export interface SessionState {
   // Derived from `agents`; every write to `agents` updates both of these.
   agentIndex: SessionAgentIndex;
   workspaceAgentActivity: Map<string, WorkspaceAgentActivity>;
+  workspaceChats: Map<string, WorkspaceChats>;
   agentDetails: Map<string, Agent>;
   // Pending optimistic projections layered onto `agents` / `agentDetails`.
   // `agentOverlayBases` keeps the un-overlaid remote snapshot only for overlaid ids.
@@ -1077,6 +1079,7 @@ function createInitialSessionState(
     agents: new Map(),
     agentIndex: createSessionAgentIndex(),
     workspaceAgentActivity: new Map(),
+    workspaceChats: new Map(),
     agentDetails: new Map(),
     agentOverlays: new Map(),
     agentOverlayBases: new Map(),
@@ -1092,10 +1095,10 @@ function createInitialSessionState(
 function replaceSessionAgents(
   session: SessionState,
   agents: Map<string, Agent>,
-): Pick<SessionState, "agents" | "agentIndex" | "workspaceAgentActivity"> {
+): Pick<SessionState, "agents" | "agentIndex" | "workspaceAgentActivity" | "workspaceChats"> {
   if (agents === session.agents) {
-    const { agentIndex, workspaceAgentActivity } = session;
-    return { agents, agentIndex, workspaceAgentActivity };
+    const { agentIndex, workspaceAgentActivity, workspaceChats } = session;
+    return { agents, agentIndex, workspaceAgentActivity, workspaceChats };
   }
   return {
     agents,
@@ -1109,6 +1112,7 @@ function replaceSessionAgents(
       agents,
       session.workspaceAgentActivity,
     ),
+    workspaceChats: buildWorkspaceChatsIndex(agents, session.workspaceChats),
   };
 }
 

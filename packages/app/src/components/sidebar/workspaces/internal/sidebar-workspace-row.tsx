@@ -60,11 +60,13 @@ import { useWorkspaceArchive } from "@/workspace/use-workspace-archive";
 import { useSidebarWorkspaceRename } from "@/workspace-rename";
 import {
   useIsSidebarRowSelected,
+  useIsSidebarWorkspaceOpen,
   useSidebarModelStores,
   useSidebarRowShortcut,
   useSidebarWorkspaceEntry,
 } from "./model-provider";
 import { useSidebarDragPressGuard } from "./sidebar-drag-sequence";
+import { openSidebarWorkspace } from "./open-sidebar-chat";
 import { useSidebarWorkspaceSwitch } from "./sidebar-workspace-switch-context";
 import type { SidebarRowPlacement } from "./types";
 import { useSidebarWorkspaceRowFold, type SidebarRowFold } from "./use-sidebar-row-fold";
@@ -74,6 +76,8 @@ export interface SidebarWorkspaceRowProps {
   onToggleWorkspacePin: ToggleSidebarWorkspacePin;
   reserveIdleStatusIndicatorSpace?: boolean;
   draggable?: boolean;
+  /** The row leads a list that hides it, so it stands for the open chat of its workspace too. */
+  leads?: boolean;
   /** How many indents the row is drawn at. */
   depth?: number;
   /** Present on a row with rows nested under it. */
@@ -92,6 +96,7 @@ export const SidebarWorkspaceRow = memo(function SidebarWorkspaceRow({
   onToggleWorkspacePin,
   reserveIdleStatusIndicatorSpace = true,
   draggable = false,
+  leads = false,
   depth = 0,
   fold,
   isDragging = false,
@@ -105,6 +110,7 @@ export const SidebarWorkspaceRow = memo(function SidebarWorkspaceRow({
       onToggleWorkspacePin={onToggleWorkspacePin}
       reserveIdleStatusIndicatorSpace={reserveIdleStatusIndicatorSpace}
       draggable={draggable}
+      leads={leads}
       depth={depth}
       fold={fold}
       isDragging={isDragging}
@@ -118,6 +124,7 @@ function SidebarWorkspaceRowBound({
   onToggleWorkspacePin,
   reserveIdleStatusIndicatorSpace,
   draggable,
+  leads,
   depth,
   fold,
   isDragging,
@@ -125,6 +132,7 @@ function SidebarWorkspaceRowBound({
   workspace: SidebarWorkspaceEntry;
   reserveIdleStatusIndicatorSpace: boolean;
   draggable: boolean;
+  leads: boolean;
   depth: number;
   isDragging: boolean;
 }) {
@@ -140,8 +148,13 @@ function SidebarWorkspaceRowBound({
   const rename = useSidebarWorkspaceRename(workspace);
 
   const handleOpen = useCallback(() => {
-    openWorkspace({ serverId: workspace.serverId, workspaceId: workspace.workspaceId });
-  }, [openWorkspace, workspace.serverId, workspace.workspaceId]);
+    openSidebarWorkspace({
+      serverId: workspace.serverId,
+      workspaceId: workspace.workspaceId,
+      chats: workspace.chats,
+      openWorkspace,
+    });
+  }, [openWorkspace, workspace.serverId, workspace.workspaceId, workspace.chats]);
 
   const redirectAfterArchive = useCallback(() => {
     redirectIfArchivingActiveWorkspace({
@@ -234,6 +247,7 @@ function SidebarWorkspaceRowBound({
         onTogglePin={onTogglePin}
         reserveIdleStatusIndicatorSpace={reserveIdleStatusIndicatorSpace}
         draggable={draggable}
+        leads={leads}
         depth={depth}
         fold={fold}
         isDragging={isDragging}
@@ -267,6 +281,7 @@ interface SidebarWorkspaceRowInnerProps {
   onTogglePin?: () => void;
   reserveIdleStatusIndicatorSpace?: boolean;
   draggable: boolean;
+  leads: boolean;
   depth: number;
   fold?: SidebarRowFold;
   isDragging: boolean;
@@ -296,6 +311,7 @@ function SidebarWorkspaceRowInner({
   onTogglePin,
   reserveIdleStatusIndicatorSpace = true,
   draggable,
+  leads,
   depth,
   fold,
   isDragging,
@@ -304,10 +320,12 @@ function SidebarWorkspaceRowInner({
     workspace,
     fold,
   );
-  const selected = useIsSidebarRowSelected(workspace.workspaceKey);
+  const isOpen = useIsSidebarWorkspaceOpen(workspace.workspaceKey);
+  const isRowSelected = useIsSidebarRowSelected(workspace.workspaceKey);
+  const selected = leads ? isOpen : isRowSelected;
   const shortcutNumber = useSidebarRowShortcut(workspace.workspaceKey);
   const showShortcutBadge = shortcutNumber !== null;
-  const effectiveArchiveShortcutKeys = selected ? archiveShortcutKeys : null;
+  const effectiveArchiveShortcutKeys = isOpen ? archiveShortcutKeys : null;
   const isTouchPlatform = useRevealsWithoutHover();
   // The hover actions overlay the title, and the fold stands at the title's end: without the
   // width, a press on the fold would archive.

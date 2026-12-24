@@ -5,8 +5,12 @@ import {
 } from "@/stores/workspace-layout-store";
 
 export function getFocusedAgentId(layout: WorkspaceLayout | null): string | null {
-  if (!layout) return null;
-  const pane = findPaneById(layout.root, layout.focusedPaneId);
+  return layout ? getPaneAgentId(layout, layout.focusedPaneId) : null;
+}
+
+/** The agent that a pane's selected tab shows. */
+export function getPaneAgentId(layout: WorkspaceLayout, paneId: string | null): string | null {
+  const pane = findPaneById(layout.root, paneId);
   if (!pane?.focusedTabId) return null;
   const tab = collectAllTabs(layout.root).find(
     (candidate) => candidate.tabId === pane.focusedTabId,

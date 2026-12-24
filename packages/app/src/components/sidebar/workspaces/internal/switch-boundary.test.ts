@@ -10,6 +10,7 @@ const RENDERER_FILES = [
   "./sidebar-drag-sequence.tsx",
   "./sidebar-row-tree.tsx",
   "./sidebar-workspace-row.tsx",
+  "./sidebar-chat-row.tsx",
 ] as const;
 
 function walkSourceFiles(dir: string, out: string[] = []): string[] {

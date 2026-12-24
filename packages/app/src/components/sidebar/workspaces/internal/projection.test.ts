@@ -72,6 +72,7 @@ function makeWorkspace(
     scripts: [],
     hasRunningScripts: false,
     labels,
+    chats: null,
   };
   return { placement, entry };
 }
@@ -827,63 +828,120 @@ describe("buildSidebarProjection (unified Phase 2 data model)", () => {
     });
   });
 
+  type Statuses = Record<string, SidebarWorkspaceEntry["statusBucket"]>;
+
+  /** "child<parent" names a chat under another chat; "child" is one under its workspace. */
+  function makeChats(specs: readonly string[], statuses: Statuses): SidebarWorkspaceEntry["chats"] {
+    return {
+      mainAgentId: "main",
+      nested: specs.map((spec) => {
+        const [agentId = "", parentAgentId] = spec.split("<");
+        return {
+          agentId,
+          title: agentId,
+          parentAgentId: parentAgentId ?? null,
+          statusBucket: statuses[agentId] ?? "done",
+        };
+      }),
+    };
+  }
+
+  /** "child<parent" names a workspace with a parent; "child" is one without. */
+  function nestedInput(options: {
+    specs: string[];
+    /** The nested chats of a workspace, by its id. */
+    chats?: Record<string, string[]>;
+    /** Workspace ids, or "#agent" for a chat. */
+    folded?: string[];
+    /** By workspace or agent id. */
+    statuses?: Statuses;
+    overrides?: Partial<ProjectionInput>;
+  }): ProjectionInput {
+    const statuses = options.statuses ?? {};
+    const items = options.specs.map((spec) => {
+      const [id = "", parentId] = spec.split("<");
+      const workspace = makeWorkspace(id, statuses[id]);
+      if (parentId) workspace.placement.parentWorkspaceKey = `srv:${parentId}`;
+      const chats = options.chats?.[id];
+      if (chats) workspace.entry.chats = makeChats(chats, statuses);
+      return workspace;
+    });
+    const { placements, entries } = makeWorkspaceCollection(items);
+    return baseInput({
+      projects: [makeProject(placements)],
+      pinnedKeys: { pinnedWorkspaceKeys: [], pinnedAtByKey: {} },
+      workspaceEntriesByKey: entries,
+      collapsedWorkspaceKeys: new Set(options.folded?.map(rowKeyFromName)),
+      ...options.overrides,
+    });
+  }
+
+  /** A chat's row is named "#agent", so it never looks like a workspace's. */
+  function rowKeyFromName(name: string): string {
+    return name.startsWith("#") ? `srv:chat:${name.slice(1)}` : `srv:${name}`;
+  }
+
+  function rowName(row: SidebarRowPlacement): string {
+    return row.chat ? `#${row.chat.agentId}` : workspaceIdFromKey(row.key);
+  }
+
+  /** The rows of a section as drawn: an indent per level, and the open row under its fold. */
+  function sectionView(
+    input: ProjectionInput,
+    options: { section: string; open?: string; openChat?: string },
+  ) {
+    const workspaceKey = options.open ? `srv:${options.open}` : null;
+    const rowKey = options.openChat ? rowKeyFromName(`#${options.openChat}`) : workspaceKey;
+    const { sections } = buildSidebarProjection(input);
+    const resolved = resolveSidebarGroupVisibility(
+      findSection(sections, options.section)?.rows ?? null,
+      rowKey,
+      workspaceKey,
+    );
+    const lines = resolved.items.flatMap((row) => {
+      const line = `${"  ".repeat(row.nesting?.depth ?? 0)}${rowName(row)}`;
+      const peek = findRowUnderFold([row], rowKey);
+      return peek ? [line, `${line} peeks at ${rowName(peek)}`] : [line];
+    });
+    return {
+      lines,
+      items: resolved.items,
+      /** The rows with an arrow: "name count", and "!" when a row below waits on the user. */
+      foldLines: resolved.items.flatMap((row) =>
+        row.nesting && row.nesting.descendantCount > 0
+          ? [
+              `${rowName(row)} ${row.nesting.descendantCount}${row.nesting.descendantNeedsInput ? "!" : ""}`,
+            ]
+          : [],
+      ),
+      leading: resolved.leading ? rowName(resolved.leading) : null,
+      hiddenCount: resolved.more?.hiddenCount ?? 0,
+      visibleIds: collectVisibleKeys(sections, rowKey, workspaceKey).map(workspaceIdFromKey),
+    };
+  }
+
+  function shortcutIds(input: ProjectionInput): string[] {
+    return buildSidebarProjection(input).shortcuts.shortcutTargets.map(
+      (target) => target.workspaceId,
+    );
+  }
+
+  function chatLines(ids: readonly string[]): string[] {
+    return ids.map((id) => `  #${id}`);
+  }
+
+  function projectView(input: ProjectionInput, open?: string, openChat?: string) {
+    return sectionView(input, { section: "project:project", open, openChat });
+  }
+
   describe("nested workspaces", () => {
     const sixDone = ["d1", "d2", "d3", "d4", "d5", "d6"];
 
-    /** "child<parent" names a workspace with a parent; "child" is one without. */
-    function nestedInput(options: {
-      specs: string[];
-      folded?: string[];
-      statuses?: Record<string, SidebarWorkspaceEntry["statusBucket"]>;
-      overrides?: Partial<ProjectionInput>;
-    }): ProjectionInput {
-      const items = options.specs.map((spec) => {
-        const [id = "", parentId] = spec.split("<");
-        const workspace = makeWorkspace(id, options.statuses?.[id]);
-        if (parentId) workspace.placement.parentWorkspaceKey = `srv:${parentId}`;
-        return workspace;
-      });
-      const { placements, entries } = makeWorkspaceCollection(items);
-      return baseInput({
-        projects: [makeProject(placements)],
-        pinnedKeys: { pinnedWorkspaceKeys: [], pinnedAtByKey: {} },
-        workspaceEntriesByKey: entries,
-        collapsedWorkspaceKeys: new Set(options.folded?.map((id) => `srv:${id}`)),
-        ...options.overrides,
-      });
-    }
-
-    /** The project's rows as drawn: an indent per level, and the open row under its fold. */
-    function projectView(input: ProjectionInput, openId?: string) {
-      const openKey = openId ? `srv:${openId}` : null;
-      const { sections } = buildSidebarProjection(input);
-      const resolved = resolveSidebarGroupVisibility(
-        findSection(sections, "project:project")?.rows ?? null,
-        openKey,
-      );
-      const lines = resolved.items.flatMap((row) => {
-        const line = `${"  ".repeat(row.nesting?.depth ?? 0)}${workspaceIdFromKey(row.key)}`;
-        const peek = findRowUnderFold([row], openKey);
-        return peek ? [line, `${line} peeks at ${workspaceIdFromKey(peek.key)}`] : [line];
-      });
-      return {
-        lines,
-        items: resolved.items,
-        leading: resolved.leading ? workspaceIdFromKey(resolved.leading.key) : null,
-        hiddenCount: resolved.more?.hiddenCount ?? 0,
-        visibleIds: collectVisibleKeys(sections, openKey).map(workspaceIdFromKey),
-      };
-    }
-
     it("numbers project rows in tree order and skips those under a folded parent", () => {
       const specs = ["child<parent", "other", "parent"];
-      const targetIds = (folded: string[]) =>
-        buildSidebarProjection(nestedInput({ specs, folded })).shortcuts.shortcutTargets.map(
-          (target) => target.workspaceId,
-        );
 
-      expect(targetIds([])).toEqual(["other", "parent", "child"]);
-      expect(targetIds(["parent"])).toEqual(["other", "parent"]);
+      expect(shortcutIds(nestedInput({ specs }))).toEqual(["other", "parent", "child"]);
+      expect(shortcutIds(nestedInput({ specs, folded: ["parent"] }))).toEqual(["other", "parent"]);
     });
 
     it("keeps status grouping flat, whatever is folded", () => {
@@ -905,7 +963,7 @@ describe("buildSidebarProjection (unified Phase 2 data model)", () => {
       expect(view.lines).toEqual([...sixDone, "p"]);
       expect(view.hiddenCount).toBe(2);
       // The arrow stays: the parent has a child, though the limit hides it.
-      expect(view.items[6]?.nesting).toMatchObject({ hasChildren: true, folded: false });
+      expect(view.items[6]?.nesting).toMatchObject({ descendantCount: 1, folded: false });
     });
 
     it("shows a done parent past the limit when a row under it is active", () => {
@@ -1021,6 +1079,285 @@ describe("buildSidebarProjection (unified Phase 2 data model)", () => {
       const first = buildSidebarProjection(nestedInput(options));
 
       expect(buildSidebarProjection(nestedInput(options), first)).toBe(first);
+    });
+  });
+
+  describe("nested chats", () => {
+    const sevenWorkspaces = ["w1", "w2", "w3", "w4", "w5", "w6", "w7"];
+    const tenChats = ["c1", "c2", "c3", "c4", "c5", "c6", "c7", "c8", "c9", "c10"];
+
+    it.each([
+      { groupMode: "project", section: "project:project" },
+      { groupMode: "status", section: "status:done" },
+      { groupMode: "none", section: "flat:all" },
+    ] as const)("stand under their workspace in $groupMode grouping", ({ groupMode, section }) => {
+      const input = nestedInput({
+        specs: ["a"],
+        chats: { a: ["second", "grandchild<first", "first"] },
+        overrides: { groupMode },
+      });
+
+      expect(sectionView(input, { section }).lines).toEqual([
+        "a",
+        "  #second",
+        "  #first",
+        "    #grandchild",
+      ]);
+    });
+
+    it("stand under a pinned workspace and under one without a project", () => {
+      const pinned = makeWorkspace("pinned");
+      const loose = makeUnownedWorkspace("loose");
+      pinned.entry.chats = makeChats(["a"], {});
+      loose.entry.chats = makeChats(["b"], {});
+      const input = baseInput({
+        projects: [makeProject([pinned.placement])],
+        unownedWorkspaces: [loose.placement],
+        workspaceEntriesByKey: new Map([
+          [pinned.entry.workspaceKey, pinned.entry],
+          [loose.entry.workspaceKey, loose.entry],
+        ]),
+      });
+
+      expect(sectionView(input, { section: "section:pinned" }).lines).toEqual(["pinned", "  #a"]);
+      expect(sectionView(input, { section: `group:${NO_PROJECT_GROUP_KEY}` }).lines).toEqual([
+        "loose",
+        "  #b",
+      ]);
+    });
+
+    it("stand above the workspaces nested under the same one", () => {
+      const view = projectView(
+        nestedInput({ specs: ["top", "nested<top"], chats: { top: ["a"], nested: ["b"] } }),
+      );
+
+      expect(view.lines).toEqual(["top", "  #a", "  nested", "    #b"]);
+    });
+
+    for (const groupMode of ["project", "status"] as const) {
+      it(`get no number in ${groupMode} grouping`, () => {
+        const specs = ["child<parent", "other", "parent"];
+        const withoutChats = buildSidebarProjection(
+          nestedInput({ specs, overrides: { groupMode } }),
+        );
+        const withChats = buildSidebarProjection(
+          nestedInput({
+            specs,
+            chats: { child: ["a"], other: ["b"], parent: ["c"] },
+            overrides: { groupMode },
+          }),
+        );
+
+        expect(withChats.shortcuts.shortcutTargets).toHaveLength(3);
+        expect(withChats.shortcuts.shortcutTargets).toEqual(withoutChats.shortcuts.shortcutTargets);
+      });
+    }
+
+    it("count at the arrow with the workspaces below, and mark every row above one that waits", () => {
+      const options = {
+        specs: ["top", "nested<top", "leaf<nested", "alone"],
+        chats: { top: ["child", "grandchild<child"], leaf: ["inner"] },
+      };
+      const foldLines = (statuses: Statuses, folded?: string[]) =>
+        projectView(nestedInput({ ...options, statuses, folded })).foldLines;
+
+      expect(foldLines({})).toEqual(["top 5", "#child 1", "nested 2", "leaf 1"]);
+      expect(foldLines({ grandchild: "needs_input" })).toEqual([
+        "top 5!",
+        "#child 1!",
+        "nested 2",
+        "leaf 1",
+      ]);
+      expect(foldLines({ leaf: "needs_input" })).toEqual([
+        "top 5!",
+        "#child 1",
+        "nested 2!",
+        "leaf 1",
+      ]);
+      expect(foldLines({ grandchild: "needs_input" }, ["top"])).toEqual(["top 5!"]);
+    });
+
+    it("give a folded project and a folded row their status", () => {
+      const options = {
+        specs: ["a"],
+        chats: { a: ["chat"] },
+        statuses: { chat: "failed" } as const,
+      };
+      const collapsed = buildSidebarProjection(
+        nestedInput({
+          ...options,
+          overrides: { collapsedProjectKeys: new Set(["project"]) },
+        }),
+      );
+      const folded = projectView(nestedInput({ ...options, folded: ["a"] }));
+
+      expect(findSection(collapsed.sections, "project:project")?.header?.mark).toMatchObject({
+        status: "failed",
+      });
+      expect(folded.items[0]?.nesting?.foldedStatusBucket).toBe("failed");
+    });
+
+    it("show seven per workspace, the active and the open one, and take no workspace's place", () => {
+      const options = {
+        specs: sevenWorkspaces,
+        chats: { w1: tenChats },
+        statuses: { c9: "running" } as const,
+      };
+      const limited = projectView(nestedInput(options), "w1", "c10");
+      const expanded = projectView(
+        nestedInput({ ...options, overrides: { expanded: new Set(["project"]) } }),
+        "w1",
+        "c10",
+      );
+
+      expect(limited.lines).toEqual([
+        "w1",
+        ...chatLines(["c1", "c2", "c3", "c4", "c5", "c6", "c7", "c9", "c10"]),
+        ...sevenWorkspaces.slice(1),
+      ]);
+      expect(limited.hiddenCount).toBe(1);
+      expect(limited.leading).toBeNull();
+      expect(expanded.lines).toEqual(["w1", ...chatLines(tenChats), ...sevenWorkspaces.slice(1)]);
+      expect(expanded.hiddenCount).toBe(1);
+    });
+
+    it("show the parents of the open one, also when a fold hides it", () => {
+      const options = { specs: ["w"], chats: { w: [...tenChats, "leaf<c10"] } };
+      const open = projectView(nestedInput(options), "w", "leaf");
+      const folded = projectView(nestedInput({ ...options, folded: ["#c10"] }), "w", "leaf");
+
+      expect(open.lines.slice(-2)).toEqual(["  #c10", "    #leaf"]);
+      expect(folded.lines.slice(-2)).toEqual(["  #c10", "  #c10 peeks at #leaf"]);
+    });
+
+    it("count as hidden with the workspace that the limit hides", () => {
+      const view = projectView(
+        nestedInput({ specs: [...sevenWorkspaces, "w8"], chats: { w8: ["a", "b"] } }),
+      );
+
+      expect(view.lines).toEqual(sevenWorkspaces);
+      expect(view.hiddenCount).toBe(3);
+    });
+
+    it("show with their open workspace when it is the only one past the limit", () => {
+      const view = projectView(
+        nestedInput({ specs: [...sevenWorkspaces, "w8"], chats: { w8: ["a", "b"] } }),
+        "w8",
+        "a",
+      );
+
+      expect(view.lines).toEqual([...sevenWorkspaces, "w8", "  #a", "  #b"]);
+      expect(view.leading).toBeNull();
+      expect(view.hiddenCount).toBe(0);
+    });
+
+    it("show a done workspace past the limit while one of them is active", () => {
+      const view = projectView(
+        nestedInput({
+          specs: [...sevenWorkspaces, "w8"],
+          chats: { w8: ["a"] },
+          statuses: { a: "needs_input" },
+        }),
+      );
+
+      expect(view.lines).toEqual([...sevenWorkspaces, "w8", "  #a"]);
+    });
+
+    it("keep twenty workspaces in Pinned, whatever their status", () => {
+      const pinned = buildPinnedFixture(22);
+      const first = pinned.entries.get("srv:p-1");
+      if (first) first.chats = makeChats(["a"], {});
+      const view = sectionView(
+        baseInput({
+          projects: [makeProject(pinned.placements)],
+          pinnedKeys: {
+            pinnedWorkspaceKeys: pinned.pinnedWorkspaceKeys,
+            pinnedAtByKey: pinned.pinnedAtByKey,
+          },
+          workspaceEntriesByKey: pinned.entries,
+        }),
+        { section: "section:pinned" },
+      );
+
+      expect(view.lines).toHaveLength(21);
+      expect(view.lines.slice(0, 3)).toEqual(["p-1", "  #a", "p-2"]);
+      expect(view.hiddenCount).toBe(2);
+    });
+
+    it("peek under the fold that hides the open one", () => {
+      const options = {
+        specs: ["top", "other"],
+        chats: { top: ["child", "grandchild<child"] },
+      };
+      const underWorkspace = projectView(
+        nestedInput({ ...options, folded: ["top"] }),
+        "top",
+        "grandchild",
+      );
+      const underChat = projectView(
+        nestedInput({ ...options, folded: ["#child"] }),
+        "top",
+        "grandchild",
+      );
+
+      expect(underWorkspace.lines).toEqual(["top", "top peeks at #grandchild", "other"]);
+      expect(underWorkspace.visibleIds).toEqual(["top", "other"]);
+      expect(underChat.lines).toEqual([
+        "top",
+        "  #child",
+        "  #child peeks at #grandchild",
+        "other",
+      ]);
+      expect(underChat.leading).toBeNull();
+    });
+
+    it("are led by their workspace when the limit or a collapsed project hides it", () => {
+      const chats = { top: ["child"] };
+      const limited = projectView(
+        nestedInput({ specs: [...sevenWorkspaces, "top", "other"], chats }),
+        "top",
+        "child",
+      );
+      const collapsed = projectView(
+        nestedInput({
+          specs: ["top", "other"],
+          chats,
+          overrides: { collapsedProjectKeys: new Set(["project"]) },
+        }),
+        "top",
+        "child",
+      );
+
+      expect(limited.leading).toBe("top");
+      expect(limited.lines).toEqual(sevenWorkspaces);
+      expect(limited.hiddenCount).toBe(2);
+      expect(limited.visibleIds).toEqual(["top", ...sevenWorkspaces]);
+      expect(collapsed.leading).toBe("top");
+      expect(collapsed.lines).toEqual([]);
+    });
+
+    it("keep the rows when a title changes, and renew them when a chat comes or goes", () => {
+      const options = { specs: ["a", "b"], chats: { a: ["first"] } };
+      const first = buildSidebarProjection(nestedInput(options));
+      const renamedInput = nestedInput(options);
+      const renamed = renamedInput.workspaceEntriesByKey.get("srv:a");
+      const chat = renamed?.chats?.nested[0];
+      if (renamed?.chats && chat) {
+        renamed.chats = { ...renamed.chats, nested: [{ ...chat, title: "Renamed" }] };
+      }
+      expect(renamed?.chats?.nested[0]?.title).toBe("Renamed");
+      const grown = buildSidebarProjection(
+        nestedInput({ ...options, chats: { a: ["second", "first"] } }),
+        first,
+      );
+
+      expect(buildSidebarProjection(renamedInput, first)).toBe(first);
+      expect(sectionRowIds(findSection(grown.sections, "project:project"))).toEqual([
+        "a",
+        "chat:second",
+        "chat:first",
+        "b",
+      ]);
     });
   });
 

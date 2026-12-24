@@ -1,6 +1,7 @@
 import { i18n } from "@/i18n/i18next";
 import { describe, expect, it } from "vitest";
 import {
+  resolveSidebarChatAccessibilityLabel,
   resolveSidebarWorkspaceAccessibilityLabel,
   resolveSidebarWorkspacePrimaryLabel,
 } from "@/components/sidebar/sidebar-workspace-title";
@@ -76,5 +77,27 @@ describe("resolveSidebarWorkspaceAccessibilityLabel", () => {
     });
 
     expect(label).toBe("Search project, Investigate search, Build host");
+  });
+});
+
+describe("resolveSidebarChatAccessibilityLabel", () => {
+  it("adds the status the row shows to the chat title", () => {
+    const label = resolveSidebarChatAccessibilityLabel({
+      title: "Fix search",
+      statusBucket: "needs_input",
+      t: i18n.t,
+    });
+
+    expect(label).toBe("Fix search, Needs input");
+  });
+
+  it("omits the idle status from the chat label", () => {
+    const label = resolveSidebarChatAccessibilityLabel({
+      title: "Fix search",
+      statusBucket: "done",
+      t: i18n.t,
+    });
+
+    expect(label).toBe("Fix search");
   });
 });

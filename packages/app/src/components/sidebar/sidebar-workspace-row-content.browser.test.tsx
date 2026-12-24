@@ -49,6 +49,7 @@ function makeWorkspace(): SidebarWorkspaceEntry {
     archiveUnpushedCommitCount: null,
     scripts: [],
     hasRunningScripts: false,
+    chats: null,
   };
 }
 

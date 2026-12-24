@@ -58,6 +58,7 @@ import { resolveSidebarProjectIconTargets } from "@/utils/sidebar-project-row-mo
 import type { SidebarShortcutModel } from "@/utils/sidebar-shortcuts";
 import { areStringSetsEqual } from "@/utils/string-set-equality";
 import { useWorkspaceLabelProjection } from "@/workspace-labels";
+import { useOpenChatRowKey } from "./open-sidebar-chat";
 import {
   buildSidebarProjection,
   buildSidebarShortcutsProjection,
@@ -223,12 +224,15 @@ interface SidebarSelectionSnapshot {
   raw: WorkspaceRef | null;
   effective: WorkspaceRef | null;
   effectiveKey: string | null;
+  /** The row that stands for what is open: a chat's own row, else its workspace's. */
+  openRowKey: string | null;
 }
 
 const EMPTY_SELECTION_SNAPSHOT: SidebarSelectionSnapshot = {
   raw: null,
   effective: null,
   effectiveKey: null,
+  openRowKey: null,
 };
 
 function areWorkspaceRefsEqual(a: WorkspaceRef | null, b: WorkspaceRef | null): boolean {
@@ -243,36 +247,42 @@ class SidebarSelectionStoreController {
 
   getEffectiveKey = (): string | null => this.snapshot.effectiveKey;
 
+  getOpenRowKey = (): string | null => this.snapshot.openRowKey;
+
   getEffectiveSelection = (): WorkspaceRef | null => this.snapshot.effective;
 
   getRawServerId = (): string | null => this.snapshot.raw?.serverId ?? null;
-
-  isKeySelected = (workspaceKey: string): boolean => this.snapshot.effectiveKey === workspaceKey;
 
   subscribeKey = this.keyedListeners.subscribeKey;
 
   subscribeKeys = this.keyedListeners.subscribeKeys;
 
-  publish(next: { raw: WorkspaceRef | null; effective: WorkspaceRef | null }): void {
+  publish(next: {
+    raw: WorkspaceRef | null;
+    effective: WorkspaceRef | null;
+    openChatRowKey: string | null;
+  }): void {
     const prev = this.snapshot;
     const nextEffectiveKey = next.effective
       ? `${next.effective.serverId}:${next.effective.workspaceId}`
       : null;
     const rawEqual = areWorkspaceRefsEqual(prev.raw, next.raw);
     const effectiveEqual = prev.effectiveKey === nextEffectiveKey;
-    if (rawEqual && effectiveEqual) return;
+    const nextOpenRowKey = next.openChatRowKey ?? nextEffectiveKey;
+    const openRowEqual = prev.openRowKey === nextOpenRowKey;
+    if (rawEqual && effectiveEqual && openRowEqual) return;
 
-    const prevEffectiveKey = prev.effectiveKey;
     this.snapshot = {
       raw: rawEqual ? prev.raw : next.raw,
       effective: effectiveEqual ? prev.effective : next.effective,
       effectiveKey: nextEffectiveKey,
+      openRowKey: nextOpenRowKey,
     };
 
-    if (effectiveEqual) return;
-    const changedKeys: string[] = [];
-    if (prevEffectiveKey !== null) changedKeys.push(prevEffectiveKey);
-    if (nextEffectiveKey !== null) changedKeys.push(nextEffectiveKey);
+    const changedKeys = [
+      ...(effectiveEqual ? [] : [prev.effectiveKey, nextEffectiveKey]),
+      ...(openRowEqual ? [] : [prev.openRowKey, nextOpenRowKey]),
+    ].filter((key) => key !== null);
     this.keyedListeners.notifyKeys(changedKeys);
   }
 }
@@ -721,10 +731,11 @@ function SidebarSelectionSync({ stores }: { stores: SidebarModelStores }): null 
     () => resolveEffectiveSidebarSelection({ selected, selectionEnabled, groupMode }),
     [groupMode, selected, selectionEnabled],
   );
+  const openChatRowKey = useOpenChatRowKey(effective);
 
   useIsomorphicLayoutEffect(() => {
-    stores.selectionStore.publish({ raw: selected, effective });
-  }, [effective, selected, stores]);
+    stores.selectionStore.publish({ raw: selected, effective, openChatRowKey });
+  }, [effective, openChatRowKey, selected, stores]);
 
   return null;
 }
@@ -1108,17 +1119,31 @@ export function useSidebarWorkspaceEntry(workspaceKey: string): SidebarWorkspace
   return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
 }
 
-export function useIsSidebarRowSelected(workspaceKey: string): boolean {
+type SelectionKeyReader = (store: SidebarSelectionStoreController) => string | null;
+const readOpenRowKey: SelectionKeyReader = (store) => store.getOpenRowKey();
+const readOpenWorkspaceKey: SelectionKeyReader = (store) => store.getEffectiveKey();
+
+function useIsSelectionKey(key: string, readKey: SelectionKeyReader): boolean {
   const stores = useSidebarModelStores();
   const subscribe = useCallback(
-    (listener: () => void) => stores.selectionStore.subscribeKey(workspaceKey, listener),
-    [stores, workspaceKey],
+    (listener: () => void) => stores.selectionStore.subscribeKey(key, listener),
+    [stores, key],
   );
   const getSnapshot = useCallback(
-    () => stores.selectionStore.isKeySelected(workspaceKey),
-    [stores, workspaceKey],
+    () => readKey(stores.selectionStore) === key,
+    [stores, key, readKey],
   );
   return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
+}
+
+/** Whether the row stands for what is open. False on a workspace while a chat's own row does. */
+export function useIsSidebarRowSelected(rowKey: string): boolean {
+  return useIsSelectionKey(rowKey, readOpenRowKey);
+}
+
+/** Whether the workspace is open, whichever row stands for it. */
+export function useIsSidebarWorkspaceOpen(workspaceKey: string): boolean {
+  return useIsSelectionKey(workspaceKey, readOpenWorkspaceKey);
 }
 
 /**
@@ -1126,6 +1151,15 @@ export function useIsSidebarRowSelected(workspaceKey: string): boolean {
  * selection change renders the caller.
  */
 export function useSelectedKeyAmong(keys: readonly string[]): string | null {
+  return useSelectionKeyAmong(keys, readOpenRowKey);
+}
+
+/** The open workspace's key when it is one of `keys`, also while a chat's own row is selected. */
+export function useOpenWorkspaceKeyAmong(keys: readonly string[]): string | null {
+  return useSelectionKeyAmong(keys, readOpenWorkspaceKey);
+}
+
+function useSelectionKeyAmong(keys: readonly string[], readKey: SelectionKeyReader): string | null {
   const stores = useSidebarModelStores();
   const subscribe = useCallback(
     (listener: () => void) =>
@@ -1134,9 +1168,9 @@ export function useSelectedKeyAmong(keys: readonly string[]): string | null {
   );
   const getSnapshot = useCallback(() => {
     if (keys.length === 0) return null;
-    const activeKey = stores.selectionStore.getEffectiveKey();
+    const activeKey = readKey(stores.selectionStore);
     return activeKey !== null && keys.includes(activeKey) ? activeKey : null;
-  }, [stores, keys]);
+  }, [stores, keys, readKey]);
   return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
 }
 

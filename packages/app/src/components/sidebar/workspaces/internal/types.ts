@@ -81,8 +81,10 @@ export interface SidebarRowNesting {
   parentKey: string | null;
   /** How many parents the row stands under. */
   depth: number;
-  /** True even when the limit hides every child. */
-  hasChildren: boolean;
+  /** The rows under this one, at every level, those that the limit hides included. */
+  descendantCount: number;
+  /** A row under this one waits on the user. */
+  descendantNeedsInput: boolean;
   folded: boolean;
   /** A folded row's status: the most urgent one of the rows it stands for. */
   foldedStatusBucket?: SidebarStateBucket;
@@ -90,11 +92,21 @@ export interface SidebarRowNesting {
   hiddenRows: readonly SidebarRowPlacement[];
 }
 
+/** The chat that a row stands for. Its title and status are live, so the row reads them itself. */
+export interface SidebarRowChat {
+  workspaceKey: string;
+  agentId: string;
+  /** Its workspace's own limit on chats hides it. */
+  pastLimit: boolean;
+}
+
 export interface SidebarRowPlacement {
   key: string;
   project: { name: string; icon: string | null } | null;
   hostBadge: HostBadgeModel | null;
   canPin: boolean;
+  /** Absent on a workspace's own row. */
+  chat?: SidebarRowChat;
   /** Absent on a row with no parent and no children. */
   nesting?: SidebarRowNesting;
 }
@@ -162,7 +174,7 @@ export interface SidebarProjectionInput {
   workspacesCollapsed: boolean;
   collapsedProjectKeys: ReadonlySet<string>;
   collapsedWorkspaceGroupKeys: ReadonlySet<string>;
-  /** Workspaces whose nested rows are folded away. */
+  /** The rows, of a workspace or a chat, whose nested rows are folded away. */
   collapsedWorkspaceKeys: ReadonlySet<string>;
   t: TFunction;
 }

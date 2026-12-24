@@ -4,7 +4,8 @@ import { readPressModifiers } from "@/keyboard";
 import { useSidebarSelectionStore } from "./selection-store";
 
 interface WorkspaceSelectionPressInput {
-  workspaceKey: string;
+  /** Null on a row that select mode cannot select: there it ignores presses. */
+  workspaceKey: string | null;
   /** The row's normal press: open the workspace. */
   onNavigate: () => void;
   /**
@@ -49,12 +50,13 @@ export function useWorkspaceSelectionPress({
       openedOnPressDown.current = false;
       if (alreadyOpened && !modifiers.mod) return;
       const store = useSidebarSelectionStore.getState();
-      if (!store.active && (!modifiers.shift || modifiers.mod)) {
+      const entersSelection = workspaceKey !== null && modifiers.shift && !modifiers.mod;
+      if (!store.active && !entersSelection) {
         onNavigate();
         return;
       }
       event.preventDefault?.();
-      store.pressWorkspace(workspaceKey, { range: modifiers.shift });
+      if (workspaceKey !== null) store.pressWorkspace(workspaceKey, { range: modifiers.shift });
     },
     [onNavigate, workspaceKey],
   );
@@ -64,7 +66,8 @@ export function useWorkspaceSelectionPress({
       openedOnPressDown.current = false;
       const modifiers = readPressModifiers(event);
       const isSelectionMode = useSidebarSelectionStore.getState().active;
-      const entersSelection = !isSelectionMode && modifiers.shift && !modifiers.mod;
+      const entersSelection =
+        workspaceKey !== null && !isSelectionMode && modifiers.shift && !modifiers.mod;
       if (entersSelection || (isSelectionMode && (modifiers.shift || modifiers.mod))) {
         // Keep the browser from extending a text selection or starting a drag on modifier clicks.
         event.preventDefault?.();
@@ -76,7 +79,7 @@ export function useWorkspaceSelectionPress({
         onPressIn?.(event);
       }
     },
-    [onNavigatePressIn, onPressIn],
+    [onNavigatePressIn, onPressIn, workspaceKey],
   );
 
   return { onPress: handlePress, onPressIn: handlePressIn };

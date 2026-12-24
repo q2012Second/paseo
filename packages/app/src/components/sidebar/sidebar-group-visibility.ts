@@ -5,7 +5,12 @@ export interface WorkspaceVisibilityPolicy<T> {
   getStatusBucket: (item: T) => SidebarStateBucket;
 }
 
-export type SidebarGroupVisibilityPolicy<T> = { kind: "pinned" } | WorkspaceVisibilityPolicy<T>;
+type CountedVisibilityPolicy<T> = { kind: "pinned" } | WorkspaceVisibilityPolicy<T>;
+
+export type SidebarGroupVisibilityPolicy<T> =
+  | CountedVisibilityPolicy<T>
+  /** A list that picks its baseline itself, such as a tree. */
+  | { kind: "baseline"; items: ReadonlySet<T> };
 
 export type SidebarRowVisibility<Row, Order = unknown> =
   | {
@@ -43,14 +48,17 @@ export interface ResolvedSidebarRowVisibility<Row, Order = unknown> {
   more: { expanded: boolean; hiddenCount: number; testID: string } | null;
 }
 
-/** A row whose fold can hide other rows. */
-interface FoldableRow<Row> {
+/** What the visibility rules read of a row. */
+interface VisibilityRow<Row> {
   key: string;
-  nesting?: { hiddenRows: readonly Row[] };
+  /** Present on a chat's row. Without it the row is a workspace's own. */
+  chat?: { workspaceKey: string; pastLimit: boolean };
+  /** `hiddenRows` are the rows that this row's fold hides. */
+  nesting?: { parentKey: string | null; hiddenRows: readonly Row[] };
 }
 
 /** The row of `key` when the fold of one of `rows` hides it. */
-export function findRowUnderFold<Row extends FoldableRow<Row>>(
+export function findRowUnderFold<Row extends VisibilityRow<Row>>(
   rows: readonly Row[],
   key: string | null,
 ): Row | null {
@@ -82,6 +90,20 @@ export function createWorkspaceVisibilityPolicy<T extends { workspaceKey: string
     kind: "workspaces",
     getStatusBucket: (item) => entriesByKey.get(item.workspaceKey)?.statusBucket ?? "done",
   };
+}
+
+/** The items above "Show more": the first ones, and every workspace that is not Done. */
+export function selectBaselineItems<T>(
+  items: readonly T[],
+  policy: CountedVisibilityPolicy<T>,
+): Set<T> {
+  const limit = policy.kind === "pinned" ? 20 : 7;
+  return new Set(
+    items.filter(
+      (item, index) =>
+        index < limit || (policy.kind === "workspaces" && policy.getStatusBucket(item) !== "done"),
+    ),
+  );
 }
 
 /**
@@ -125,19 +147,16 @@ export function partitionSidebarGroupRows<Item, Row, Order>(args: {
     };
   }
 
-  const limit = policy.kind === "pinned" ? 20 : 7;
+  const baseline = policy.kind === "baseline" ? policy.items : selectBaselineItems(items, policy);
   const allItems: Row[] = [];
   const baselineItems: Row[] = [];
   const overflowItems: Row[] = [];
 
-  for (let index = 0; index < items.length; index += 1) {
-    const item = items[index]!;
-    const inBaseline =
-      index < limit || (policy.kind === "workspaces" && policy.getStatusBucket(item) !== "done");
+  for (const item of items) {
     const row = toRow(item);
     if (!row) continue;
     allItems.push(row);
-    if (inBaseline) {
+    if (baseline.has(item)) {
       baselineItems.push(row);
     } else {
       overflowItems.push(row);
@@ -165,14 +184,81 @@ export function partitionSidebarGroupRows<Item, Row, Order>(args: {
   };
 }
 
+/** The row that is the active one or hides it under its fold, and every row over that one. */
+function collectActivePathKeys<Row extends VisibilityRow<Row>>(
+  rows: readonly Row[],
+  activeRowKey: string | null,
+): ReadonlySet<string> {
+  const pathKeys = new Set<string>();
+  if (activeRowKey === null) return pathKeys;
+  const rowsByKey = new Map(rows.map((row) => [row.key, row]));
+  let current: Row | undefined = rows.find(
+    (row) => row.key === activeRowKey || findRowUnderFold([row], activeRowKey) !== null,
+  );
+  while (current && !pathKeys.has(current.key)) {
+    pathKeys.add(current.key);
+    const parentKey: string | null | undefined = current.nesting?.parentKey;
+    current = parentKey ? rowsByKey.get(parentKey) : undefined;
+  }
+  return pathKeys;
+}
+
+function resolveTruncatedRows<Row extends VisibilityRow<Row>, Order>(
+  rows: Extract<SidebarRowVisibility<Row, Order>, { kind: "truncated" }>,
+  activeRowKey: string | null,
+  activeWorkspaceKey: string | null,
+): ResolvedSidebarRowVisibility<Row, Order> {
+  const { allItems, overflowItems, expanded, order, listTestID, moreTestID } = rows;
+  const overflowWorkspaces = overflowItems.filter((row) => !row.chat);
+  const activeWorkspace = overflowWorkspaces.find((row) => row.key === activeWorkspaceKey) ?? null;
+  // Alone past the limit, the active workspace takes one row either way, so it keeps its place.
+  const keepsPlace = activeWorkspace !== null && overflowWorkspaces.length === 1;
+  const hiddenWorkspaceKeys = new Set(keepsPlace ? [] : overflowWorkspaces.map((row) => row.key));
+  const activePathKeys = collectActivePathKeys(allItems, activeRowKey);
+  const hiddenItems = overflowItems.filter((row) =>
+    row.chat
+      ? hiddenWorkspaceKeys.has(row.chat.workspaceKey) ||
+        (row.chat.pastLimit && !activePathKeys.has(row.key))
+      : hiddenWorkspaceKeys.has(row.key),
+  );
+  const leadsFromOverflow = activeWorkspace !== null && !keepsPlace;
+  const hiddenCount = hiddenItems.length - (leadsFromOverflow ? 1 : 0);
+  const canToggle = hiddenCount > 0;
+  if (expanded || !canToggle) {
+    return {
+      leading: null,
+      items: allItems,
+      order,
+      listTestID,
+      more: canToggle ? { expanded, hiddenCount, testID: moreTestID } : null,
+    };
+  }
+  let items = rows.baselineItems;
+  if (hiddenItems.length < overflowItems.length) {
+    const hidden = new Set(hiddenItems);
+    items = allItems.filter((row) => !hidden.has(row));
+  }
+  return {
+    leading: leadsFromOverflow
+      ? activeWorkspace
+      : findRowUnderFold(overflowItems, activeWorkspaceKey),
+    items,
+    order,
+    listTestID,
+    more: { expanded: false, hiddenCount, testID: moreTestID },
+  };
+}
+
 /**
  * Resolves a partitioned section's visible rows, collapsed peek, promoted overflow leader, and
- * "Show more" state against `activeSelectionKey` without touching structural placement. An active
- * row under the fold of a visible row is not in the result: it peeks right under that row.
+ * "Show more" state against the active row without touching structural placement. An active row
+ * under the fold of a visible row is not in the result: it peeks right under that row. With a
+ * chat's row active, `activeWorkspaceKey` names the chat's workspace, which leads for it.
  */
-export function resolveSidebarGroupVisibility<Row extends FoldableRow<Row>, Order>(
+export function resolveSidebarGroupVisibility<Row extends VisibilityRow<Row>, Order>(
   rows: SidebarRowVisibility<Row, Order> | null,
-  activeSelectionKey: string | null,
+  activeRowKey: string | null,
+  activeWorkspaceKey: string | null = activeRowKey,
 ): ResolvedSidebarRowVisibility<Row, Order> {
   if (rows === null) {
     return EMPTY_RESOLVED_VISIBILITY;
@@ -188,8 +274,8 @@ export function resolveSidebarGroupVisibility<Row extends FoldableRow<Row>, Orde
       };
     case "collapsed": {
       const leading =
-        activeSelectionKey !== null
-          ? (rows.hiddenItems.find((row) => row.key === activeSelectionKey) ?? null)
+        activeWorkspaceKey !== null
+          ? (rows.hiddenItems.find((row) => row.key === activeWorkspaceKey) ?? null)
           : null;
       return {
         leading,
@@ -200,31 +286,7 @@ export function resolveSidebarGroupVisibility<Row extends FoldableRow<Row>, Orde
         more: null,
       };
     }
-    case "truncated": {
-      const matchedOverflow =
-        activeSelectionKey !== null
-          ? (rows.overflowItems.find((row) => row.key === activeSelectionKey) ?? null)
-          : null;
-      const hiddenCount = rows.overflowItems.length - (matchedOverflow ? 1 : 0);
-      const canToggle = hiddenCount > 0;
-      if (rows.expanded || !canToggle) {
-        return {
-          leading: null,
-          items: rows.allItems,
-          order: rows.order,
-          listTestID: rows.listTestID,
-          more: canToggle
-            ? { expanded: rows.expanded, hiddenCount, testID: rows.moreTestID }
-            : null,
-        };
-      }
-      return {
-        leading: matchedOverflow ?? findRowUnderFold(rows.overflowItems, activeSelectionKey),
-        items: rows.baselineItems,
-        order: rows.order,
-        listTestID: rows.listTestID,
-        more: { expanded: false, hiddenCount, testID: rows.moreTestID },
-      };
-    }
+    case "truncated":
+      return resolveTruncatedRows(rows, activeRowKey, activeWorkspaceKey);
   }
 }

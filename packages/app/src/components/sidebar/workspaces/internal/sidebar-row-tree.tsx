@@ -5,6 +5,7 @@ import { useSidebarGroupReveal } from "@/components/sidebar/sidebar-list-scroll"
 import type { SortableListRenderItemInfo } from "@/dnd";
 import { useIsSidebarSelectionMode } from "@/sidebar-selection";
 import { useSelectedKeyAmong } from "./model-provider";
+import { SidebarChatRow } from "./sidebar-chat-row";
 import { SidebarDragSequence } from "./sidebar-drag-sequence";
 import type { SidebarSectionCallbacks } from "./sidebar-section";
 import { SidebarWorkspaceRow } from "./sidebar-workspace-row";
@@ -19,7 +20,7 @@ type RowsByParent = ReadonlyMap<string | null, readonly SidebarRowPlacement[]>;
 /** What every sibling list of one section shares. */
 interface RowTreeContext {
   rowsByParent: RowsByParent;
-  /** Null for a list that the user does not order by hand. */
+  /** Null for a list that the user does not order by hand. Chats never drag. */
   order: RowOrder | null;
   callbacks: SidebarSectionCallbacks;
 }
@@ -62,8 +63,8 @@ export function SidebarRowTree({
 }
 
 /**
- * The rows that share one parent. Each group is a list of its own, so a drag stays among siblings
- * and a parent takes its children along.
+ * The rows that share one parent, chats first. Its workspaces are a list of their own, so a drag
+ * stays among siblings and a parent takes its children along.
  */
 function SiblingRows({
   parentKey,
@@ -75,10 +76,21 @@ function SiblingRows({
   testID?: string;
 }) {
   const siblings = tree.rowsByParent.get(parentKey) ?? EMPTY_ROWS;
+  const chats = useMemo(() => siblings.filter((row) => row.chat), [siblings]);
+  const workspaces = useMemo(() => siblings.filter((row) => !row.chat), [siblings]);
   if (tree.order === null) {
     return siblings.map((row) => <RowBranch key={row.key} row={row} tree={tree} />);
   }
-  return <DraggableSiblings siblings={siblings} order={tree.order} tree={tree} testID={testID} />;
+  return (
+    <>
+      {chats.map((row) => (
+        <RowBranch key={row.key} row={row} tree={tree} />
+      ))}
+      {workspaces.length > 0 ? (
+        <DraggableSiblings siblings={workspaces} order={tree.order} tree={tree} testID={testID} />
+      ) : null}
+    </>
+  );
 }
 
 function DraggableSiblings({
@@ -127,6 +139,28 @@ function usePeekingRow(row: SidebarRowPlacement): SidebarRowPlacement | null {
   return findRowUnderFold([row], openKey);
 }
 
+function PeekingRow({
+  row,
+  depth,
+  onToggleWorkspacePin,
+}: {
+  row: SidebarRowPlacement;
+  depth: number;
+  onToggleWorkspacePin: SidebarSectionCallbacks["onToggleWorkspacePin"];
+}) {
+  if (row.chat) {
+    return <SidebarChatRow key={row.key} rowKey={row.key} rowChat={row.chat} depth={depth} />;
+  }
+  return (
+    <SidebarWorkspaceRow
+      key={row.key}
+      row={row}
+      onToggleWorkspacePin={onToggleWorkspacePin}
+      depth={depth}
+    />
+  );
+}
+
 /** A row and the rows nested under it. */
 function RowBranch({
   row,
@@ -140,12 +174,11 @@ function RowBranch({
   isDragging?: boolean;
 }) {
   const { onToggleFold, onToggleWorkspacePin } = tree.callbacks;
-  const { depth, hasChildren, folded, foldedStatusBucket } = row.nesting ?? {
-    depth: 0,
-    hasChildren: false,
-    folded: false,
-    foldedStatusBucket: undefined,
-  };
+  const depth = row.nesting?.depth ?? 0;
+  const count = row.nesting?.descendantCount ?? 0;
+  const needsInput = row.nesting?.descendantNeedsInput ?? false;
+  const folded = row.nesting?.folded ?? false;
+  const statusBucket = row.nesting?.foldedStatusBucket;
   const { ref, onLayout, expanding } = useSidebarGroupReveal();
   const peek = usePeekingRow(row);
   const handleToggleFold = useCallback(() => {
@@ -155,10 +188,10 @@ function RowBranch({
   // The row compares it by identity.
   const fold = useMemo<SidebarRowFold | undefined>(
     () =>
-      hasChildren
-        ? { folded, statusBucket: foldedStatusBucket, onToggle: handleToggleFold }
+      count > 0
+        ? { folded, count, needsInput, statusBucket, onToggle: handleToggleFold }
         : undefined,
-    [hasChildren, folded, foldedStatusBucket, handleToggleFold],
+    [count, folded, needsInput, statusBucket, handleToggleFold],
   );
   // The drag preview is a second copy of this branch: its rows need no drag list of their own.
   const childTree = useMemo(
@@ -167,21 +200,20 @@ function RowBranch({
   );
   return (
     <View ref={ref} onLayout={onLayout} collapsable={false}>
-      <SidebarWorkspaceRow
-        row={row}
-        onToggleWorkspacePin={onToggleWorkspacePin}
-        depth={depth}
-        fold={fold}
-        draggable={draggable}
-        isDragging={isDragging}
-      />
-      {peek ? (
+      {row.chat ? (
+        <SidebarChatRow rowKey={row.key} rowChat={row.chat} depth={depth} fold={fold} />
+      ) : (
         <SidebarWorkspaceRow
-          key={peek.key}
-          row={peek}
+          row={row}
           onToggleWorkspacePin={onToggleWorkspacePin}
-          depth={depth + 1}
+          depth={depth}
+          fold={fold}
+          draggable={draggable}
+          isDragging={isDragging}
         />
+      )}
+      {peek ? (
+        <PeekingRow row={peek} depth={depth + 1} onToggleWorkspacePin={onToggleWorkspacePin} />
       ) : null}
       {tree.rowsByParent.has(row.key) ? (
         <View testID={`sidebar-workspace-children-${row.key}`}>
