@@ -21,6 +21,8 @@ import type {
   AgentSessionConfig,
   AgentStreamEvent,
 } from "../agent-sdk-types.js";
+import { AgentTimeline } from "../timeline/index.js";
+import { DeferredTimelineBackend } from "../timeline/testing.js";
 import { TestAgentStorage as AgentStorage } from "../../test-utils/agent-storage.js";
 import { createAgentCommand } from "../create-agent/create.js";
 import {
@@ -85,13 +87,19 @@ class ControllableSession implements AgentSession {
   readonly provider: string;
   readonly config: AgentSessionConfig;
   onTurnStart?: (turn: TurnRecord) => string | null;
+  /** Codex takes `/compact` beside the turn and later starts a turn of its own for it. */
+  compactsOutOfBand = false;
+  outOfBandCompacts = 0;
+  private readonly turnIdPrefix: string;
 
   constructor(options: {
     provider: string;
     config: AgentSessionConfig;
     canSteer: boolean;
+    turnIdPrefix?: string;
     onTurnStart?: (turn: TurnRecord) => string | null;
   }) {
+    this.turnIdPrefix = options.turnIdPrefix ?? "turn";
     this.provider = options.provider;
     this.config = options.config;
     this.canSteer = options.canSteer;
@@ -115,7 +123,7 @@ class ControllableSession implements AgentSession {
   }
 
   async startTurn(prompt: AgentPromptInput): Promise<{ turnId: string }> {
-    const turnId = `turn-${++this.turnSeq}`;
+    const turnId = `${this.turnIdPrefix}-${++this.turnSeq}`;
     this.activeTurnId = turnId;
     const text = typeof prompt === "string" ? prompt : JSON.stringify(prompt);
     const record: TurnRecord = { turnId, prompt: text, steers: [] };
@@ -141,15 +149,36 @@ class ControllableSession implements AgentSession {
     return { status: "accepted" };
   };
 
-  completeTurn(reply: string, turnId = this.activeTurnId): void {
+  tryHandleOutOfBand(prompt: AgentPromptInput) {
+    if (!this.compactsOutOfBand || prompt !== "/compact") return null;
+    return {
+      run: async () => {
+        this.outOfBandCompacts += 1;
+      },
+    };
+  }
+
+  completeTurn(reply: string | null, turnId = this.activeTurnId): void {
     if (!turnId || this.activeTurnId !== turnId) return;
     this.activeTurnId = null;
-    this.push({
-      type: "timeline",
-      provider: this.provider,
-      item: { type: "assistant_message", text: reply },
-    });
+    if (reply !== null) {
+      this.push({
+        type: "timeline",
+        provider: this.provider,
+        item: { type: "assistant_message", text: reply },
+      });
+    }
     this.push({ type: "turn_completed", provider: this.provider, turnId });
+  }
+
+  recordCompaction(): void {
+    for (const status of ["loading", "completed"] as const) {
+      this.push({
+        type: "timeline",
+        provider: this.provider,
+        item: { type: "compaction", status, trigger: "manual" },
+      });
+    }
   }
 
   startAutonomousTurn(reply?: string): string {
@@ -209,6 +238,8 @@ describe("AgentSubscriptions integrated daemon regressions", () => {
     options: {
       canSteer?: boolean;
       manualTimers?: boolean;
+      agentStreamCoalesceWindowMs?: number;
+      timeline?: AgentTimeline;
       waitForResume?: (agentId: string) => Promise<void>;
       onTurnStart?: (
         agentId: string,
@@ -267,6 +298,8 @@ describe("AgentSubscriptions integrated daemon regressions", () => {
           provider: "codex",
           config: { provider: "codex", cwd: config?.cwd ?? home },
           canSteer: options.canSteer ?? true,
+          // Providers never reuse a turn id after a resume.
+          turnIdPrefix: "resumed-turn",
         });
         session.onTurnStart = (turn) =>
           options.onTurnStart?.(handle.sessionId, turn, session) ?? null;
@@ -278,12 +311,21 @@ describe("AgentSubscriptions integrated daemon regressions", () => {
       clients: { codex: client },
       registry: storage,
       logger,
+      agentStreamCoalesceWindowMs: options.agentStreamCoalesceWindowMs,
+      timeline: options.timeline,
     });
 
     const delivery = createAgentMessageDelivery({
       store: createSqliteAgentMessageQueueStore(database),
       paseoHome: home,
       schedule,
+      tryRunOutOfBand: (request, onAccepted) =>
+        manager.tryRunOutOfBand(
+          request.recipientId,
+          request.prompt,
+          { clientMessageId: request.messageIds[0] },
+          onAccepted,
+        ),
       isRunning: (agentId) => manager.hasInFlightRun(agentId),
       canSteer: (agentId) => manager.canSteer(agentId),
       hasPendingPermission: (agentId) => manager.hasPendingPermissions(agentId),
@@ -341,6 +383,8 @@ describe("AgentSubscriptions integrated daemon regressions", () => {
       serverId: "origin",
       logger,
     });
+    /** Events of each target that its watch is done with: only then does it ask for the next. */
+    const handledEvents = new Map<string, number>();
     const subscriptions = createAgentSubscriptions({
       store,
       messages: () => delivery,
@@ -349,6 +393,18 @@ describe("AgentSubscriptions integrated daemon regressions", () => {
       logger,
       retryDelayMs: 1,
       ...observation,
+      open: async (record, signal, reportTracker) => {
+        const session = await observation.open(record, signal, reportTracker);
+        let asked = 0;
+        return {
+          next: () => {
+            handledEvents.set(record.targetAgentId, asked++);
+            return session.next();
+          },
+          readTurnReply: (turnId) => session.readTurnReply(turnId),
+          close: () => session.close(),
+        };
+      },
     });
     manager.setAwaitedAgents(subscriptions);
     await delivery.start(
@@ -477,6 +533,7 @@ describe("AgentSubscriptions integrated daemon regressions", () => {
       delivery,
       store,
       observation,
+      handledEvents,
       subscriptions,
       sessions,
       createAgent,
@@ -1214,6 +1271,354 @@ describe("AgentSubscriptions integrated daemon regressions", () => {
       }
     } finally {
       await daemon.close();
+    }
+  });
+
+  const FINISH_NOTICE = expect.objectContaining({
+    kind: "agent-notification",
+    event: "finished",
+  });
+
+  async function openParentAndChild(
+    options: { agentStreamCoalesceWindowMs?: number; timeline?: AgentTimeline } = {},
+  ) {
+    const home = await mkdtemp(join(tmpdir(), "subs-compaction-"));
+    homes.push(home);
+    const daemon = await openIntegratedDaemon(home, {
+      ...options,
+      canSteer: false,
+      manualTimers: true,
+      onTurnStart: (_agentId, turn) => {
+        const parsed = parseAgentMessages(turn.prompt);
+        return parsed?.every((m) => m.source?.kind === "agent-notification") ? "Noted" : null;
+      },
+    });
+    const parent = await daemon.createAgent("Parent");
+    const child = await daemon.createAgent("Child");
+
+    async function childTurnStarts(send: () => Promise<unknown>) {
+      const turns = child.session.turns.length;
+      await send();
+      await daemon.tickTimers();
+      await until(() => child.session.turns.length === turns + 1);
+      await until(() => daemon.manager.getAgent(child.id)?.lifecycle === "running");
+    }
+
+    const promptChild = (text: string) =>
+      childTurnStarts(() => daemon.sendHumanPrompt(child.id, text));
+
+    const promptChildFromParent = (text: string) =>
+      childTurnStarts(() => daemon.subscribeAndPrompt(parent.id, child.id, text, "queue"));
+
+    /** The notices queued for the parent once the end of the child's turn was handled. */
+    async function noticesAfter(endTurn: () => void) {
+      await until(() => daemon.manager.getAgentWaitingOn(parent.id) === 1);
+      endTurn();
+      await until(
+        () =>
+          daemon.delivery.hasPending(parent.id) ||
+          daemon.manager.getAgentWaitingOn(parent.id) === 0,
+      );
+      return daemon.delivery.pendingMessageSources(parent.id);
+    }
+
+    async function deliverNotice() {
+      const received = daemon.notificationsReceived(parent.session);
+      await daemon.tickTimers();
+      await until(() => daemon.notificationsReceived(parent.session) > received);
+      await until(
+        () =>
+          daemon.manager.getAgent(parent.id)?.lifecycle === "idle" &&
+          daemon.manager.getAgentWaitingOn(parent.id) === 0,
+      );
+    }
+
+    function compactChild() {
+      child.session.recordCompaction();
+      child.session.completeTurn(null);
+    }
+
+    /** The notices queued for the parent once the turn that Codex starts for `/compact` ended. */
+    async function noticesAfterOutOfBandCompact(send: () => Promise<unknown>) {
+      const { session } = child;
+      session.compactsOutOfBand = true;
+      const { outOfBandCompacts } = session;
+      const turns = session.turns.length;
+      await send();
+      await daemon.tickTimers();
+      await until(() => session.outOfBandCompacts === outOfBandCompacts + 1);
+      expect(session.turns.length).toBe(turns);
+      session.push({ type: "turn_started", provider: session.provider });
+      await until(() => daemon.manager.getAgent(child.id)?.lifecycle === "running");
+      return noticesAfter(() => {
+        session.recordCompaction();
+        session.push({ type: "turn_completed", provider: session.provider });
+      });
+    }
+
+    return {
+      home,
+      daemon,
+      parent,
+      child,
+      promptChild,
+      promptChildFromParent,
+      noticesAfter,
+      deliverNotice,
+      compactChild,
+      noticesAfterOutOfBandCompact,
+    };
+  }
+
+  test("a compaction-only turn does not notify a subscriber that already heard of the last finish", async () => {
+    const t = await openParentAndChild();
+    try {
+      await t.promptChildFromParent("First task");
+      expect(await t.noticesAfter(() => t.child.session.completeTurn("First reply"))).toEqual([
+        FINISH_NOTICE,
+      ]);
+      await t.deliverNotice();
+
+      await t.promptChild("/compact");
+      expect(await t.noticesAfter(t.compactChild)).toEqual([]);
+
+      await t.promptChild("Second task");
+      expect(await t.noticesAfter(() => t.child.session.completeTurn("Second reply"))).toEqual([
+        FINISH_NOTICE,
+      ]);
+      await t.deliverNotice();
+      expect(t.daemon.notificationsReceived(t.parent.session)).toBe(2);
+      expect(t.parent.session.turns.at(-1)!.prompt).toContain("Second reply");
+    } finally {
+      await t.daemon.close();
+    }
+  });
+
+  test("a compaction-only turn keeps the finish notice that background work holds back", async () => {
+    const t = await openParentAndChild();
+    const setJobs = (items: { id: string; kind: "shell"; description: string }[]) =>
+      t.child.session.push({ type: "background_work", provider: "codex", items });
+    try {
+      await t.promptChildFromParent("First task");
+      setJobs([{ id: "build", kind: "shell", description: "npm run build" }]);
+      await until(() => t.daemon.manager.getAgentWaitingOn(t.child.id) === 1);
+      t.child.session.completeTurn("First reply");
+      await until(() => t.daemon.manager.getAgent(t.child.id)?.lifecycle === "idle");
+
+      await t.promptChild("/compact");
+      t.compactChild();
+      await until(() => t.daemon.manager.getAgent(t.child.id)?.lifecycle === "idle");
+
+      expect(await t.noticesAfter(() => setJobs([]))).toEqual([FINISH_NOTICE]);
+      await t.deliverNotice();
+      expect(t.parent.session.turns.at(-1)!.prompt).toContain("First reply");
+
+      await t.promptChild("Second task");
+      expect(await t.noticesAfter(() => t.child.session.completeTurn("Second reply"))).toEqual([
+        FINISH_NOTICE,
+      ]);
+      await t.deliverNotice();
+      expect(t.daemon.notificationsReceived(t.parent.session)).toBe(2);
+    } finally {
+      await t.daemon.close();
+    }
+  });
+
+  test("a turn with a compaction and a reply buffered until the turn ends notifies", async () => {
+    // The first reply of an agent is never buffered; with this window every later one is.
+    const t = await openParentAndChild({ agentStreamCoalesceWindowMs: 60_000 });
+    try {
+      await t.promptChildFromParent("First task");
+      await t.noticesAfter(() => t.child.session.completeTurn("First reply"));
+      await t.deliverNotice();
+
+      await t.promptChild("Second task");
+      const notices = await t.noticesAfter(() => {
+        t.child.session.recordCompaction();
+        t.child.session.completeTurn("Reply after compaction");
+      });
+      expect(notices).toEqual([FINISH_NOTICE]);
+      await t.deliverNotice();
+      expect(t.parent.session.turns.at(-1)!.prompt).toContain("Reply after compaction");
+    } finally {
+      await t.daemon.close();
+    }
+  });
+
+  test("a compaction-only turn does not notify after a daemon restart", async () => {
+    const first = await openParentAndChild();
+    try {
+      await first.promptChildFromParent("First task");
+      await first.noticesAfter(() => first.child.session.completeTurn("First reply"));
+      await first.deliverNotice();
+      await first.promptChild("/compact");
+      expect(await first.noticesAfter(first.compactChild)).toEqual([]);
+    } finally {
+      await first.daemon.close();
+    }
+
+    const notices: string[] = [];
+    let resumedChild: ControllableSession | undefined;
+    const second = await openIntegratedDaemon(first.home, {
+      canSteer: false,
+      onTurnStart: (sessionId, turn, session) => {
+        if (sessionId === first.child.session.id) {
+          resumedChild = session;
+          return null;
+        }
+        for (const message of parseAgentMessages(turn.prompt) ?? []) notices.push(message.text);
+        return "Noted";
+      },
+    });
+    try {
+      await until(() => (second.handledEvents.get(first.child.id) ?? 0) > 0);
+      expect(second.delivery.pendingMessageSources(first.parent.id)).toEqual([]);
+      expect(notices).toEqual([]);
+
+      await second.sendHumanPrompt(first.child.id, "Second task");
+      await until(() => resumedChild !== undefined);
+      await until(() => second.manager.getAgentWaitingOn(first.parent.id) === 1);
+      resumedChild!.completeTurn("Reply after restart");
+      await until(() => notices.join("\n").includes("Reply after restart"));
+      expect(notices).toEqual([expect.stringContaining("Reply after restart")]);
+    } finally {
+      await second.close();
+    }
+  });
+
+  test("a compaction-only turn does not notify an agent that subscribed while the target was idle", async () => {
+    const t = await openParentAndChild();
+    try {
+      await t.promptChild("First task");
+      t.child.session.completeTurn("First reply");
+      await until(() => t.daemon.manager.getAgent(t.child.id)?.lifecycle === "idle");
+      await t.daemon.subscriptions.subscribe({
+        subscriberAgentId: t.parent.id,
+        targetAgentId: t.child.id,
+        initialState: { kind: "idle", settled: t.daemon.manager.getAgent(t.child.id)! },
+      });
+
+      await t.promptChild("/compact");
+      expect(await t.noticesAfter(t.compactChild)).toEqual([]);
+
+      await t.promptChild("Second task");
+      expect(await t.noticesAfter(() => t.child.session.completeTurn("Second reply"))).toEqual([
+        FINISH_NOTICE,
+      ]);
+      await t.deliverNotice();
+      expect(t.daemon.notificationsReceived(t.parent.session)).toBe(1);
+    } finally {
+      await t.daemon.close();
+    }
+  });
+
+  test("a compaction that the subscriber asked for notifies it", async () => {
+    const t = await openParentAndChild();
+    try {
+      await t.promptChildFromParent("First task");
+      await t.noticesAfter(() => t.child.session.completeTurn("First reply"));
+      await t.deliverNotice();
+
+      await t.promptChildFromParent("/compact");
+      expect(await t.noticesAfter(t.compactChild)).toEqual([FINISH_NOTICE]);
+    } finally {
+      await t.daemon.close();
+    }
+  });
+
+  test("an out-of-band compaction that the subscriber asked for notifies it", async () => {
+    const t = await openParentAndChild();
+    try {
+      await t.promptChildFromParent("First task");
+      await t.noticesAfter(() => t.child.session.completeTurn("First reply"));
+      await t.deliverNotice();
+
+      const notices = await t.noticesAfterOutOfBandCompact(() =>
+        t.daemon.subscribeAndPrompt(t.parent.id, t.child.id, "/compact", "queue"),
+      );
+      expect(notices).toEqual([FINISH_NOTICE]);
+      await t.deliverNotice();
+      expect(t.daemon.notificationsReceived(t.parent.session)).toBe(2);
+    } finally {
+      await t.daemon.close();
+    }
+  });
+
+  test("an out-of-band compaction that a person asked for does not notify a subscriber", async () => {
+    const t = await openParentAndChild();
+    try {
+      await t.promptChildFromParent("First task");
+      await t.noticesAfter(() => t.child.session.completeTurn("First reply"));
+      await t.deliverNotice();
+
+      const notices = await t.noticesAfterOutOfBandCompact(() =>
+        t.daemon.sendHumanPrompt(t.child.id, "/compact"),
+      );
+      expect(notices).toEqual([]);
+
+      await t.promptChild("Second task");
+      expect(await t.noticesAfter(() => t.child.session.completeTurn("Second reply"))).toEqual([
+        FINISH_NOTICE,
+      ]);
+      await t.deliverNotice();
+      expect(t.daemon.notificationsReceived(t.parent.session)).toBe(2);
+      expect(t.parent.session.turns.at(-1)!.prompt).toContain("Second reply");
+    } finally {
+      await t.daemon.close();
+    }
+  });
+
+  test("a compaction-only turn notifies when it is the first turn of the target", async () => {
+    const t = await openParentAndChild();
+    try {
+      await t.daemon.subscriptions.subscribe({
+        subscriberAgentId: t.parent.id,
+        targetAgentId: t.child.id,
+        initialState: { kind: "idle", settled: { lastSettledTurnId: "settled:initial" } },
+      });
+      await t.promptChild("/compact");
+      expect(await t.noticesAfter(t.compactChild)).toEqual([FINISH_NOTICE]);
+    } finally {
+      await t.daemon.close();
+    }
+  });
+
+  test("a turn canceled after its compaction notifies", async () => {
+    const t = await openParentAndChild();
+    try {
+      await t.promptChildFromParent("First task");
+      await t.noticesAfter(() => t.child.session.completeTurn("First reply"));
+      await t.deliverNotice();
+
+      await t.promptChild("/compact");
+      const notices = await t.noticesAfter(() => {
+        t.child.session.recordCompaction();
+        void t.child.session.interrupt();
+      });
+      expect(notices).toEqual([expect.objectContaining({ kind: "agent-notification" })]);
+      await t.deliverNotice();
+      expect(t.parent.session.turns.at(-1)!.prompt).toContain("was canceled");
+    } finally {
+      await t.daemon.close();
+    }
+  });
+
+  test("a compaction-only turn whose history could not be saved notifies", async () => {
+    const backend = new DeferredTimelineBackend();
+    const t = await openParentAndChild({ timeline: new AgentTimeline(backend) });
+    try {
+      await t.promptChildFromParent("First task");
+      await t.noticesAfter(() => t.child.session.completeTurn("First reply"));
+      await t.deliverNotice();
+
+      backend.failNextAppend = true;
+      await t.promptChild("/compact");
+      await until(() => !backend.failNextAppend);
+      expect(await t.noticesAfter(t.compactChild)).toEqual([
+        expect.objectContaining({ kind: "agent-notification", event: "errored" }),
+      ]);
+    } finally {
+      await t.daemon.close();
     }
   });
 });

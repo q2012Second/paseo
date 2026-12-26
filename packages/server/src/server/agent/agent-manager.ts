@@ -2210,6 +2210,10 @@ export class AgentManager {
     return this.runs.wasTurnNotificationOnly(agentId, turnId);
   }
 
+  wasTurnCompactionOnly(agentId: string, turnId: string): boolean {
+    return this.runs.wasTurnCompactionOnly(agentId, turnId);
+  }
+
   isRunTriggeredOnlyByNotificationFrom(
     agentId: string,
     excludedSourceIds: ReadonlySet<string>,
@@ -5865,6 +5869,8 @@ export class AgentManager {
       this.trackTimelineWrite(agent.id, publish);
     };
     void this.runForegroundMutation(agentId, async () => {
+      // The sender awaits the turn that the command may start.
+      if (agentMessage?.source) this.runs.noteOutOfBandAgentCommand(agent.id);
       try {
         await handler.run({ emit: dispatch });
       } catch (error) {
@@ -8941,11 +8947,9 @@ export class AgentManager {
     if (options?.fromHistory) return false;
     const settledTurnId =
       terminalDisposition !== "stale" ? (eventTurnId ?? randomUUID()) : undefined;
-    if (settledTurnId) {
-      agent.lastSettledTurnId = settledTurnId;
-    }
     this.runs.settleTerminalRun(agent.id, eventTurnId, settledTurnId);
     const outcome = { type: event.type, turnId: eventTurnId };
+    if (settledTurnId) this.recordSettledTurn(agent, event, settledTurnId);
     if (isForegroundEvent) {
       return this.finalizeForegroundTurn(agent, outcome);
     }
@@ -8954,6 +8958,22 @@ export class AgentManager {
       this.emitState(agent, { outcome });
     }
     return false;
+  }
+
+  private recordSettledTurn(
+    agent: ActiveManagedAgent,
+    event: TurnTerminalEvent,
+    settledTurnId: string,
+  ): void {
+    // A compaction finishes no new work, so the turn before it stays the settled one. An
+    // unsaved history ends the turn in an error, which is news of its own.
+    const keepsSettledTurn =
+      event.type === "turn_completed" &&
+      !agent.historySaveError &&
+      this.wasTurnCompactionOnly(agent.id, settledTurnId);
+    if (!keepsSettledTurn || !agent.lastSettledTurnId) {
+      agent.lastSettledTurnId = settledTurnId;
+    }
   }
 
   private traceHandleStreamEventStart(
@@ -9590,6 +9610,8 @@ export class AgentManager {
       delivery?: TimelineDelivery;
     },
   ): Promise<void> {
+    // Buffered replies reach only this point, so an earlier note would miss them.
+    this.runs.noteTimelineItem(agentId, item);
     const event: AgentStreamEvent = {
       type: "timeline",
       item,

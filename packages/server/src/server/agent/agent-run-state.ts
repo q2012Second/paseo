@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import {
   getAgentStreamEventTurnId,
   type AgentStreamEvent,
+  type AgentTimelineItem,
   type TimelineDelivery,
 } from "./agent-sdk-types.js";
 
@@ -24,9 +25,13 @@ export interface SessionEvent {
   delivery?: TimelineDelivery;
 }
 
+/** What a run recorded besides its prompt. `compaction` means a completed compaction and nothing else. */
+type RunContent = "none" | "compaction" | "other";
+
 export interface PendingForegroundRun {
   token: string;
   kind: "foreground";
+  content: RunContent;
   notificationOnly: boolean;
   /** Source agent IDs when every prompt admitted to this run is an `agent-notification`; null otherwise. */
   notificationOnlySources: Set<string> | null;
@@ -44,6 +49,7 @@ export interface PendingForegroundRun {
 export interface AutonomousAgentRun {
   token: string;
   kind: "autonomous";
+  content: RunContent;
   turnId: string | null;
   started: true;
   settled: boolean;
@@ -64,6 +70,10 @@ const MAX_RETAINED_NOTIFICATION_AGENTS = 200;
 export class AgentRunState {
   private readonly runs = new Map<string, TrackedAgentRun>();
   private readonly notificationOnlyTurnSources = new Map<string, Map<string, Set<string>>>();
+  /** The last compaction-only turn of each agent. */
+  private readonly compactionOnlyTurnIds = new Map<string, string>();
+  /** Agents whose next autonomous run answers a command from another agent. */
+  private readonly agentCommandsAwaitingRun = new Set<string>();
 
   createPendingRun(
     agentId: string,
@@ -145,8 +155,30 @@ export class AgentRunState {
     return sources !== undefined && sources.size === 1 && sources.has(subscriberAgentId);
   }
 
+  /** Goes by the current run: a prompt is recorded before its run has a turn id. */
+  noteTimelineItem(agentId: string, item: AgentTimelineItem): void {
+    const run = this.runs.get(agentId);
+    if (!run || run.content === "other" || item.type === "user_message") return;
+    if (item.type !== "compaction") {
+      run.content = "other";
+    } else if (item.status === "completed") {
+      run.content = "compaction";
+    }
+  }
+
+  /** An out-of-band command is recorded before its run exists, so that run cannot see who sent it. */
+  noteOutOfBandAgentCommand(agentId: string): void {
+    this.agentCommandsAwaitingRun.add(agentId);
+  }
+
+  wasTurnCompactionOnly(agentId: string, turnId: string): boolean {
+    return this.compactionOnlyTurnIds.get(agentId) === turnId;
+  }
+
   discardAgentHistory(agentId: string): void {
     this.notificationOnlyTurnSources.delete(agentId);
+    this.compactionOnlyTurnIds.delete(agentId);
+    this.agentCommandsAwaitingRun.delete(agentId);
   }
 
   private rememberNotificationOnlyTurn(
@@ -235,6 +267,7 @@ export class AgentRunState {
       turnId,
       started: true,
     };
+    if (this.agentCommandsAwaitingRun.delete(agentId)) run.content = "other";
     this.runs.set(agentId, run);
     return run;
   }
@@ -270,6 +303,9 @@ export class AgentRunState {
         rememberedTurnId,
         run.notificationOnlySources ?? new Set(),
       );
+    }
+    if (run.content === "compaction" && rememberedTurnId) {
+      this.compactionOnlyTurnIds.set(agentId, rememberedTurnId);
     }
 
     this.clearRun(agentId, run);
@@ -472,6 +508,7 @@ function createPendingForegroundRun({
 
 function createTrackedRunState(): {
   token: string;
+  content: RunContent;
   settled: boolean;
   settledPromise: Promise<void>;
   resolveSettled: () => void;
@@ -482,6 +519,7 @@ function createTrackedRunState(): {
   });
   return {
     token: randomUUID(),
+    content: "none",
     settled: false,
     settledPromise,
     resolveSettled,

@@ -38,6 +38,7 @@ Kind: **generic** = useful to all Paseo users, a pull request candidate. **custo
 | `feat(app): keep dictation recordings until they are transcribed`            | generic | not opened yet; 1 branch, see below        | A dictation is saved while you speak. It stays until its text is in the draft or you delete it, at most 14 days.    | Upstream keeps dictation recordings on disk.             |
 | `feat(app): show live dictation text`                                        | generic | not opened yet; 1 branch, see below        | The dictation overlay shows the text while you speak.                                                               | Upstream shows live dictation text.                      |
 | `fix(app,server): name what a permission request acts on`                    | generic | not opened yet; 1 branch, see below        | A permission card shows the file, pattern or skill that the request is about, and the searched path.                | Upstream shows the target on the permission card.        |
+| `fix(server): do not report a compaction as a finished turn`                 | generic | not opened yet; no branch yet, see below   | An agent that waits on another agent gets no second finish notice when that agent only compacts its context.        | Upstream does not count a compaction as a finished turn. |
 
 - Stock Paseo since [#3585](https://github.com/getpaseo/paseo/pull/3585): a message sent at an open permission request denies that request.
   The custom fix keeps the request open instead. Upstream chose the stock behavior, so this fix waits for an opt-in setting.
@@ -96,6 +97,9 @@ Kind: **generic** = useful to all Paseo users, a pull request candidate. **custo
 - The permission card target: branch [`fix/permission-card-target`](https://github.com/q2012Second/paseo/tree/fix/permission-card-target) on upstream `main`, carried as one commit.
   Without it a request to read a file names no file. An OpenCode request that has a message also lists its resources now; that part is in the daemon.
   The store phone app gets only the daemon part.
+- The compaction turn: only on `local` so far. Daemon only. Our `idle-compact` plugin compacts idle agents, and each compaction woke the agent that waits on them.
+  A finish notice that background work holds back still goes out after a compaction. A failed or canceled `/compact` still notifies, as upstream.
+  An agent on another host is not covered: its notices do not use the turn id.
 
 ## Plugins we use
 

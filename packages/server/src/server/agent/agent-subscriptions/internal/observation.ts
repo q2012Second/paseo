@@ -4,7 +4,7 @@ import type { Logger } from "pino";
 import type { AgentManager } from "../../agent-manager.js";
 import type { AgentStorage } from "../../agent-storage.js";
 import { type AgentProjector, resolveAgentTitle, toAgentPayload } from "../../agent-projections.js";
-import { isTurnTerminalEvent } from "../../agent-sdk-types.js";
+import { type AgentStreamEvent, isTurnTerminalEvent } from "../../agent-sdk-types.js";
 import {
   createHostObservationResolver,
   observeAgent,
@@ -64,6 +64,13 @@ export function createSubscriptionObservation(input: {
             ? observeLocalAgent({ ...agent.snapshot, status: "running" })
             : agent;
         };
+        // A subscriber may still await the turn before a compaction, so that is the one to report.
+        const nameSettledTurn = (event: AgentStreamEvent): AgentStreamEvent => {
+          if (!isTurnTerminalEvent(event) || !event.turnId) return event;
+          if (!agentManager.wasTurnCompactionOnly(agentId, event.turnId)) return event;
+          const settledTurnId = agentManager.getAgent(agentId)?.lastSettledTurnId;
+          return settledTurnId ? { ...event, turnId: settledTurnId } : event;
+        };
         const unsubscribe = agentManager.subscribe(
           (event) => {
             if (event.type === "agent_state") {
@@ -75,7 +82,7 @@ export function createSubscriptionObservation(input: {
               const agent = observeLive();
               if (agent) handler({ kind: "waits_changed", agent });
             } else if (event.type === "agent_stream") {
-              const frame = streamEventFrame(event.event, observeLive);
+              const frame = streamEventFrame(nameSettledTurn(event.event), observeLive);
               if (frame) handler(frame);
             }
           },

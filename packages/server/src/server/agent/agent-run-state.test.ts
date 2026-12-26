@@ -1,6 +1,7 @@
 import { describe, expect, test } from "vitest";
 
 import { AgentRunState, ForegroundPromptStart } from "./agent-run-state.js";
+import type { AgentTimelineItem } from "./agent-sdk-types.js";
 
 function track(promise: Promise<void>): { readonly resolved: boolean } {
   const state = { resolved: false };
@@ -122,6 +123,80 @@ describe("notificationOnly tracking", () => {
 
     expect(runs.wasTurnTriggeredOnlyByNotificationFrom("t", "turn-multi", "s")).toBe(false);
     expect(runs.wasTurnTriggeredOnlyByNotificationFrom("t", "turn-multi", "x")).toBe(false);
+  });
+});
+
+describe("compactionOnly tracking", () => {
+  const prompt: AgentTimelineItem = { type: "user_message", text: "/compact" };
+  const loading: AgentTimelineItem = { type: "compaction", status: "loading" };
+  const completed: AgentTimelineItem = { type: "compaction", status: "completed" };
+  const reply: AgentTimelineItem = { type: "assistant_message", text: "Done" };
+  const toolCall: AgentTimelineItem = {
+    type: "tool_call",
+    callId: "call-1",
+    name: "Bash",
+    status: "completed",
+    error: null,
+    detail: { type: "shell", command: "ls" },
+  };
+
+  const cases: { name: string; items: AgentTimelineItem[]; compactionOnly: boolean }[] = [
+    { name: "a finished compaction", items: [prompt, loading, completed], compactionOnly: true },
+    { name: "an unfinished compaction", items: [prompt, loading], compactionOnly: false },
+    { name: "a prompt", items: [prompt], compactionOnly: false },
+    { name: "no item", items: [], compactionOnly: false },
+    { name: "a compaction, then a reply", items: [completed, reply], compactionOnly: false },
+    { name: "a reply, then a compaction", items: [reply, completed], compactionOnly: false },
+    { name: "a compaction, then a tool call", items: [completed, toolCall], compactionOnly: false },
+    { name: "a tool call, then a compaction", items: [toolCall, completed], compactionOnly: false },
+  ];
+
+  test.each(cases)("a run with $name", ({ items, compactionOnly }) => {
+    const runs = new AgentRunState();
+
+    // The prompt is recorded before the run has a turn id.
+    const foreground = runs.createPendingRun("agent");
+    for (const item of items) runs.noteTimelineItem("agent", item);
+    runs.settleForegroundStart(foreground, { status: "started", turnId: "foreground" });
+    runs.settleTerminalRun("agent", "foreground");
+    expect(runs.wasTurnCompactionOnly("agent", "foreground")).toBe(compactionOnly);
+
+    runs.trackAutonomousRun("agent", "autonomous");
+    for (const item of items) runs.noteTimelineItem("agent", item);
+    runs.settleTerminalRun("agent", "autonomous");
+    expect(runs.wasTurnCompactionOnly("agent", "autonomous")).toBe(compactionOnly);
+  });
+
+  function compactInAutonomousRun(runs: AgentRunState, turnId: string): boolean {
+    runs.trackAutonomousRun("agent", turnId);
+    runs.noteTimelineItem("agent", completed);
+    runs.settleTerminalRun("agent", turnId);
+    return runs.wasTurnCompactionOnly("agent", turnId);
+  }
+
+  test("an out-of-band command from an agent counts for the next autonomous run only", () => {
+    const runs = new AgentRunState();
+    runs.trackAutonomousRun("agent", "running");
+    runs.noteOutOfBandAgentCommand("agent");
+    expect(compactInAutonomousRun(runs, "running")).toBe(true);
+
+    expect(compactInAutonomousRun(runs, "commanded")).toBe(false);
+    expect(compactInAutonomousRun(runs, "later")).toBe(true);
+  });
+
+  test("forgets an out-of-band command with the agent's history", () => {
+    const runs = new AgentRunState();
+    runs.noteOutOfBandAgentCommand("agent");
+    runs.discardAgentHistory("agent");
+    expect(compactInAutonomousRun(runs, "turn-1")).toBe(true);
+  });
+
+  test("forgets the turn with the agent's history", () => {
+    const runs = new AgentRunState();
+    expect(compactInAutonomousRun(runs, "turn-1")).toBe(true);
+
+    runs.discardAgentHistory("agent");
+    expect(runs.wasTurnCompactionOnly("agent", "turn-1")).toBe(false);
   });
 });
 
