@@ -137,8 +137,10 @@ Kind: **generic** = useful to all Paseo users, a pull request candidate. **custo
   `run-blocks` uses it: a Run opens no tab. A stock app does not list background terminals, so it opens no tab either.
 - The usage source names: branch `feat/usage-source-hint` on upstream `main`, carried as one commit.
   The tooltip shows the account name as its Usage card names it, then each pinned value with its reset countdown. A click or tap still opens Usage.
+  Second commit: `fix(app): show the usage source hint on its values too`.
 - The refuse send: branch `feat/send-refuse-busy` on upstream `main`, carried as one commit.
   `activeTurnBehavior: "refuse"` or `paseo send --behavior refuse`. A refused message leaves no queue entry, title or receipt. Our `board-sync` plugin uses it.
+  Second commit: `fix(server): refuse an out-of-band command when a turn started late`.
 - The hidden strip widths: branch `fix/usage-strip-hidden-width` on upstream `main`, carried as one commit.
   On web and in the Mac app, a closed phone sidebar reports width 0. The strip took it for a real width, so values were cut off after opening.
 - The workspace order: branch `feat/project-workspace-order` on upstream `main`.
@@ -173,6 +175,8 @@ Run this. It lists the commits of the table above. A few rows have a second, sma
 git log --oneline v0.23.2..local
 ```
 
+A daily job keeps this page current: the base line, the command above, and the rows of patches and plugins that are gone. It lists new ones by name between `generated` marks, until someone describes them.
+
 ## Build
 
 The Mac app for Apple silicon, without an Apple Developer ID:
@@ -202,6 +206,6 @@ The Mac app for Apple silicon, without an Apple Developer ID:
 4. On a conflict, take the tag's `package-lock.json`. In code, keep what both sides mean, and make the same fix on the patch's branch. Intent unclear or checks fail → `git rebase --abort`: `local` stays as it was.
 5. Update the base line, the table and the check line. Fold the change into the `docs(fork)` commit: `git commit --fixup=<docs commit>`, then `git rebase -i --autosquash <tag>`.
 6. Build. Then run the tests next to each carried change (`npx vitest run <file> --bail=1`), not the full suite.
-7. Push `local` by hand with `--force-with-lease`: the rebase rewrote it.
+7. Do not push by hand. The daily job publishes `local`, with `--force-with-lease` after a rebase. It first checks that every published patch is still on the branch, and it scans for secrets.
 
 A patch branch stays on upstream `main`. Rebase it there only for its pull request.
