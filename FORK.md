@@ -4,9 +4,72 @@ An unofficial Mac build of [Paseo](https://github.com/getpaseo/paseo). It is not
 
 Upstream tag `v0.23.2` (`c5fe6c9d1b35`).
 
-This file is on branch `local`: the newest stable upstream tag plus the patches below. A beta tag is never the base.
+This file is on branch `local`: the newest stable upstream tag plus our patches. It lists the plugins that we use and the patches. A beta tag is never the base.
 
 Branch `main` is plain upstream. The license is upstream's (`LICENSE`).
+
+## Plugins
+
+All add-on plugins that run in our Paseo: our own ones first, then the ones by others. Use Paseo 0.22.2 or newer: on an older version some of them do not load or lack an icon.
+
+### Our own plugins
+
+Their code is not public yet.
+
+- A coordinator is an agent chat with the label `role=coordinator`. It hands tasks to worker chats and keeps a task board.
+- Our questions list is a tool that keeps each open question of a chat until you answer it.
+- The Needs column says what a plugin needs to be useful. Only a row that names this fork needs this fork. "Stock Paseo" = the main part works in plain Paseo.
+
+What waits on you:
+
+| Plugin                 | What it does for you                                                                                                                                                  | Needs                           |
+| ---------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------- |
+| `needs-you`            | Lists the chats that wait on you: open permission requests and open questions.                                                                                        | our questions list (not public) |
+| `chat-summary`         | Lists what a chat needs from you, in short rows. You pick or type the answers and send them from there.                                                               | our questions list (not public) |
+| `coordinator-notifier` | Sends a phone push when a coordinator needs you or is done, when a top-level chat finishes, and when a worker's question or permission request still waits after 8 s. | coordinator chats               |
+| `approval-block`       | Replaces Paseo's notice that a worker needs a permission. The new block shows if the request still waits and links to the worker.                                     | stock Paseo                     |
+
+Chats in the sidebar:
+
+| Plugin             | What it does for you                                                                                                       | Needs                                                                  |
+| ------------------ | -------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------- |
+| `coordinator-rows` | Shows each coordinator in a sidebar block, with its state and task counts.                                                 | coordinator chats; our board tool (not public)                         |
+| `chat-tags`        | Shows the tags of each chat in Paseo's chat list, and has a second list grouped by tag. Suggests a tag from the chat name. | stock Paseo; our settings file (not public) for suggestions by a model |
+| `archive-list`     | Lists the chats that are safe to archive, each with the reason. One tap archives a chat.                                   | our questions list (not public)                                        |
+| `archived-history` | Shows the earlier chats above a coordinator chat that took over from them, read-only.                                      | coordinator chats; our hand-over message (not public)                  |
+| `squad-lanes`      | Shows worker runs outside Paseo and the transcript of each run, view-only.                                                 | our worker run tool (not public)                                       |
+
+Actions and dictation:
+
+| Plugin           | What it does for you                                                                                                   | Needs                                                                                     |
+| ---------------- | ---------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
+| `run-blocks`     | Puts a Run button under each shell code block. A tap runs the command and shows its output under the block.            | stock Paseo                                                                               |
+| `quick-actions`  | Gives a project its own buttons: open a link, run a job or a command, or send a prompt to a chat.                      | our actions tool, and our job tool for jobs (not public); this fork for jobs and commands |
+| `hub-views`      | Adds a Jobs page for scheduled jobs: what failed and why, a calendar, and buttons to run, pause or mute a job.         | our job tool (not public); this fork for the reasons and the buttons                      |
+| `phone-recorder` | Adds a Record button to the phone app. The phone keeps the recording until its text is ready, also with no connection. | this fork on the Mac; the store phone app is enough                                       |
+
+In the background:
+
+| Plugin           | What it does for you                                                                                                                 | Needs                                                        |
+| ---------------- | ------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------ |
+| `account-meters` | Adds Claude usage to the Usage panel, and shows the account limits and context size under each chat.                                 | our settings file (not public)                               |
+| `idle-compact`   | Compacts a big idle Claude chat before its prompt cache runs out, so the next message costs less.                                    | stock Paseo; this fork to stop extra finish notices          |
+| `awake`          | Stops the Mac from going to sleep by itself while an agent, a background command or a job runs. A closed lid still puts it to sleep. | stock Paseo on a Mac; our job tool (not public) for the jobs |
+| `restart-wake`   | After a Paseo restart, wakes the coordinators that had work in progress, so they start their lost background work again.             | coordinator chats; our board tool (not public)               |
+| `board-sync`     | Updates the task board when a worker ends a turn. If Paseo did not tell the coordinator about that turn, the plugin does.            | coordinator chats; our board tool (not public)               |
+
+- On this fork, `coordinator-rows` also shows the coordinator's state in the project header and hides the coordinator's own workspace row.
+- `run-blocks` sends the agent the exit code and the last lines of the output. You can turn this off on each block. On this fork, it opens no terminal tab.
+- `approval-block` never answers a permission request.
+- `chat-tags` sends the chat name to a small Claude model when no word of a tag fits, with the project's tag names and their words. It sends no other text of the chat. You can turn the model off: then only the words tag a chat. Paseo can name a new chat after the first line of your first message, so the start of that line can go too.
+- `archive-list` archives nothing without a tap. The tap also archives the chat's workspace when nothing else is in it. If that workspace is a git worktree that Paseo made, Paseo can delete its folder, files that git ignores too. The card says so before the tap.
+- `needs-you` is based on [multiplehats/paseo-needs-you](https://github.com/multiplehats/paseo-needs-you). The sidebar row of `archive-list` comes from it too.
+
+### Plugins by others
+
+| Plugin                                                        | What it does for you                                                                    | By          |
+| ------------------------------------------------------------- | --------------------------------------------------------------------------------------- | ----------- |
+| [`better-paseo`](https://github.com/RoundRedDot/better-paseo) | Shows chats in a richer form, with link cards, and adds a Tasks board with every agent. | RoundRedDot |
 
 ## On top of the base
 
@@ -43,41 +106,42 @@ Kind: **generic** = useful to all Paseo users, a pull request candidate. **custo
 - Stock Paseo since [#3585](https://github.com/getpaseo/paseo/pull/3585): a message sent at an open permission request denies that request.
   The custom fix keeps the request open instead. Upstream chose the stock behavior, so this fix waits for an opt-in setting.
 - The plugin hooks: `addProjectHeaderItem`, `addWorkspaceRowFilter`, and `SidebarStatusIndicator` in the UI kit.
+- A branch name without a link is not on GitHub yet.
 - Pull request source, each branch on upstream `main`:
   - [`feat/project-header-items`](https://github.com/q2012Second/paseo/tree/feat/project-header-items)
   - [`feat/workspace-row-filter`](https://github.com/q2012Second/paseo/tree/feat/workspace-row-filter)
 - `local` carries a port of both branches to the base tag.
 - The push retry: branch [`fix/push-retry`](https://github.com/q2012Second/paseo/tree/fix/push-retry) on upstream `main`.
   It retries only when a resend cannot double the push, and only while the phone keeps the same login. After the limit, the daemon drops the push and logs one error line.
-- The caller facts: branch [`feat/plugin-caller-facts`](https://github.com/q2012Second/paseo/tree/feat/plugin-caller-facts) on upstream `main`.
+- The caller facts: branch `feat/plugin-caller-facts` on upstream `main`.
   A second commit on that branch adds `forwarded` and `funnel`: a request through `tailscale serve` arrives from
   loopback with the client's own `Host`, so `peer` and `host` alone cannot tell it from an app on this Mac.
   It also lifts Node's header-count cap on the daemon's HTTP server, so client padding cannot drop a proxy header.
-- The header setting: branch [`feat/top-bar-items`](https://github.com/q2012Second/paseo/tree/feat/top-bar-items) on upstream `main`.
+- The header setting: branch `feat/top-bar-items` on upstream `main`.
   Hidden git actions stay in the Command Center. Default: every control shows, as upstream.
   A touch screen with a narrow header moves these controls into the header's menu, hidden ones too.
-- The workspace banner: branch [`feat/workspace-banner`](https://github.com/q2012Second/paseo/tree/feat/workspace-banner) on upstream `main`.
+- The workspace banner: branch `feat/workspace-banner` on upstream `main`.
   `client.addWorkspaceBanner({ id, Component })`. Phones, narrow windows and focus mode show no banner.
-- The web link setting: branch [`feat/links-open-in-paseo`](https://github.com/q2012Second/paseo/tree/feat/links-open-in-paseo) on upstream `main`.
+- The web link setting: branch `feat/links-open-in-paseo` on upstream `main`.
   Settings → Chat & panes → Open location, desktop only. Values: default browser (default), Paseo for local and private addresses, Paseo. Command or Ctrl opens the other place.
-- The file card: branch [`feat/file-card-from-link`](https://github.com/q2012Second/paseo/tree/feat/file-card-from-link), on the web link branch.
+- The file card: branch `feat/file-card-from-link`, on the web link branch.
   Settings → Chat & panes → Open location → chat files gets a third value, Card. Default: Main panel, as upstream. Command or Ctrl flips Card and Main panel.
   Plugins open it with the placement `{ type: "card" }`. Bare png, jpg, jpeg, gif, webp, svg and pdf names become file links. A pdf card shows Download only.
-- The image gestures: branch [`fix/image-viewer-gestures`](https://github.com/q2012Second/paseo/tree/fix/image-viewer-gestures) on upstream `main`, carried as one commit.
+- The image gestures: branch `fix/image-viewer-gestures` on upstream `main`, carried as one commit.
   Double tap or double click zooms to 2.5x; again returns to fit. The swipe close is for the chat image viewer and an image file in the phone sheet, touch and pen only.
   The file card on the Mac gets the double click only.
-- The hover preview: branch [`feat/file-hover-preview`](https://github.com/q2012Second/paseo/tree/feat/file-hover-preview), on the file card branch, carried as one commit.
+- The hover preview: branch `feat/file-hover-preview`, on the file card branch, carried as one commit.
   The card opens after one second and reads the file only then, with a size cap. Esc, leaving, a click, a scroll and a chat switch close it. A click still opens the file.
   No setting. Touch screens and web links do not change.
-- The background terminals: branch [`feat/background-terminals`](https://github.com/q2012Second/paseo/tree/feat/background-terminals) on upstream `main`, carried as one commit.
+- The background terminals: branch `feat/background-terminals` on upstream `main`, carried as one commit.
   `run-blocks` uses it: a Run opens no tab. A stock app does not list background terminals, so it opens no tab either.
-- The usage source names: branch [`feat/usage-source-hint`](https://github.com/q2012Second/paseo/tree/feat/usage-source-hint) on upstream `main`, carried as one commit.
+- The usage source names: branch `feat/usage-source-hint` on upstream `main`, carried as one commit.
   The tooltip shows the account name as its Usage card names it, then each pinned value with its reset countdown. A click or tap still opens Usage.
-- The refuse send: branch [`feat/send-refuse-busy`](https://github.com/q2012Second/paseo/tree/feat/send-refuse-busy) on upstream `main`, carried as one commit.
+- The refuse send: branch `feat/send-refuse-busy` on upstream `main`, carried as one commit.
   `activeTurnBehavior: "refuse"` or `paseo send --behavior refuse`. A refused message leaves no queue entry, title or receipt. Our `board-sync` plugin uses it.
-- The hidden strip widths: branch [`fix/usage-strip-hidden-width`](https://github.com/q2012Second/paseo/tree/fix/usage-strip-hidden-width) on upstream `main`, carried as one commit.
+- The hidden strip widths: branch `fix/usage-strip-hidden-width` on upstream `main`, carried as one commit.
   On web and in the Mac app, a closed phone sidebar reports width 0. The strip took it for a real width, so values were cut off after opening.
-- The workspace order: branch [`feat/project-workspace-order`](https://github.com/q2012Second/paseo/tree/feat/project-workspace-order) on upstream `main`.
+- The workspace order: branch `feat/project-workspace-order` on upstream `main`.
   It shows in the Manual sort only, and each device still picks its own sort. The first drag carries the device's old order over.
   `paseo project order <project-id> [workspace-ids...]` lists or sets the order. An older host keeps the order on the device, as upstream.
 - The nested workspaces: only on `local` so far, on top of the workspace order patch. They show when the sidebar groups by project.
@@ -86,52 +150,24 @@ Kind: **generic** = useful to all Paseo users, a pull request candidate. **custo
 - The chats in the sidebar: only on `local` so far, on top of the nested workspaces. App only, so an older host works too. They show in every grouping and under Pinned.
   The workspace row stands for the oldest chat and leads back to it. The number at the arrow counts the rows below, and a mark there says that one of them waits for you.
   Finished chats past the first seven of a workspace go behind Show more. Detach and archive stay in the subagents track and the chat tab.
-- The saved audio limit: branch [`feat/dictation-audio-retention`](https://github.com/q2012Second/paseo/tree/feat/dictation-audio-retention) on upstream `main`, carried as one commit.
+- The saved audio limit: branch `feat/dictation-audio-retention` on upstream `main`, carried as one commit.
   It works on the folder in `DICTATION_DEBUG_AUDIO_DIR`. Without the new variable nothing is deleted, as upstream.
-- The dictation recordings: branch [`feat/dictation-safe-recording`](https://github.com/q2012Second/paseo/tree/feat/dictation-safe-recording) on upstream `main`.
+- The dictation recordings: branch `feat/dictation-safe-recording` on upstream `main`.
   Upstream keeps a dictation in memory while you are elsewhere or offline. This patch is the copy on disk behind it, in the Mac app and the web app:
   a reload, a crash or X no longer deletes a recording. A row above the message box plays, transcribes or deletes it.
   A phone build keeps them in memory only. The store phone app does not have this patch.
 - The live dictation text: its own commit on the dictation recordings branch. The daemon already sends the text; the app did not show it.
   The commit also has a small fix: in a low window, a long draft stays above the toolbar.
-- The permission card target: branch [`fix/permission-card-target`](https://github.com/q2012Second/paseo/tree/fix/permission-card-target) on upstream `main`, carried as one commit.
+- The permission card target: branch `fix/permission-card-target` on upstream `main`, carried as one commit.
   Without it a request to read a file names no file. An OpenCode request that has a message also lists its resources now; that part is in the daemon.
   The store phone app gets only the daemon part.
 - The compaction turn: only on `local` so far. Daemon only. Our `idle-compact` plugin compacts idle agents, and each compaction woke the agent that waits on them.
   A finish notice that background work holds back still goes out after a compaction. A failed or canceled `/compact` still notifies, as upstream.
   An agent on another host is not covered: its notices do not use the turn id.
 
-## Plugins we use
-
-Our own plugins. Their code is not public yet.
-
-- Each plugin needs Paseo 0.19.1 or newer.
-- A coordinator is an agent session with the label `role=coordinator`. It hands tasks to worker sessions and keeps a task board in `tasks/_board.json`.
-- Some plugins read our own tools or files. The Needs column names them.
-
-| Plugin                 | What it does                                                                          | Needs                                             |
-| ---------------------- | ------------------------------------------------------------------------------------- | ------------------------------------------------- |
-| `coordinator-notifier` | Phone push when a coordinator needs you or is done.                                   | coordinator sessions                              |
-| `coordinator-rows`     | Sidebar block with each coordinator and its task board counts.                        | coordinator sessions; our board tool (not public) |
-| `approval-block`       | Redraws the "needs permission" notice: live state and a link to the agent session.    | stock Paseo                                       |
-| `needs-you`            | Sidebar list of agent sessions that wait on you.                                      | our asks list tool (not public)                   |
-| `idle-compact`         | Sends `/compact` to a big idle Claude agent session before its prompt cache runs out. | stock Paseo                                       |
-| `run-blocks`           | A Run button under each shell code block. A tap runs it in a new terminal.            | stock Paseo                                       |
-| `squad-lanes`          | View-only sidebar block for worker runs outside Paseo, with each run's transcript.    | our worker run tool (not public)                  |
-
-- On this fork, `coordinator-rows` also puts the coordinator's state in its project header and hides the coordinator's own workspace row.
-- `approval-block` never answers a permission request.
-- `needs-you` is based on [multiplehats/paseo-needs-you](https://github.com/multiplehats/paseo-needs-you).
-- `run-blocks` tells the agent session how the command ended.
-
-Plugins by others that we use:
-
-- [`better-paseo`](https://github.com/RoundRedDot/better-paseo) by RoundRedDot: richer chat rendering, link cards and a Tasks board.
-- [`keep-awake`](https://github.com/hichamboushaba/paseo-plugins) by hichamboushaba (folder `keep-awake`): stops the Mac from sleeping while agents run.
-
 ## Check
 
-Run this. It lists one commit per table row:
+Run this. It lists the commits of the table above. A few rows have a second, small fix commit:
 
 ```
 git log --oneline v0.23.2..local
