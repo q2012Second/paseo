@@ -205,7 +205,7 @@ The Mac app for Apple silicon, without an Apple Developer ID:
 3. Work on a new branch, because the daily job publishes `local` as it is: `git switch -c local-<tag> local`, then `git rebase --onto <tag> <old base>`. `<old base>` is the tag in the base line. Commits that upstream already has drop out.
 4. On a conflict, take the tag's `package-lock.json`. In code, keep what both sides mean, and make the same fix on the patch's branch. Intent unclear or checks fail → `git rebase --abort`. `local` stays as it was.
 5. Update the base line, the table and the check line. Fold the change into the `docs(fork)` commit: `git commit --fixup=<docs commit>`, then `git rebase -i --autosquash <tag>`.
-6. Build. Then run the tests next to each carried change (`npx vitest run <file> --bail=1`), not the full suite. All pass → `git switch local`, then `git reset --hard local-<tag>`.
+6. Build. Then run the tests next to each carried change (`npx vitest run <file> --bail=1`), not the full suite. All pass, and `local` got no new commit in the meantime → `git switch -C local`: `local` is then the tested commit.
 7. Do not push by hand. The daily job publishes `local`, with `--force-with-lease` after a rebase. It first checks that every published patch is still on the branch, and it scans for secrets.
 
 A patch branch stays on upstream `main`. Rebase it there only for its pull request.
