@@ -70,8 +70,10 @@ import { useVoiceOptional } from "@/contexts/voice-context";
 import { useToast } from "@/contexts/toast-context";
 import { resolveVoiceUnavailableMessage } from "@/utils/server-info-capabilities";
 import { collectImageFiles, filesToImageAttachments } from "@/utils/image-attachments-from-files";
+import { getClientFilePath } from "@/attachments/client-file-path";
 import { isRasterImageFile } from "@/attachments/file-types";
 import type { ComposerAttachment } from "@/attachments/types";
+import { getDesktopHost } from "@/desktop/host";
 import type { ImageAttachment, MessagePayload, TextReplacement } from "@/composer/types";
 import { MessageInputAutoFocus } from "./auto-focus";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
@@ -532,13 +534,14 @@ function useComposerPaste(args: ComposerPasteArgs): (paste: PromptPaste) => stri
     onPasteImages,
   } = args;
   // Images are read asynchronously. A change to the composer's state or draft owner while they are
-  // read, or unmounting, starts a new generation and drops the pending result.
+  // read, or unmounting, starts a new generation and drops the pending result. A lost or restored
+  // host connection does not.
   const pasteGenerationRef = useRef(0);
   useEffect(
     () => () => {
       pasteGenerationRef.current += 1;
     },
-    [disabled, documentKey, isConnected, isDictating, isRealtimeVoiceForCurrentAgent, onAddImages],
+    [disabled, documentKey, isDictating, isRealtimeVoiceForCurrentAgent, onAddImages],
   );
 
   return useCallback(
@@ -551,16 +554,20 @@ function useComposerPaste(args: ComposerPasteArgs): (paste: PromptPaste) => stri
 
       const imageFiles = collectImageFiles(blobs);
       const otherFiles = blobs.filter((file) => !isRasterImageFile(file));
-      const canPasteFiles =
-        isConnected && !isSubmitLoading && onPasteFiles !== undefined && !getIsElectron();
-      const didPasteFiles = canPasteFiles && otherFiles.length > 0;
-      if (didPasteFiles) onPasteFiles(otherFiles);
+      const didPasteFiles = onPasteFiles !== undefined && otherFiles.length > 0;
+      // A drop is refused during a submit or upload; the file names still stay out of the input.
+      if (didPasteFiles && !isSubmitLoading) onPasteFiles(otherFiles);
 
       if (imageFiles.length === 0) {
         if (didPasteFiles) return null;
         return convertLinkedPasteToMarkdown(paste.html, paste.text) ?? paste.text;
       }
-      if (!isConnected || !onAddImages) return didPasteFiles ? null : paste.text;
+      if (!onAddImages) return didPasteFiles ? null : paste.text;
+      const bridge = getDesktopHost();
+      // The text of a copied file is its name. It attaches like a drop, also with the host away.
+      const isCopiedFile = imageFiles.some(({ file }) => getClientFilePath(file, bridge) !== null);
+      if (isCopiedFile && isSubmitLoading) return null;
+      if (!isCopiedFile && !isConnected) return didPasteFiles ? null : paste.text;
 
       const generation = pasteGenerationRef.current;
       void filesToImageAttachments(imageFiles)
@@ -574,7 +581,7 @@ function useComposerPaste(args: ComposerPasteArgs): (paste: PromptPaste) => stri
         });
       // Content copied with both text and an image keeps both. Other files handed to the
       // composer consume the paste, so their text stays out of the draft.
-      return didPasteFiles ? null : paste.text || null;
+      return didPasteFiles || isCopiedFile ? null : paste.text || null;
     },
     [
       disabled,

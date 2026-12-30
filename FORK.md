@@ -104,6 +104,7 @@ Kind: **generic** = useful to all Paseo users, a pull request candidate. **custo
 | `fix(app,server): name what a permission request acts on`                    | generic | not opened yet; 1 branch, see below        | A permission card shows the file, pattern or skill that the request is about, and the searched path.                | Upstream shows the target on the permission card.        |
 | `fix(server): do not report a compaction as a finished turn`                 | generic | not opened yet; no branch yet, see below   | An agent that waits on another agent gets no second finish notice when that agent only compacts its context.        | Upstream does not count a compaction as a finished turn. |
 | `feat(plugins): let a plugin keep an agent when its tab closes`              | generic | not opened yet; no branch yet, see below   | A plugin can say which chats stay alive when you close their tab. Without a rule, the close archives the chat.      | Upstream ships a rule for tab close, or an equal one.    |
+| `fix(app): attach copied files pasted in the desktop app`                    | generic | not opened yet; no branch yet, see below   | A file copied in Finder and pasted into the message box is attached. Before, its name went in as text.              | Upstream attaches pasted files in the desktop app.       |
 
 - Stock Paseo since [#3585](https://github.com/getpaseo/paseo/pull/3585): a message sent at an open permission request denies that request.
   The custom fix keeps the request open instead. Upstream chose the stock behavior, so this fix waits for an opt-in setting.
@@ -172,6 +173,9 @@ Kind: **generic** = useful to all Paseo users, a pull request candidate. **custo
   The tab of a kept chat stays closed until you open the chat again or the app reloads. A press on the workspace row or on the chat opens it. Archive on the chat still archives it.
   A close of several tabs counts a kept chat as a tab, not as an archived agent. The store phone app does not have this patch.
   The app must know the chat and must have loaded the plugin. A close before that, right after the app starts or while the host is offline, archives as usual.
+- The pasted files: only on `local` so far. App only. Upstream attaches pasted files in the web app and leaves the desktop app out.
+  Limits and errors are those of a drop. Text, a screenshot and document text with a picture paste as before.
+  A drop or a paste while the host is offline now shows the error text. Before, a drop showed the name of a missing translation.
 
 ## Check
 
