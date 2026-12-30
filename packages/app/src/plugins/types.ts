@@ -25,6 +25,7 @@ import type {
   PluginWorkspaceRowBadgeItemContribution as SDKPluginWorkspaceRowBadgeItemContribution,
   PluginProjectHeaderItemContribution as SDKPluginProjectHeaderItemContribution,
   PluginWorkspaceRowFilterContribution,
+  PluginAgentTabCloseRuleContribution,
   PluginScreenContribution as SDKPluginScreenContribution,
   PluginSettingsScreenContribution as SDKPluginSettingsScreenContribution,
   PluginChatFooterItemContribution,
@@ -115,6 +116,7 @@ export interface EvaluatedPlugin {
   workspaceRowBadgeItems: PluginWorkspaceRowBadgeItemContribution[];
   projectHeaderItems: PluginProjectHeaderItemContribution[];
   workspaceRowFilters: PluginWorkspaceRowFilterContribution[];
+  agentTabCloseRules: PluginAgentTabCloseRuleContribution[];
   filePanels: PluginFilePanelContribution[];
   composerItems: PluginComposerItemContribution[];
   composerPillItems: PluginComposerPillItemContribution[];
@@ -166,6 +168,7 @@ export type {
   PluginWorkspaceRowBadgeItemContribution,
   PluginProjectHeaderItemContribution,
   PluginWorkspaceRowFilterContribution,
+  PluginAgentTabCloseRuleContribution,
   PluginScreenContribution,
   PluginSettingsScreenContribution,
   PluginThemeContribution,

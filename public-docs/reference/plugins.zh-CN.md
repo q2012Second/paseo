@@ -2384,6 +2384,25 @@ client.addWorkspaceRowFilter({
 
 早于此 API 的应用没有 `addWorkspaceRowFilter`；调用前请先检查它是否存在。
 
+### Agent 标签页关闭规则 {#agent-tab-close-rules}
+
+关闭顶层 Agent 的标签页会归档该 Agent。插件可以用 `addAgentTabCloseRule({ id, keepAgent })` 保留它。`keepAgent` 接收 `{ agent }`，其中 `agent` 是 `PluginAgentSnapshot`，返回 `true` 即只关闭标签页。该 Agent 会继续运行，用户也不会看到针对它的归档确认。
+
+标签页会保持关闭，直到用户再次打开该 Agent 或重新加载应用。点按工作区行或该聊天会再次打开该 Agent。“重新打开已关闭的标签页”也能让它恢复。批量关闭和关闭窗格遵循同一规则。
+
+只有当关闭会归档该 Agent 时，Paseo 才会调用 `keepAgent`，并且只针对插件所在主机上的 Agent。用户直接归档 Agent 时不会调用它。应用必须已获知该 Agent，并且已加载该插件。在此之前关闭标签页（应用刚启动时，或主机离线时），仍会照常归档。
+
+`keepAgent` 在标签页关闭过程中运行，所以请保持它是纯函数且足够快。它必须直接返回布尔值，而不是 Promise。抛出异常的规则不会保留任何 Agent，Paseo 会为每条规则记录一条警告。多条规则会合并：只要其中任何一条保留某个 Agent，该 Agent 就会被保留。
+
+```tsx
+client.addAgentTabCloseRule?.({
+  id: "coordinators",
+  keepAgent: ({ agent }) => agent.labels.role === "coordinator",
+});
+```
+
+早于此 API 的应用没有 `addAgentTabCloseRule`；调用前请先检查它是否存在，如示例中的 `?.` 所示。
+
 ## 宿主 UI {#host-ui}
 
 在客户端代码中从 `@getpaseo/plugin/client/ui` 导入由 Paseo 提供的 UI。下面的示例会打开一个受控的弹窗、渲染一个宿主图标，并用 toast 确认操作：

@@ -3,8 +3,12 @@ import { useStore } from "zustand";
 import type { ToastApi } from "@/components/toast-host";
 import { useToast } from "@/contexts/toast-api-context";
 import { queryClient } from "@/data/query-client";
+import { isAgentKeptOnTabClose } from "@/plugins/agent-tab-close-rules/model";
+import { createPluginAgentSnapshot } from "@/plugins/client-state/snapshots";
+import { pluginRegistry } from "@/plugins/registry";
 import { getHostRuntimeStore } from "@/runtime/host-runtime";
 import { confirmDialog } from "@/utils/confirm-dialog";
+import { normalizeWorkspaceOpaqueId } from "@/utils/workspace-identity";
 import { showAgentArchivedToast } from "./internal/agent-archived-toast";
 import { createWorkspaceTabClose, type BulkCloseScope } from "./internal/command";
 
@@ -63,6 +67,16 @@ const workspaceTabClose = createWorkspaceTabClose({
     getHostRuntimeStore().setAgentArchiveDesiredBatch(items, options),
   isAgentArchiving: (serverId, agentId) =>
     getHostRuntimeStore().isAgentArchiving(serverId, agentId),
+  keepsAgentOnTabClose: (agent) => {
+    const workspaceId = normalizeWorkspaceOpaqueId(agent.workspaceId);
+    return (
+      workspaceId !== null &&
+      isAgentKeptOnTabClose(
+        pluginRegistry.getSnapshot(),
+        createPluginAgentSnapshot(agent, workspaceId),
+      )
+    );
+  },
   showAgentArchivedToast: (input) =>
     appToast ? showAgentArchivedToast(appToast, input) : () => {},
   pendingTerminals: pendingTerminalsRegistry,

@@ -36,9 +36,27 @@ export function useOpenChatRowKey(selection: WorkspaceRef | null): string | null
   return hasOwnRow && serverId && agentId ? chatRowKey(serverId, agentId) : null;
 }
 
+/** The main chat when its tab closed and the chat was kept: no reconcile opens that tab again. */
+function findHiddenMainAgentId(
+  hiddenAgentIds: ReadonlySet<string> | undefined,
+  workspace: WorkspaceRef,
+  chats: WorkspaceChats | null,
+): string | null {
+  if (!hiddenAgentIds) return null;
+  if (chats) return hiddenAgentIds.has(chats.mainAgentId) ? chats.mainAgentId : null;
+  const session = useSessionStore.getState().sessions[workspace.serverId];
+  for (const agentId of hiddenAgentIds) {
+    const agent = session?.agents.get(agentId) ?? session?.agentDetails.get(agentId);
+    if (!agent || agent.archivedAt || agent.background) continue;
+    if (agent.workspaceId === workspace.workspaceId) return agentId;
+  }
+  return null;
+}
+
 /**
  * Opens a workspace from its row. The row stands for the main chat, so it leads back there from a
- * chat that has a row of its own; with the tabs hidden nothing else does.
+ * chat that has a row of its own; with the tabs hidden nothing else does. It also brings back a
+ * main chat whose tab closed.
  */
 export function openSidebarWorkspace(input: {
   serverId: string;
@@ -47,11 +65,17 @@ export function openSidebarWorkspace(input: {
   openWorkspace: WorkspaceSwitchCommand["openWorkspace"];
 }): void {
   const { serverId, workspaceId, chats, openWorkspace } = input;
-  const focusedAgentId = readFocusedAgentId(
-    useWorkspaceLayoutStore.getState(),
-    serverId,
-    workspaceId,
+  const layoutState = useWorkspaceLayoutStore.getState();
+  const hiddenMainAgentId = findHiddenMainAgentId(
+    layoutState.hiddenAgentIdsByWorkspace[`${serverId}:${workspaceId}`],
+    { serverId, workspaceId },
+    chats,
   );
+  if (hiddenMainAgentId) {
+    navigateToAgent({ serverId, agentId: hiddenMainAgentId, asTab: true });
+    return;
+  }
+  const focusedAgentId = readFocusedAgentId(layoutState, serverId, workspaceId);
   if (chats?.nested.some((chat) => chat.agentId === focusedAgentId)) {
     navigateToAgent({ serverId, agentId: chats.mainAgentId, asTab: true });
     return;

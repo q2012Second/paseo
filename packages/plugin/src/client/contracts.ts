@@ -243,6 +243,23 @@ export interface PluginWorkspaceRowFilterContribution {
   hide: (input: PluginWorkspaceRowFilterInput) => boolean;
 }
 
+export interface PluginAgentTabCloseRuleInput {
+  readonly agent: PluginAgentSnapshot;
+}
+
+/**
+ * Keeps agents of the plugin's host when their tab closes. Closing the tab of a top-level agent
+ * archives the agent; a rule can close only the tab and let the agent keep running.
+ */
+export interface PluginAgentTabCloseRuleContribution {
+  id: string;
+  /**
+   * Pure and fast: it runs while the tab closes, and only when the close would archive the agent.
+   * true closes only the tab.
+   */
+  keepAgent: (input: PluginAgentTabCloseRuleInput) => boolean;
+}
+
 /**
  * A Lucide icon name, inline SVG markup, or a component. Components receive the surface's size
  * and color; buttons widen the props with their host and target context.
@@ -420,6 +437,7 @@ export interface PluginClientContext extends PluginCommandCapabilities, PluginCl
     contribution: PluginProjectHeaderItemContribution<PluginText>,
   ): PluginCleanup;
   addWorkspaceRowFilter(contribution: PluginWorkspaceRowFilterContribution): PluginCleanup;
+  addAgentTabCloseRule(contribution: PluginAgentTabCloseRuleContribution): PluginCleanup;
   /**
    * Registers a workspace-scoped panel.
    *

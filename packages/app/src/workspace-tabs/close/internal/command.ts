@@ -33,7 +33,7 @@ import {
   useWorkspaceLayoutStore,
   type CloseWorkspaceTabTarget,
 } from "@/stores/workspace-layout-store";
-import { resolveCloseAgentTabPolicy } from "@/subagents/policies";
+import { resolveCloseAgentTabPolicy, type CloseAgentTabPolicy } from "@/subagents/policies";
 import type { ConfirmDialogInput } from "@/utils/confirm-dialog";
 import { toErrorMessage } from "@/utils/error-messages";
 import { parseWorkspaceTabPersistenceKey, type WorkspaceTabTarget } from "@/workspace-tabs/model";
@@ -65,6 +65,8 @@ export interface WorkspaceTabClosePorts {
     options?: { immediate?: boolean },
   ) => void;
   isAgentArchiving: (serverId: string, agentId: string) => boolean;
+  /** Asked only about an agent that closing its tab would archive. true closes only the tab. */
+  keepsAgentOnTabClose: (agent: Agent) => boolean;
   showAgentArchivedToast?: (input: {
     count: number;
     onUndo: () => void;
@@ -106,15 +108,20 @@ function getAgent(serverId: string, agentId: string): Agent | null {
   return session?.agents?.get(agentId) ?? session?.agentDetails?.get(agentId) ?? null;
 }
 
-function getAgentClosePolicy(serverId: string, agentId: string) {
+function getAgentClosePolicy(
+  serverId: string,
+  agentId: string,
+  keepsAgentOnTabClose: WorkspaceTabClosePorts["keepsAgentOnTabClose"],
+): { agent: Agent | null; policy: CloseAgentTabPolicy | { kind: "keep-agent" } } {
   const agent = getAgent(serverId, agentId);
   const parentAgent = agent?.parentAgentId
     ? (getAgent(serverId, agent.parentAgentId) ?? undefined)
     : undefined;
-  return {
-    agent,
-    policy: resolveCloseAgentTabPolicy(agent, parentAgent),
-  };
+  const policy = resolveCloseAgentTabPolicy(agent, parentAgent);
+  if (agent && policy.kind === "archive-on-close" && keepsAgentOnTabClose(agent)) {
+    return { agent, policy: { kind: "keep-agent" } };
+  }
+  return { agent, policy };
 }
 
 function isMissingAgentRecordError(error: unknown, message: string): boolean {
@@ -195,6 +202,7 @@ function removeTabsBatch(
   workspaceKey: string,
   serverId: string,
   targets: ReadonlyArray<{ tabId: string; target: WorkspaceTabTarget }>,
+  keptAgentIds?: ReadonlySet<string>,
 ): Set<string> {
   const existingById = new Map(getLayoutTabs(workspaceKey).map((tab) => [tab.tabId, tab.target]));
   const sheets = useWorkspaceLayoutStore.getState().sheetsByWorkspace[workspaceKey] ?? [];
@@ -223,7 +231,8 @@ function removeTabsBatch(
     layoutTargets.push({
       tabId,
       unpinAgent: target.kind === "agent",
-      hideAgent: false,
+      // A live top-level agent gets its tab back at the next reconcile unless it is hidden.
+      hideAgent: target.kind === "agent" && keptAgentIds?.has(target.agentId),
     });
   }
 
@@ -248,8 +257,9 @@ function removeTab(
   serverId: string,
   tabId: string,
   target: WorkspaceTabTarget,
+  keptAgentIds?: ReadonlySet<string>,
 ): boolean {
-  return removeTabsBatch(workspaceKey, serverId, [{ tabId, target }]).has(tabId);
+  return removeTabsBatch(workspaceKey, serverId, [{ tabId, target }], keptAgentIds).has(tabId);
 }
 
 export function createWorkspaceTabClose(ports: WorkspaceTabClosePorts) {
@@ -575,7 +585,11 @@ export function createWorkspaceTabClose(ports: WorkspaceTabClosePorts) {
     agentId: string;
   }): Promise<boolean> {
     const { workspaceKey, serverId, tabId, agentId } = input;
-    const { agent, policy: closePolicy } = getAgentClosePolicy(serverId, agentId);
+    const { agent, policy: closePolicy } = getAgentClosePolicy(
+      serverId,
+      agentId,
+      ports.keepsAgentOnTabClose,
+    );
 
     if (agent?.status === "running" && closePolicy.kind === "archive-on-close") {
       const confirmed = await ports.confirm({
@@ -592,7 +606,13 @@ export function createWorkspaceTabClose(ports: WorkspaceTabClosePorts) {
 
     const { tabState, ...position } = captureTabSnapshot(workspaceKey, tabId);
     const agentSnapshot = getAgent(serverId, agentId) ?? undefined;
-    removeTab(workspaceKey, serverId, tabId, { kind: "agent", agentId });
+    removeTab(
+      workspaceKey,
+      serverId,
+      tabId,
+      { kind: "agent", agentId },
+      closePolicy.kind === "keep-agent" ? new Set([agentId]) : undefined,
+    );
 
     const entryId = `closed-${++nextEntryId}`;
     if (closePolicy.kind === "archive-on-close") {
@@ -697,22 +717,33 @@ export function createWorkspaceTabClose(ports: WorkspaceTabClosePorts) {
       return false;
     }
     const { serverId } = identity;
-    const classifyTabs = (tabs: WorkspaceTabDescriptor[]) =>
-      classifyBulkClosableTabs(
+    // Plugins answer once per agent, so the close does what the prompt said.
+    const keptByPlugin = new Map<string, boolean>();
+    const keepsAgentOnTabClose = (agent: Agent): boolean => {
+      const isKept = keptByPlugin.get(agent.id) ?? ports.keepsAgentOnTabClose(agent);
+      keptByPlugin.set(agent.id, isKept);
+      return isKept;
+    };
+    const classifyTabs = (tabs: WorkspaceTabDescriptor[]) => {
+      const keptAgentIds = new Set<string>();
+      const groups = classifyBulkClosableTabs(
         tabs,
-        (agentId) =>
-          getAgentClosePolicy(serverId, agentId).policy.kind === "layout-only"
-            ? "layout-only"
-            : "archive",
+        (agentId) => {
+          const { policy } = getAgentClosePolicy(serverId, agentId, keepsAgentOnTabClose);
+          if (policy.kind === "keep-agent") keptAgentIds.add(agentId);
+          return policy.kind === "archive-on-close" ? "archive" : "layout-only";
+        },
         (terminalId) => ports.pendingTerminals?.has(workspaceKey, terminalId) ?? false,
       );
+      return { groups, keptAgentIds };
+    };
     const tabsToConfirm = pickTabs(workspaceKey, tabIds);
     if (tabsToConfirm.length === 0) {
       return true;
     }
     const { titleKey, logLabel } = BULK_CLOSE_PROMPTS[prompt];
 
-    const promptGroups = classifyTabs(tabsToConfirm);
+    const { groups: promptGroups } = classifyTabs(tabsToConfirm);
     const modifiedCount = tabsToConfirm.filter(
       (tab) =>
         isDraftModified(serverId, tab.target) ||
@@ -739,7 +770,7 @@ export function createWorkspaceTabClose(ports: WorkspaceTabClosePorts) {
     if (tabsToClose.length === 0) {
       return true;
     }
-    const groups = classifyTabs(tabsToClose);
+    const { groups, keptAgentIds } = classifyTabs(tabsToClose);
 
     const batchId = `batch-${++nextEntryId}`;
     const archivedAgentIds = new Set(groups.archiveAgentTabs.map((item) => item.agentId));
@@ -826,7 +857,7 @@ export function createWorkspaceTabClose(ports: WorkspaceTabClosePorts) {
       client: ports.getClient(serverId),
       groups,
       closeLayoutTabs: (targets) => {
-        removeTabsBatch(workspaceKey, serverId, targets);
+        removeTabsBatch(workspaceKey, serverId, targets, keptAgentIds);
       },
       cancelPendingTerminals: (terminalIds) => {
         for (const terminalId of terminalIds) {

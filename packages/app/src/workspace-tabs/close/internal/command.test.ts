@@ -7,6 +7,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useBrowserStore } from "@/desktop/browser/store";
 import { setPanelInstanceAttributes } from "@/panels/panel-instance-attributes";
 import {
+  isAgentKeptOnTabClose,
+  type AgentTabCloseRulePlugin,
+} from "@/plugins/agent-tab-close-rules/model";
+import { createPluginAgentSnapshot } from "@/plugins/client-state/snapshots";
+import {
   IDLE_ARCHIVE_DISPATCH_DELAY_MS,
   createAgentArchiveReconciler,
   type AgentArchiveDirectoryPort,
@@ -21,6 +26,10 @@ import {
 } from "@/stores/workspace-layout-store";
 import { seedSessionHosts } from "@/test/seed-session";
 import type { ConfirmDialogInput } from "@/utils/confirm-dialog";
+import {
+  buildWorkspaceTabSnapshot,
+  deriveWorkspaceAgentVisibility,
+} from "@/workspace-tabs/agent-visibility";
 import type { WorkspaceTabTarget } from "@/workspace-tabs/model";
 import { workspaceRef } from "@/workspace/ref";
 import { createWorkspaceTabClose } from "./command";
@@ -120,6 +129,7 @@ function createFakeDialog() {
 let activeReplica: AgentDirectoryReplica | null = null;
 
 function setup(setupOptions?: {
+  plugins?: readonly AgentTabCloseRulePlugin[];
   pendingTerminals?: {
     has(workspaceKey: string, terminalId: string): boolean;
     cancel(workspaceKey: string, terminalId: string): void;
@@ -171,6 +181,11 @@ function setup(setupOptions?: {
       reconciler.setDesired(serverId, agentId, desired, options),
     setAgentArchiveDesiredBatch: (items, options) => reconciler.setDesiredBatch(items, options),
     isAgentArchiving: (serverId, agentId) => reconciler.isArchiving(serverId, agentId),
+    keepsAgentOnTabClose: (agent) =>
+      isAgentKeptOnTabClose(
+        setupOptions?.plugins ?? [],
+        createPluginAgentSnapshot(agent, WORKSPACE_ID),
+      ),
     showAgentArchivedToast: ({ count, onUndo, onDismiss }) => {
       const record = { count, dismissed: false, onUndo, onDismiss };
       toasts.push(record);
@@ -811,6 +826,245 @@ function mainTabIds(): string[] {
   const layout = useWorkspaceLayoutStore.getState().layoutByWorkspace[WORKSPACE_KEY];
   return [...(collectAllPanes(layout.root)[0]?.tabIds ?? [])];
 }
+
+describe("closing the tab of an agent a plugin keeps", () => {
+  function rulePlugin(
+    keepAgent: AgentTabCloseRulePlugin["agentTabCloseRules"][number]["keepAgent"],
+    serverId = SERVER_ID,
+  ): AgentTabCloseRulePlugin {
+    return { id: "board", serverId, agentTabCloseRules: [{ id: "coordinators", keepAgent }] };
+  }
+
+  const keepsCoordinator = () => rulePlugin(({ agent }) => agent.id === "coordinator");
+
+  function hiddenAgentIds(): string[] {
+    return [...(useWorkspaceLayoutStore.getState().hiddenAgentIdsByWorkspace[WORKSPACE_KEY] ?? [])];
+  }
+
+  function archivedAt(agentId: string): Date | null | undefined {
+    return useSessionStore.getState().sessions[SERVER_ID]?.agents.get(agentId)?.archivedAt;
+  }
+
+  /** What the workspace screen does when the host's agents or the layout change. */
+  function reconcile(): void {
+    const agentVisibility = deriveWorkspaceAgentVisibility({
+      session: useSessionStore.getState().sessions[SERVER_ID],
+      workspaceId: WORKSPACE_ID,
+    });
+    useWorkspaceLayoutStore.getState().reconcileTabs(
+      WORKSPACE_KEY,
+      buildWorkspaceTabSnapshot({
+        agentVisibility,
+        agentsHydrated: true,
+        terminalsHydrated: true,
+        knownTerminalIds: [],
+        standaloneTerminalIds: [],
+        hasActivePendingTerminalCreate: false,
+        hasActivePendingDraftCreate: false,
+      }),
+    );
+  }
+
+  it.each(["idle", "running"] as const)(
+    "closes only the tab of a kept %s agent, without a prompt or a toast",
+    async (status) => {
+      vi.useFakeTimers();
+      try {
+        const { closeTab, dialog, daemon, toasts } = setup({ plugins: [keepsCoordinator()] });
+        seedAgent("coordinator", { status });
+        const tabId = open({ kind: "agent", agentId: "coordinator" });
+
+        await expect(closeTab(WORKSPACE_KEY, tabId)).resolves.toBe(true);
+        await vi.advanceTimersByTimeAsync(IDLE_ARCHIVE_DISPATCH_DELAY_MS);
+
+        expect(openTabIds()).not.toContain(tabId);
+        expect(dialog.prompts).toEqual([]);
+        expect(toasts).toEqual([]);
+        expect(daemon.requests).toEqual([]);
+        expect(archivedAt("coordinator")).toBeNull();
+        expect(hiddenAgentIds()).toEqual(["coordinator"]);
+      } finally {
+        vi.useRealTimers();
+      }
+    },
+  );
+
+  it("keeps an agent that the app knows only by its details", async () => {
+    const { closeTab, toasts } = setup({ plugins: [keepsCoordinator()] });
+    seedAgent("coordinator");
+    const store = useSessionStore.getState();
+    store.setAgentDetails(SERVER_ID, store.sessions[SERVER_ID].agents);
+    store.setAgents(SERVER_ID, new Map());
+    const tabId = open({ kind: "agent", agentId: "coordinator" });
+
+    await expect(closeTab(WORKSPACE_KEY, tabId)).resolves.toBe(true);
+
+    expect(openTabIds()).not.toContain(tabId);
+    expect(toasts).toEqual([]);
+    expect(hiddenAgentIds()).toEqual(["coordinator"]);
+  });
+
+  it("does not bring the tab back by itself, and shows it when the user opens the agent", async () => {
+    const { closeTab } = setup({ plugins: [keepsCoordinator()] });
+    const stayTab = open({ kind: "file", path: "src/stay.ts" });
+    seedAgent("coordinator");
+    seedAgent("other");
+    const tabId = open({ kind: "agent", agentId: "coordinator" });
+
+    await expect(closeTab(WORKSPACE_KEY, tabId)).resolves.toBe(true);
+    reconcile();
+
+    // The other agent's tab shows that this reconcile opens the tabs of live agents.
+    const otherTab = mainTabIds().find((id) => id !== stayTab);
+    expect(mainTabIds()).toEqual([stayTab, otherTab]);
+    expect(otherTab).toContain("other");
+
+    const reopened = open({ kind: "agent", agentId: "coordinator" });
+    reconcile();
+
+    expect(mainTabIds()).toContain(reopened);
+    expect(hiddenAgentIds()).toEqual([]);
+  });
+
+  it("brings the tab back through Reopen closed tab without an unarchive request", async () => {
+    const { closeTab, closedTabs, reopenClosedTab, daemon } = setup({
+      plugins: [keepsCoordinator()],
+    });
+    const stayTab = open({ kind: "file", path: "src/stay.ts" });
+    seedAgent("coordinator");
+    const tabId = open({ kind: "agent", agentId: "coordinator" });
+
+    await expect(closeTab(WORKSPACE_KEY, tabId)).resolves.toBe(true);
+    expect(closedTabs.getState()[WORKSPACE_KEY]).toMatchObject([{ closeKind: "layout-only" }]);
+    expect(reopenClosedTab(WORKSPACE_KEY)).toBe(true);
+    reconcile();
+
+    expect(mainTabIds()).toEqual([stayTab, tabId]);
+    expect(hiddenAgentIds()).toEqual([]);
+    expect(daemon.requests).toEqual([]);
+  });
+
+  it.each([
+    ["no plugin has a rule", () => []],
+    ["the rule says false", () => [rulePlugin(() => false)]],
+    ["the rule belongs to another host's plugin", () => [rulePlugin(() => true, "server-other")]],
+  ])("archives the agent when %s", async (_case, plugins) => {
+    const { closeTab, daemon, toasts } = setup({ plugins: plugins() });
+    seedAgent("coordinator");
+    const tabId = open({ kind: "agent", agentId: "coordinator" });
+
+    await expect(closeTab(WORKSPACE_KEY, tabId)).resolves.toBe(true);
+
+    expect(toasts).toHaveLength(1);
+    expect(hiddenAgentIds()).toEqual([]);
+    await vi.waitFor(() => expect(daemon.requests).toEqual([["archiveAgent", "coordinator"]]));
+  });
+
+  it("archives the agent and warns once when the rule throws", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    try {
+      const { closeTab, daemon } = setup({
+        plugins: [
+          rulePlugin(() => {
+            throw new Error("boom");
+          }),
+        ],
+      });
+      seedAgent("a1");
+      seedAgent("a2");
+      const tabIds = ["a1", "a2"].map((agentId) => open({ kind: "agent", agentId }));
+
+      for (const tabId of tabIds) {
+        await expect(closeTab(WORKSPACE_KEY, tabId)).resolves.toBe(true);
+      }
+
+      await vi.waitFor(() =>
+        expect(daemon.requests).toEqual([
+          ["archiveAgent", "a1"],
+          ["archiveAgent", "a2"],
+        ]),
+      );
+      expect(warn).toHaveBeenCalledTimes(1);
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it.each(["tabs", "pane"] as const)(
+    "closing %s together counts a kept agent as a tab and archives only the other",
+    async (scope) => {
+      const { closeTabs, closePane, dialog, daemon, toasts } = setup({
+        plugins: [keepsCoordinator()],
+      });
+      open({ kind: "file", path: "src/stays.ts" });
+      const paneId = useWorkspaceLayoutStore
+        .getState()
+        .splitPaneEmpty(WORKSPACE_KEY, { targetPaneId: "main", position: "right" });
+      if (!paneId) throw new Error("Pane did not split");
+      seedAgent("coordinator", { status: "running" });
+      seedAgent("other");
+      const tabIds = ["coordinator", "other"].map((agentId) => open({ kind: "agent", agentId }));
+      dialog.answer(true);
+
+      await expect(
+        scope === "pane"
+          ? closePane(WORKSPACE_KEY, paneId)
+          : closeTabs(WORKSPACE_KEY, tabIds, "others"),
+      ).resolves.toBe(true);
+
+      expect(dialog.prompts.map(({ message }) => message)).toEqual([
+        "This will archive 1 agent and close 1 tab.",
+      ]);
+      expect(daemon.requests).toEqual([["closeItems", { agentIds: ["other"], terminalIds: [] }]]);
+      expect(toasts.map(({ count }) => count)).toEqual([1]);
+      expect(archivedAt("coordinator")).toBeNull();
+      expect(hiddenAgentIds()).toEqual(["coordinator"]);
+      for (const tabId of tabIds) expect(openTabIds()).not.toContain(tabId);
+    },
+  );
+
+  it("does what the bulk prompt said when the rule's answer changes while it is open", async () => {
+    let keeps = true;
+    const { closeTabs, dialog, daemon } = setup({
+      plugins: [rulePlugin(({ agent }) => agent.id === "coordinator" && keeps)],
+    });
+    open({ kind: "file", path: "src/stays.ts" });
+    seedAgent("coordinator");
+    seedAgent("other");
+    const tabIds = ["coordinator", "other"].map((agentId) => open({ kind: "agent", agentId }));
+    const answer = Promise.withResolvers<boolean>();
+    dialog.answer(answer.promise);
+
+    const close = closeTabs(WORKSPACE_KEY, tabIds, "others");
+    await vi.waitFor(() => expect(dialog.prompts).toHaveLength(1));
+    keeps = false;
+    answer.resolve(true);
+    await expect(close).resolves.toBe(true);
+
+    expect(daemon.requests).toEqual([["closeItems", { agentIds: ["other"], terminalIds: [] }]]);
+    expect(hiddenAgentIds()).toEqual(["coordinator"]);
+  });
+
+  it("does not ask the rule about a tab whose close archives nothing", async () => {
+    const keepAgent = vi.fn(() => true);
+    const { closeTab, closeTabs, dialog, daemon } = setup({ plugins: [rulePlugin(keepAgent)] });
+    open({ kind: "file", path: "src/stays.ts" });
+    seedAgent("parent");
+    seedAgent("child", { parentAgentId: "parent" });
+    seedAgent("archived", { archivedAt: new Date("2026-10-01T00:00:00.000Z") });
+    const targets = ["child", "archived"].map((agentId) => ({ kind: "agent" as const, agentId }));
+
+    for (const target of targets) {
+      await expect(closeTab(WORKSPACE_KEY, open(target))).resolves.toBe(true);
+    }
+    dialog.answer(true);
+    await expect(closeTabs(WORKSPACE_KEY, targets.map(open), "others")).resolves.toBe(true);
+
+    expect(keepAgent).not.toHaveBeenCalled();
+    expect(hiddenAgentIds()).toEqual([]);
+    expect(daemon.requests).toEqual([]);
+  });
+});
 
 describe("closed-tab recovery and archive undo toast", () => {
   it("records closed agent and utility tabs, skips terminals/drafts/new_tab/browser, and isolates stacks per workspace", async () => {

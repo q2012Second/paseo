@@ -40,6 +40,11 @@ When an author-facing import changes, update the public reference, migration gui
 - Keep row-only imports out of `components/sidebar/status-glyph.tsx`. The plugin evaluation tests run in the node environment.
 - Filter workspace rows once, in the sidebar model provider. Consumers read the filtered lists and never filter again.
 
+## Agent tab close rules
+
+- Keep `resolveCloseAgentTabPolicy` free of plugins. The tab labels that a client reports to the daemon use it too. The close command asks the rules after it, and only when the policy is to archive.
+- Ask once per agent for a bulk or pane close, before its prompt. The prompt counts a kept agent as a tab, so an answer that changes while it is open must not archive the agent.
+
 ## Built-in plugins
 
 A built-in can import only host modules and Node built-ins. It ships outside the desktop app archive, where no npm dependency resolves. The dist build test cannot catch this, because it resolves through the repository's `node_modules`.

@@ -2906,6 +2906,35 @@ client.addWorkspaceRowFilter({
 
 Apps older than this API have no `addWorkspaceRowFilter`; check for it before calling.
 
+### Agent tab close rules
+
+Closing the tab of a top-level agent archives the agent. `addAgentTabCloseRule({ id, keepAgent })`
+lets a plugin keep it. `keepAgent` receives `{ agent }`, a `PluginAgentSnapshot`, and returns `true` to
+close only the tab. The agent keeps running, and the user gets no archive prompt for it.
+
+The tab stays closed until the user opens the agent again or reloads the app. A press on the workspace
+row or on the chat opens the agent again. Reopen closed tab brings it back too. A bulk close and a pane
+close follow the same rule.
+
+Paseo asks `keepAgent` only when the close would archive the agent, and only about agents on the
+plugin's host. It does not ask when the user archives the agent directly. The app must know the agent
+and must have loaded the plugin. A close before that, right after the app starts or while the host is
+offline, archives as usual.
+
+`keepAgent` runs while the tab closes, so keep it pure and fast. It must return the boolean itself, not
+a promise. A rule that throws keeps nothing, and Paseo logs one warning per rule. Several rules combine:
+an agent is kept when any of them keeps it.
+
+```tsx
+client.addAgentTabCloseRule?.({
+  id: "coordinators",
+  keepAgent: ({ agent }) => agent.labels.role === "coordinator",
+});
+```
+
+Apps older than this API have no `addAgentTabCloseRule`; check for it before calling, as the example
+does with `?.`.
+
 ## Host UI
 
 Import Paseo-owned UI from `@getpaseo/plugin/client/ui` in client code. This example

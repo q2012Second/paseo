@@ -119,6 +119,7 @@ describe("evaluatePluginClientBundle", () => {
           plugin.addWorkspaceRowBadgeItem({ id: "status", title: "Status", icon: "Blocks", Component }),
           plugin.addProjectHeaderItem({ id: "header", title: "Header", Component }),
           plugin.addWorkspaceRowFilter({ id: "hidden", hide() { return false; } }),
+          plugin.addAgentTabCloseRule({ id: "kept", keepAgent() { return false; } }),
           plugin.addComposerPillItem({ id: "pill-item", title: "Pill", Component }),
           plugin.addWorkspacePanel({ id: "panel", title: "Panel", icon: "Blocks", context: "workspace", Component }),
           plugin.addCommandCenterItem({ id: "command", title: "Command", icon: "Blocks", context: "global", onSelect() {} }),
@@ -161,6 +162,7 @@ describe("evaluatePluginClientBundle", () => {
         plugin.workspaceRowBadgeItems,
         plugin.projectHeaderItems,
         plugin.workspaceRowFilters,
+        plugin.agentTabCloseRules,
         plugin.composerPillItems,
         plugin.workspacePanels,
         plugin.commandCenterItems,
@@ -191,6 +193,7 @@ describe("evaluatePluginClientBundle", () => {
         plugin.workspaceRowBadgeItems,
         plugin.projectHeaderItems,
         plugin.workspaceRowFilters,
+        plugin.agentTabCloseRules,
         plugin.composerPillItems,
         plugin.workspacePanels,
         plugin.commandCenterItems,
@@ -512,6 +515,32 @@ describe("evaluatePluginClientBundle", () => {
         bundle(`plugin.addWorkspaceRowFilter({ id: "one", hide: "yes" });`),
       ),
     ).toThrow("Workspace row filter one has no hide function");
+  });
+
+  it("collects agent tab close rules, frees an id on removal, and rejects malformed ones", () => {
+    const plugin = evaluatePluginClientBundle(
+      "example",
+      bundle(`
+        const remove = plugin.addAgentTabCloseRule({ id: "coordinators", keepAgent() { return false; } });
+        remove();
+        plugin.addAgentTabCloseRule({ id: "coordinators", keepAgent() { return true; } });
+      `),
+    );
+    expect(plugin.agentTabCloseRules.map(({ id }) => id)).toEqual(["coordinators"]);
+    expect(plugin.agentTabCloseRules[0]?.keepAgent({} as never)).toBe(true);
+
+    expect(() =>
+      evaluatePluginClientBundle(
+        "example",
+        bundle(`
+          plugin.addAgentTabCloseRule({ id: "one", keepAgent() { return false; } });
+          plugin.addAgentTabCloseRule({ id: "one", keepAgent() { return false; } });
+        `),
+      ),
+    ).toThrow("Duplicate agent tab close rule: one");
+    expect(() =>
+      evaluatePluginClientBundle("example", bundle(`plugin.addAgentTabCloseRule({ id: "one" });`)),
+    ).toThrow("Agent tab close rule one has no keepAgent function");
   });
 
   it("collects composer pill items, releases ids on removal, and rejects invalid or duplicate ones", () => {

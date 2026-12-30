@@ -61,6 +61,7 @@ In the background:
 - On this fork, `coordinator-rows` also shows the coordinator's state in the project header and hides the coordinator's own workspace row.
 - `run-blocks` sends the agent the exit code and the last lines of the output. You can turn this off on each block. On this fork, it opens no terminal tab.
 - `approval-block` never answers a permission request.
+- `board-sync` also keeps one coordinator chat per project. A closed tab keeps that chat on this fork; stock Paseo archives it. The plugin archives a coordinator chat that a newer one replaced, after 10 quiet minutes. It tells you when the coordinator chat of a board was archived, and restores nothing.
 - `chat-tags` sends the chat name to a small Claude model when no word of a tag fits, with the project's tag names and their words. It sends no other text of the chat. You can turn the model off: then only the words tag a chat. Paseo can name a new chat after the first line of your first message, so the start of that line can go too.
 - `archive-list` archives nothing without a tap. The tap also archives the chat's workspace when nothing else is in it. If that workspace is a git worktree that Paseo made, Paseo can delete its folder, files that git ignores too. The card says so before the tap.
 - `needs-you` is based on [multiplehats/paseo-needs-you](https://github.com/multiplehats/paseo-needs-you). The sidebar row of `archive-list` comes from it too.
@@ -102,6 +103,7 @@ Kind: **generic** = useful to all Paseo users, a pull request candidate. **custo
 | `feat(app): show live dictation text`                                        | generic | not opened yet; 1 branch, see below        | The dictation overlay shows the text while you speak.                                                               | Upstream shows live dictation text.                      |
 | `fix(app,server): name what a permission request acts on`                    | generic | not opened yet; 1 branch, see below        | A permission card shows the file, pattern or skill that the request is about, and the searched path.                | Upstream shows the target on the permission card.        |
 | `fix(server): do not report a compaction as a finished turn`                 | generic | not opened yet; no branch yet, see below   | An agent that waits on another agent gets no second finish notice when that agent only compacts its context.        | Upstream does not count a compaction as a finished turn. |
+| `feat(plugins): let a plugin keep an agent when its tab closes`              | generic | not opened yet; no branch yet, see below   | A plugin can say which chats stay alive when you close their tab. Without a rule, the close archives the chat.      | Upstream ships a rule for tab close, or an equal one.    |
 
 - Stock Paseo since [#3585](https://github.com/getpaseo/paseo/pull/3585): a message sent at an open permission request denies that request.
   The custom fix keeps the request open instead. Upstream chose the stock behavior, so this fix waits for an opt-in setting.
@@ -166,6 +168,10 @@ Kind: **generic** = useful to all Paseo users, a pull request candidate. **custo
 - The compaction turn: only on `local` so far. Daemon only. Our `idle-compact` plugin compacts idle agents, and each compaction woke the agent that waits on them.
   A finish notice that background work holds back still goes out after a compaction. A failed or canceled `/compact` still notifies, as upstream.
   An agent on another host is not covered: its notices do not use the turn id.
+- The tab close rule: only on `local` so far. App only. `client.addAgentTabCloseRule({ id, keepAgent })`. Our `board-sync` plugin uses it for coordinator chats.
+  The tab of a kept chat stays closed until you open the chat again or the app reloads. A press on the workspace row or on the chat opens it. Archive on the chat still archives it.
+  A close of several tabs counts a kept chat as a tab, not as an archived agent. The store phone app does not have this patch.
+  The app must know the chat and must have loaded the plugin. A close before that, right after the app starts or while the host is offline, archives as usual.
 
 ## Check
 

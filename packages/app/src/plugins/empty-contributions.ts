@@ -11,6 +11,7 @@ export function emptyPluginContributions(): Omit<EvaluatedPlugin, "id" | "cleanu
     workspaceRowBadgeItems: [],
     projectHeaderItems: [],
     workspaceRowFilters: [],
+    agentTabCloseRules: [],
     filePanels: [],
     composerItems: [],
     composerPillItems: [],

@@ -3,7 +3,8 @@
  */
 import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
 import { act, renderHook } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { WorkspaceSwitchCommand } from "@/mobile-panels/switch-cover";
 import { navigateToWorkspace } from "@/stores/navigation-active-workspace-store";
 import { useSessionStore, type Agent, type WorkspaceDescriptor } from "@/stores/session-store";
 import {
@@ -93,10 +94,32 @@ function focusedTarget(): WorkspaceTabTarget | undefined {
   return collectAllTabs(layout.root).find((tab) => tab.tabId === focusedTabId)?.target;
 }
 
-function pressWorkspaceRow(): void {
+function pressWorkspaceRow(
+  openWorkspace: WorkspaceSwitchCommand["openWorkspace"] = navigateToWorkspace,
+): void {
   const session = useSessionStore.getState().sessions[serverId];
   const chats = session.workspaceChats.get(workspaceId) ?? null;
-  openSidebarWorkspace({ serverId, workspaceId, chats, openWorkspace: navigateToWorkspace });
+  openSidebarWorkspace({ serverId, workspaceId, chats, openWorkspace });
+}
+
+function setAgents(...agents: Agent[]): void {
+  useSessionStore
+    .getState()
+    .setAgents(serverId, new Map(agents.map((item) => [item.id, item] as const)));
+}
+
+/** What the close command does with the tab of an agent that a plugin keeps. */
+function closeKeptMainChat(): void {
+  focus(mainChat);
+  const layout = useWorkspaceLayoutStore.getState();
+  const tabs = collectAllTabs(layout.layoutByWorkspace[workspaceKey].root);
+  const tab = tabs.find(({ target }) => target.kind === "agent" && target.agentId === "main");
+  if (!tab) throw new Error("The main chat has no tab");
+  layout.closeTabs(workspaceKey, [{ tabId: tab.tabId, unpinAgent: true, hideAgent: true }]);
+}
+
+function hiddenAgentIds(): string[] {
+  return [...(useWorkspaceLayoutStore.getState().hiddenAgentIdsByWorkspace[workspaceKey] ?? [])];
 }
 
 beforeEach(async () => {
@@ -139,6 +162,39 @@ describe("a press on a workspace row", () => {
     parkFocus();
     pressWorkspaceRow();
     expect(focusedTarget()).toEqual(target);
+  });
+
+  it("brings back the only chat after its tab closed and the chat was kept", () => {
+    setAgents(agent("main", null));
+    closeKeptMainChat();
+    expect(hiddenAgentIds()).toEqual(["main"]);
+
+    pressWorkspaceRow();
+    expect(focusedTarget()).toEqual(mainChat);
+    expect(hiddenAgentIds()).toEqual([]);
+  });
+
+  it("brings back a kept main chat from a terminal while a nested chat is present", () => {
+    closeKeptMainChat();
+    focus(terminal);
+
+    pressWorkspaceRow();
+    expect(focusedTarget()).toEqual(mainChat);
+    expect(hiddenAgentIds()).toEqual([]);
+  });
+
+  it.each([
+    { name: "archived", agents: [{ ...agent("main", null), archivedAt: new Date() }] },
+    { name: "a background agent", agents: [{ ...agent("main", null), background: true }] },
+    { name: "in another workspace", agents: [{ ...agent("main", null), workspaceId: "other" }] },
+    { name: "unknown", agents: [] },
+  ])("only opens the workspace when the hidden chat is $name", ({ agents }) => {
+    closeKeptMainChat();
+    setAgents(...agents);
+    const openWorkspace = vi.fn<WorkspaceSwitchCommand["openWorkspace"]>();
+
+    pressWorkspaceRow(openWorkspace);
+    expect(openWorkspace.mock.calls).toEqual([[{ serverId, workspaceId }]]);
   });
 });
 

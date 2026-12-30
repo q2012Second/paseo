@@ -968,6 +968,28 @@ describe("focusing and closing", () => {
     expect(tabIds(layout)).not.toContain(tabId);
   });
 
+  it("closes only the tab of an agent an installed plugin's rule keeps", async () => {
+    install(
+      `${REVIEW_PANELS}
+      plugin.addAgentTabCloseRule({
+        id: "titled-keep",
+        keepAgent({ agent }) { return agent.title === "Keep"; },
+      });`,
+    );
+    seedAgent("kept", "Keep", WORKSPACE_ID);
+    seedAgent("without-workspace", "Keep");
+    seedAgent("other", "Other", WORKSPACE_ID);
+    const layout = handle();
+    const openAgent = (agentId: string) =>
+      layout.open({ panelId: "paseo/agent", params: { agentId } }).tabId;
+    const closed = ["kept", "without-workspace", "other"].map(openAgent);
+
+    for (const tabId of closed) layout.close(tabId);
+
+    await vi.waitFor(() => expect(daemon.archived).toEqual(["without-workspace", "other"]));
+    for (const tabId of closed) expect(tabIds(layout)).not.toContain(tabId);
+  });
+
   it("closes a pane with its tabs once the user agrees, as the pane's close does", async () => {
     const dialog = answerDialogs();
     dialog.answer = true;

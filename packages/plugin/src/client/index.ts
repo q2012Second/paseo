@@ -31,6 +31,8 @@ export type {
   PluginProjectHeaderItemContribution,
   PluginWorkspaceRowFilterInput,
   PluginWorkspaceRowFilterContribution,
+  PluginAgentTabCloseRuleInput,
+  PluginAgentTabCloseRuleContribution,
   PluginIcon,
   PluginProviderIconProps,
   PluginPanelLocation,

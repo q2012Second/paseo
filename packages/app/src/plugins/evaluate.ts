@@ -45,6 +45,7 @@ import type {
   PluginWorkspaceRowBadgeItemContribution,
   PluginProjectHeaderItemContribution,
   PluginWorkspaceRowFilterContribution,
+  PluginAgentTabCloseRuleContribution,
   PluginComposerPillItemContribution,
 } from "./types";
 import type { ComponentType } from "react";
@@ -234,6 +235,7 @@ export function runPluginClientBundle(
   const workspaceRowItemIds = new Set<string>();
   const projectHeaderItemIds = new Set<string>();
   const workspaceRowFilterIds = new Set<string>();
+  const agentTabCloseRuleIds = new Set<string>();
   const filePanelIds = new Set<string>();
   const composerItemIds = new Set<string>();
   const composerPillItemIds = new Set<string>();
@@ -582,6 +584,20 @@ export function runPluginClientBundle(
         collector.workspaceRowFilters,
         { id: filterId, hide: contribution.hide },
         () => workspaceRowFilterIds.delete(filterId),
+      );
+    },
+    addAgentTabCloseRule(contribution: PluginAgentTabCloseRuleContribution) {
+      const ruleId = requireId(contribution.id, "agent tab close rule id");
+      if (agentTabCloseRuleIds.has(ruleId))
+        throw new Error(`Duplicate agent tab close rule: ${ruleId}`);
+      if (typeof contribution.keepAgent !== "function") {
+        throw new Error(`Agent tab close rule ${ruleId} has no keepAgent function`);
+      }
+      agentTabCloseRuleIds.add(ruleId);
+      return register(
+        collector.agentTabCloseRules,
+        { id: ruleId, keepAgent: contribution.keepAgent },
+        () => agentTabCloseRuleIds.delete(ruleId),
       );
     },
     // COMPAT(pluginSidebarAliases): added in v0.11.0, remove after 2027-03-29
@@ -1135,6 +1151,7 @@ export function runPluginClientBundle(
     workspaceRowBadgeItems: collector.workspaceRowBadgeItems,
     projectHeaderItems: collector.projectHeaderItems,
     workspaceRowFilters: collector.workspaceRowFilters,
+    agentTabCloseRules: collector.agentTabCloseRules,
     filePanels: collector.filePanels,
     composerItems: collector.composerItems,
     composerPillItems: collector.composerPillItems,
