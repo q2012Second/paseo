@@ -14,6 +14,8 @@ export interface PluginFile {
   readonly size: number;
   readonly modifiedAt: string;
   readonly mimeType: string;
+  /** The largest file the host writes, in bytes; undefined when the host does not report it. */
+  readonly maxWriteBytes?: number;
   /** Reads the file as UTF-8. A byte order mark is dropped here and written back by `writeText`. */
   readText(): Promise<string>;
   readBytes(): Promise<Uint8Array>;

@@ -23,7 +23,7 @@ import path from "node:path";
 import { spawn, type ChildProcess } from "node:child_process";
 import { Buffer } from "node:buffer";
 import { createHash, randomBytes } from "node:crypto";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 
 import { generateLocalPairingOffer } from "../pairing-offer.js";
@@ -1566,6 +1566,62 @@ async function waitForCapturedLog(
     } finally {
       await daemon.close();
       await stopRelay();
+    }
+  }, 90000);
+
+  test("saves an 8 MiB workspace file over the E2EE relay byte-for-byte with supportsDrain=false", async () => {
+    await startRelay({ useLocalRelay: true });
+    const daemon = await createTestPaseoDaemon({
+      relayEnabled: true,
+      relayEndpoint: `127.0.0.1:${relayPort}`,
+      relayUseTls: false,
+      relayPublicUseTls: false,
+    });
+    const workspaceDir = await mkdtemp(path.join(os.tmpdir(), "paseo-relay-save-"));
+    let client: HostClient | null = null;
+    try {
+      const offerUrl = await getPairingOfferUrl({
+        paseoHome: daemon.paseoHome,
+        relayEnabled: true,
+        relayEndpoint: daemon.config.relayEndpoint,
+      });
+      const { serverId, daemonPublicKeyB64 } = decodeOfferFromFragmentUrl(offerUrl);
+      client = new HostClient({
+        clientId: "relay-large-save",
+        webSocketFactory: Object.assign((url: string) => new WebSocket(url), {
+          supportsDrain: false,
+        }),
+        url: buildRelayWebSocketUrl({
+          endpoint: `127.0.0.1:${relayPort}`,
+          useTls: false,
+          serverId,
+          role: "client",
+        }),
+        e2ee: { enabled: true, daemonPublicKeyB64 },
+        reconnect: { enabled: false },
+      });
+      await client.connect();
+      const filePath = path.join(workspaceDir, "large.bin");
+      await writeFile(filePath, "before");
+      const current = await client.readFile(workspaceDir, "large.bin");
+      const bytes = randomBytes(8 * 1024 * 1024);
+
+      const saved = await client.writeFile({
+        cwd: workspaceDir,
+        path: "large.bin",
+        content: bytes.toString("base64"),
+        contentEncoding: "base64",
+        expectedModifiedAt: current.modifiedAt,
+        expectedRevision: current.revision,
+      });
+
+      expect(saved).toMatchObject({ status: "written", size: bytes.byteLength });
+      expect(sha256(await readFile(filePath))).toBe(sha256(bytes));
+    } finally {
+      await client?.close();
+      await daemon.close();
+      await stopRelay();
+      await rm(workspaceDir, { recursive: true, force: true });
     }
   }, 90000);
 

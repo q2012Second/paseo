@@ -3745,6 +3745,7 @@ Paseo 在知道文件存在及其大小后就会挂载你的面板，不会先�
 | -------------------------------- | ----------------------------------------------------------------------------- |
 | `path`、`name`、`extension`      | 主机上的绝对路径、basename，以及不带点的小写扩展名（没有时为 `""`）。         |
 | `size`、`modifiedAt`、`mimeType` | 以字节计的大小、修改时间戳，以及主机报告的 MIME 类型。                        |
+| `maxWriteBytes`                  | 主机可写入的最大文件大小，以字节计。主机未报告时为 `undefined`。              |
 | `readText()`                     | 以 UTF-8 读取文件。字节顺序标记（BOM）会被去掉，并由 `writeText` 写回。       |
 | `readBytes()`                    | 读取文件的字节。                                                              |
 | `url()`                          | 当前字节的本地 `blob:`（Web）或 `file:`（原生）URL，供 `DocumentFrame` 使用。 |
@@ -3754,7 +3755,7 @@ Paseo 在知道文件存在及其大小后就会挂载你的面板，不会先�
 
 `PluginFileEvent` 是 `{ type: "changed" }` 或 `{ type: "deleted" }`。请根据 `type` 分支处理；以后的版本可能会增加字段。文件被删除时，你的面板保持挂载。`watch` 会在一次读取确认文件已不存在后报告 `{ type: "deleted" }`，因此某个程序删除文件后又写回时，只会报告 `{ type: "changed" }`。被删除的文件重新出现时，会报告 `{ type: "changed" }`。
 
-如果文件在该句柄上次读取或写入后在磁盘上发生了变化，写入会以 `PluginFileConflictError` reject。传入 `{ force: true }` 可以强制写入。文件已不存在时，无论是否传入 `force`，写入都会以 `PluginFileDeletedError` reject。句柄自己的写入不会通知它的监听器。`url()` 返回的 URL 由 Paseo 管理：在更新版本的 URL 解析完成或标签页关闭之前，它一直有效。不要用 `file.path` 拼接 daemon URL；daemon 在远程时，本地 URL 同样可用。
+如果文件在该句柄上次读取或写入后在磁盘上发生了变化，写入会以 `PluginFileConflictError` reject。传入 `{ force: true }` 可以强制写入。文件已不存在时，无论是否传入 `force`，写入都会以 `PluginFileDeletedError` reject。新内容或磁盘上的文件超过主机的上限时，写入也会 reject，文件保持原样。请比较 `size` 和 `maxWriteBytes`，以便在用户编辑之前就把文件显示为只读。`maxWriteBytes` 需要高于 0.23.2 的 Paseo 应用和主机；更早的主机最多写入 1 MiB 的文件。句柄自己的写入不会通知它的监听器。`url()` 返回的 URL 由 Paseo 管理：在更新版本的 URL 解析完成或标签页关闭之前，它一直有效。不要用 `file.path` 拼接 daemon URL；daemon 在远程时，本地 URL 同样可用。
 
 ### 读取文件 {#read-the-file}
 

@@ -22,6 +22,18 @@ describe("workspace file editing messages", () => {
     ).toBeUndefined();
   });
 
+  test("carries the write limit, and parses a server info without it", () => {
+    const parse = (features: Record<string, unknown>) =>
+      ServerInfoStatusPayloadSchema.parse({
+        status: "server_info",
+        serverId: "server-1",
+        features,
+      }).features;
+
+    expect(parse({ maxEditableFileBytes: 8_388_608 })?.maxEditableFileBytes).toBe(8_388_608);
+    expect(parse({ fileByteWrites: true })).toEqual({ fileByteWrites: true });
+  });
+
   test("parses subscribe, unsubscribe, and version update messages", () => {
     expect(
       FileSubscribeRequestSchema.parse({

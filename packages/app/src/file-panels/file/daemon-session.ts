@@ -26,6 +26,8 @@ export interface DaemonFileFeatures {
   workspaceFileEditing: boolean;
   // COMPAT(fileByteWrites): added in v0.13.0, remove gate after 2027-04-20.
   fileByteWrites: boolean;
+  // COMPAT(maxEditableFileBytes): added in v0.24.0, remove gate after 2027-06-30.
+  maxEditableFileBytes?: number;
 }
 
 export interface DaemonFileSessionOptions {
@@ -192,6 +194,7 @@ export function createDaemonFileSession(
   const persistedByBytes = new WeakMap<Uint8Array, AttachmentMetadata>();
 
   return {
+    maxWriteBytes: features.maxEditableFileBytes,
     async observe(target, onObservation) {
       if (!features.workspaceFileEditing) {
         // COMPAT(workspaceFileEditing): the host cannot observe files; its read is the stat.

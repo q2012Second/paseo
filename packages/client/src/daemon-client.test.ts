@@ -7116,6 +7116,107 @@ describe("checkout operations that wait on Git, hooks, or a credential prompt", 
   });
 });
 
+test.each([true, false])(
+  "holds a save back until the one before is answered only without drain support (supportsDrain=%s)",
+  async (supportsDrain) => {
+    const mock = createMockTransport();
+    const client = new DaemonClient({
+      url: "ws://test",
+      clientId: "clsk_unit_test",
+      logger: createMockLogger(),
+      reconnect: { enabled: false },
+      transportFactory: () => ({ ...mock.transport, supportsDrain }),
+    });
+    clients.push(client);
+    const connectPromise = client.connect();
+    mock.triggerOpen();
+    await connectPromise;
+    const save = (path: string) =>
+      client.writeFile({ cwd: "/tmp/project", path, content: path, expectedModifiedAt: "then" });
+    const sentPaths = () => mock.sent.map((frame) => parseSentFrame(frame).path);
+    const failFirst = () => {
+      const { requestId } = parseSentFrame(mock.sent[0]);
+      mock.triggerMessage(
+        JSON.stringify({
+          type: "session",
+          message: {
+            type: "rpc_error",
+            payload: { requestId, requestType: "fs.file.write.request", error: "Disk is full" },
+          },
+        }),
+      );
+    };
+
+    const first = save("a.xlsx");
+    const firstFails = expect(first).rejects.toThrow("Disk is full");
+    void save("b.xlsx").catch(() => undefined);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(sentPaths()).toEqual(supportsDrain ? ["a.xlsx", "b.xlsx"] : ["a.xlsx"]);
+
+    failFirst();
+    await firstFails;
+    await vi.waitFor(() => expect(sentPaths()).toEqual(["a.xlsx", "b.xlsx"]));
+  },
+);
+
+test("holds back the second of two saves made before the first connection", async () => {
+  const mock = createMockTransport();
+  const client = new DaemonClient({
+    url: "ws://test",
+    clientId: "clsk_unit_test",
+    logger: createMockLogger(),
+    reconnect: { enabled: false },
+    transportFactory: () => ({ ...mock.transport, supportsDrain: false }),
+  });
+  clients.push(client);
+  const save = (path: string) =>
+    client
+      .writeFile({ cwd: "/tmp/project", path, content: path, expectedModifiedAt: "then" })
+      .catch(() => undefined);
+
+  // The state is "connecting" before the transport exists.
+  client.subscribeConnectionStatus(({ status }) => {
+    if (status !== "connecting") return;
+    void save("a.xlsx");
+    void save("b.xlsx");
+  });
+  const connectPromise = client.connect();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  mock.triggerOpen({ preserveSent: true });
+  await connectPromise;
+  mock.sent.shift(); // hello
+  await new Promise((resolve) => setTimeout(resolve, 0));
+
+  expect(mock.sent.map((frame) => parseSentFrame(frame).path)).toEqual(["a.xlsx"]);
+});
+
+test("a save that waits behind another fails with the connection and is not sent on the next one", async () => {
+  const transports = [createMockTransport(), createMockTransport()];
+  let used = 0;
+  const client = new DaemonClient({
+    url: "ws://test",
+    clientId: "clsk_unit_test",
+    logger: createMockLogger(),
+    reconnect: { enabled: false },
+    transportFactory: () => ({ ...transports[used++].transport, supportsDrain: false }),
+  });
+  clients.push(client);
+  const connectPromise = client.connect();
+  transports[0].triggerOpen();
+  await connectPromise;
+  const save = (path: string) =>
+    client.writeFile({ cwd: "/tmp/project", path, content: path, expectedModifiedAt: "then" });
+  const saves = Promise.allSettled([save("a.xlsx"), save("b.xlsx")]);
+
+  transports[0].triggerClose({ code: 1006, reason: "Connection lost" });
+  const reconnected = client.connect();
+  transports[1].triggerOpen();
+  await reconnected;
+
+  expect((await saves).map(({ status }) => status)).toEqual(["rejected", "rejected"]);
+  expect(transports[1].sent).toEqual([]);
+});
+
 test("finds files by their names via RPC", async () => {
   const logger = createMockLogger();
   const mock = createMockTransport();

@@ -23,6 +23,7 @@ import {
 import { openDaemonDatabase } from "../database/index.js";
 import { existsSync } from "node:fs";
 import type { HostDirectory } from "@getpaseo/protocol/hosts";
+import { MAX_HOST_CHANNEL_FRAME_BYTES } from "@getpaseo/protocol/binary-frames/host-route";
 import { createServer as createTcpServer, type AddressInfo } from "node:net";
 import {
   decodeNetworkTunnelFrame,
@@ -3283,6 +3284,67 @@ async function openRoutedTunnel(
     },
   };
 }
+
+test.each([
+  { supportsDrain: true, largestFrame: MAX_HOST_CHANNEL_FRAME_BYTES },
+  // Without drain support the client cannot split a save, so the route's frame budget does not hold.
+  { supportsDrain: false, largestFrame: Infinity },
+])(
+  "a save of 8 MiB reaches a connected host with the same bytes (supportsDrain=$supportsDrain)",
+  async ({ supportsDrain, largestFrame }) => {
+    const b = await daemon();
+    const a = await daemon();
+    const owner = await api(a);
+    await owner.paseo.hosts.add({ connection: `127.0.0.1:${b.port}` });
+    const serverId = (await online(owner.paseo)).hosts[0]!.serverId!;
+    const origin = new DaemonClient({
+      url: `ws://127.0.0.1:${a.port}/ws`,
+      clientId: crypto.randomUUID(),
+      reconnect: { enabled: false },
+      webSocketFactory: Object.assign((url: string) => new WebSocket(url), { supportsDrain }),
+    });
+    cleanup.push(() => origin.close());
+    await origin.connect();
+    const sentFrames: number[] = [];
+    const routeTransport = createHostChannelTransport(origin, serverId, crypto.randomUUID(), null);
+    const routed = new DaemonClient({
+      url: "ws://host-route/ws",
+      clientId: crypto.randomUUID(),
+      reconnect: { enabled: false },
+      transportFactory: (options) => {
+        const transport = routeTransport(options);
+        const send = transport.send;
+        transport.send = (data) => {
+          sentFrames.push(typeof data === "string" ? Buffer.byteLength(data) : data.byteLength);
+          return send(data);
+        };
+        return transport;
+      },
+    });
+    cleanup.push(() => routed.close());
+    await routed.connect();
+
+    const cwd = await createTempDir("paseo-hosts-large-save-");
+    const file = join(cwd, "large.bin");
+    await writeFile(file, "before");
+    const current = await routed.readFile(cwd, "large.bin");
+    const bytes = randomBytes(8 * 1024 * 1024);
+
+    const result = await routed.writeFile({
+      cwd,
+      path: "large.bin",
+      content: bytes.toString("base64"),
+      contentEncoding: "base64",
+      expectedModifiedAt: current.modifiedAt,
+      expectedRevision: current.revision,
+    });
+
+    expect(result).toMatchObject({ status: "written", size: bytes.byteLength });
+    expect((await readFile(file)).equals(bytes)).toBe(true);
+    expect(Math.max(...sentFrames)).toBeLessThanOrEqual(largestFrame);
+  },
+  60_000,
+);
 
 async function routedTicket(origin: DaemonClient, serverId: string): Promise<string> {
   const routed = new DaemonClient({

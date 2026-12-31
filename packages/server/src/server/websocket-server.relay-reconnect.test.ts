@@ -1263,6 +1263,7 @@ describe("relay external socket reconnect behavior", () => {
     expect(serverInfo.features?.hopliteProvider).toBe(false);
     expect(serverInfo.features?.fxProvider).toBe(false);
     expect(serverInfo.features?.pluginLogs).toBe(true);
+    expect(serverInfo.features?.maxEditableFileBytes).toBe(8 * 1024 * 1024);
     expect(serverInfo.features?.pushNotificationPreferences).toBe(true);
     expect(serverInfo.features?.pushNotificationHidePreviews).toBe(true);
     expect(serverInfo.features?.workspaceMarkUnread).toBe(true);

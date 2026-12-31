@@ -64,6 +64,7 @@ import type {
   PluginAccessTransport,
 } from "@getpaseo/plugin/server";
 import type { FileObserver } from "./file-explorer/observer.js";
+import { MAX_EDITABLE_FILE_BYTES } from "./file-explorer/service.js";
 import type { ProjectConfigStore } from "../utils/paseo-config-file.js";
 import { CreationService } from "./creation/index.js";
 import type { DaemonDatabase } from "./database/index.js";
@@ -3870,6 +3871,8 @@ export class VoiceAssistantWebSocketServer {
         fileByteWrites: true,
         // COMPAT(fileNameLookup): added in v0.24.0, remove gate after 2027-06-30.
         fileNameLookup: true,
+        // COMPAT(maxEditableFileBytes): added in v0.24.0, remove gate after 2027-06-30.
+        maxEditableFileBytes: MAX_EDITABLE_FILE_BYTES,
         // COMPAT(providerUsageList): added in v0.1.98, drop the gate when daemon floor >= v0.1.98.
         providerUsageList: true,
         // COMPAT(agentDetach): added in v0.1.98, remove gate after 2026-12-19 once daemon floor >= v0.1.98.

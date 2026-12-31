@@ -135,13 +135,15 @@ export default defineConfig({
       name: "compile-react-components",
       enforce: "pre",
       transform(source, id) {
-        // Exercise compiler-sensitive labels, overlay lifetime, timeline row revisions and themed
-        // sidebar styles in the same form as Expo.
+        // Exercise compiler-sensitive labels, overlay lifetime, timeline row revisions, themed
+        // sidebar styles and the live size of an open file in the same form as Expo.
         const usageComponent = id.includes("/src/usage/") && id.endsWith(".tsx");
         const overlayLayer = id.endsWith("/src/lib/overlay-root.ts");
         const streamRow = id.endsWith("/src/agent-stream/stream-row.tsx");
         const sidebarSurface = id.endsWith("/src/components/sidebar-surface.tsx");
-        const compiled = usageComponent || overlayLayer || streamRow || sidebarSurface;
+        const sourcePanel = id.endsWith("/src/file-panels/source/panel.tsx");
+        const compiled =
+          usageComponent || overlayLayer || streamRow || sidebarSurface || sourcePanel;
         if (!compiled || id.includes(".test.")) return;
         const result = transformSync(source, {
           filename: id,

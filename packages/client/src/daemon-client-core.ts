@@ -2237,6 +2237,7 @@ export class DaemonClientCore {
   private readonly pluginClientBundles: PluginClientBundleCache;
   private logger: Logger;
   private pendingSendQueue: PendingSend[] = [];
+  private lastUnpacedWrite: Promise<unknown> = Promise.resolve();
   /**
    * Lowest relay endpoint security this client accepts on its next attempt.
    * Starts at the configured minimum and rises to "protected" once a daemon
@@ -7522,11 +7523,23 @@ export class DaemonClientCore {
     expectedModifiedAt: string;
     expectedRevision?: string;
   }): Promise<FileWriteResult> {
-    const payload = await this.sendCorrelatedSessionRequest({
-      message: { type: "fs.file.write.request", ...input },
-      responseType: "fs.file.write.response",
+    const write = () =>
+      this.sendCorrelatedSessionRequest({
+        message: { type: "fs.file.write.request", ...input },
+        responseType: "fs.file.write.response",
+      });
+    // Without a transport nobody knows yet whether the next one can drain.
+    const { transport } = this;
+    if (transport && this.supportsDrain) return (await write()).result;
+    // One save can fill most of Android's 16 MiB socket queue, and the socket closes when a second
+    // one does not fit.
+    const answer = this.lastUnpacedWrite.then(() => {
+      if (transport && this.transport !== transport)
+        throw new DaemonConnectionError("Connection changed while a save waited");
+      return write();
     });
-    return payload.result;
+    this.lastUnpacedWrite = answer.catch(() => undefined);
+    return (await answer).result;
   }
 
   /** Requires `server_info.features.fileNameLookup`. */

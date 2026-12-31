@@ -116,7 +116,10 @@ const BINARY_MIME_TYPES: Record<string, string> = {
 const DEFAULT_TEXT_MIME_TYPE = "text/plain";
 const FILE_TYPE_SAMPLE_BYTES = 8192;
 export const FILE_EXPLORER_STREAM_CHUNK_BYTES = 256 * 1024;
-export const MAX_EDITABLE_FILE_BYTES = 1024 * 1024;
+// A save is one message, and on Android it must fit the 16 MiB socket queue after base64 and relay
+// encryption.
+export const MAX_EDITABLE_FILE_BYTES = 8 * 1024 * 1024;
+const FILE_TOO_LARGE_TO_EDIT_MESSAGE = `File is too large to edit. The limit is ${MAX_EDITABLE_FILE_BYTES / (1024 * 1024)} MiB.`;
 const MAX_CONCURRENT_DIRECTORY_ENTRY_STATS = 16;
 const READ_FILE_OPEN_FLAGS =
   process.platform === "win32" ? constants.O_RDONLY : constants.O_RDONLY | constants.O_NOFOLLOW;
@@ -481,7 +484,7 @@ export async function writeExplorerFile({
 }: WriteFileParams): Promise<ExplorerFileWriteResult> {
   const encoded = Buffer.from(content, contentEncoding === "base64" ? "base64" : "utf8");
   if (encoded.byteLength > MAX_EDITABLE_FILE_BYTES) {
-    return { status: "error", error: "File is too large to edit" };
+    return { status: "error", error: FILE_TOO_LARGE_TO_EDIT_MESSAGE };
   }
 
   let filePath: ScopedPath;
@@ -495,7 +498,7 @@ export async function writeExplorerFile({
         return { status: "error", error: "Requested path is not a file" };
       }
       if (stats.size > BigInt(MAX_EDITABLE_FILE_BYTES)) {
-        return { status: "error", error: "File is too large to edit" };
+        return { status: "error", error: FILE_TOO_LARGE_TO_EDIT_MESSAGE };
       }
       if (contentEncoding === "utf-8") {
         const current = await handle.readFile();

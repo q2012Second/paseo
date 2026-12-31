@@ -39,6 +39,8 @@ export interface FileContents {
 
 /** What a handle needs from the host. The daemon implementation lives in `./daemon-session`. */
 export interface FileSession {
+  /** The largest file the host writes, in bytes; undefined when the host does not report it. */
+  readonly maxWriteBytes?: number;
   observe(
     target: FileTarget,
     onObservation: (observation: FileObservation) => void,
@@ -125,6 +127,7 @@ export class FileHandle {
       get mimeType() {
         return stat()?.mimeType ?? "application/octet-stream";
       },
+      maxWriteBytes: session.maxWriteBytes,
       readText: () => this.readText(),
       readBytes: () => this.readBytes(),
       url: () => this.url(),

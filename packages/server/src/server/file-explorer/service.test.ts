@@ -4,6 +4,7 @@ import {
   link,
   mkdir,
   mkdtemp,
+  readdir,
   readFile,
   realpath,
   rm,
@@ -30,6 +31,8 @@ import {
   writeExplorerFile,
   type EntryFileSystem,
 } from "./service.js";
+
+const EIGHT_MIB = 8 * 1024 * 1024;
 
 async function createHomeTempDir(prefix: string): Promise<string> {
   return mkdtemp(path.join(os.homedir(), prefix));
@@ -233,6 +236,61 @@ describe("file explorer service", () => {
 
       expect(result).toMatchObject({ status: "written", size: 3 });
       expect([...(await readFile(filePath))]).toEqual([0xff, 0x00, 0xfe]);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it.each([
+    ["text", "utf-8" as const, Buffer.alloc(EIGHT_MIB, "a")],
+    ["binary", "base64" as const, Buffer.alloc(EIGHT_MIB, Buffer.from([0x00, 0xff, 0x7f]))],
+  ])("writes %s content of exactly 8 MiB", async (_kind, contentEncoding, bytes) => {
+    const root = await createTempDir("paseo-file-write-limit-");
+    try {
+      const filePath = path.join(root, "large.dat");
+      await writeFile(filePath, "before");
+      // Without `bigint`, `stat` rounds the time to a millisecond that the host may not have.
+      const current = await stat(filePath, { bigint: true });
+
+      const result = await writeExplorerFile({
+        root,
+        relativePath: "large.dat",
+        content: bytes.toString(contentEncoding),
+        contentEncoding,
+        expectedModifiedAt: current.mtime.toISOString(),
+      });
+
+      expect(result).toMatchObject({ status: "written", size: EIGHT_MIB });
+      expect((await readFile(filePath)).equals(bytes)).toBe(true);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it.each([
+    ["the new content", Buffer.from("before"), Buffer.alloc(EIGHT_MIB + 1, "a")],
+    ["the file on disk", Buffer.alloc(EIGHT_MIB + 1, "a"), Buffer.from("after")],
+  ])("refuses a write when %s is over 8 MiB, and names the limit", async (_case, before, after) => {
+    const root = await createTempDir("paseo-file-write-over-limit-");
+    try {
+      const filePath = path.join(root, "large.dat");
+      await writeFile(filePath, before);
+      const current = await stat(filePath, { bigint: true });
+
+      const result = await writeExplorerFile({
+        root,
+        relativePath: "large.dat",
+        content: after.toString("base64"),
+        contentEncoding: "base64",
+        expectedModifiedAt: current.mtime.toISOString(),
+      });
+
+      expect(result).toEqual({
+        status: "error",
+        error: "File is too large to edit. The limit is 8 MiB.",
+      });
+      expect((await readFile(filePath)).equals(before)).toBe(true);
+      expect(await readdir(root)).toEqual(["large.dat"]);
     } finally {
       await rm(root, { recursive: true, force: true });
     }

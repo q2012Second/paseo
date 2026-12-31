@@ -1,6 +1,7 @@
 import { describe, test, expect, beforeEach, afterEach, vi } from "vitest";
-import { writeFileSync, mkdirSync, symlinkSync, readdirSync, readlinkSync } from "fs";
+import { readFileSync, writeFileSync, mkdirSync, symlinkSync, readdirSync, readlinkSync } from "fs";
 import path from "path";
+import { randomBytes } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { isPlatform } from "../../test-utils/platform.js";
 import { createDaemonTestContext, type DaemonTestContext } from "../test-utils/index.js";
@@ -303,6 +304,25 @@ describe("file explorer", () => {
     expect(new TextDecoder().decode(final.bytes)).toBe("second payload\n");
     expect(readdirSync(cwd)).toEqual([fileName]);
   });
+
+  test("saves 8 MiB over a socket with the same bytes", async () => {
+    const cwd = tmpCwd();
+    writeFileSync(path.join(cwd, "large.bin"), "before");
+    const current = await ctx.client.readFile(cwd, "large.bin");
+    const bytes = randomBytes(8 * 1024 * 1024);
+
+    const saved = await ctx.client.writeFile({
+      cwd,
+      path: "large.bin",
+      content: bytes.toString("base64"),
+      contentEncoding: "base64",
+      expectedModifiedAt: current.modifiedAt,
+      expectedRevision: current.revision,
+    });
+
+    expect(saved).toMatchObject({ status: "written", size: bytes.byteLength });
+    expect(readFileSync(path.join(cwd, "large.bin")).equals(bytes)).toBe(true);
+  }, 60_000);
 
   test.each([
     {

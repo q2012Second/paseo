@@ -31,9 +31,14 @@ export function useFileHandle(input: {
       setHandle(null);
       return;
     }
+    // Not a dependency: a new handle unmounts the panel and drops its unsaved edits, so an open tab
+    // keeps the limit it opened with.
+    // COMPAT(maxEditableFileBytes): added in v0.24.0, remove gate after 2027-06-30.
+    const maxEditableFileBytes =
+      useSessionStore.getState().sessions[serverId]?.serverInfo?.features?.maxEditableFileBytes;
     const session = createDaemonFileSession(
       client,
-      { workspaceFileEditing, fileByteWrites },
+      { workspaceFileEditing, fileByteWrites, maxEditableFileBytes },
       { serverId },
     );
     const next = new FileHandle(session, { cwd, path }, absolutePath);

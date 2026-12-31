@@ -23,6 +23,8 @@ export class InMemoryFileSession implements FileSession {
   private urlCount = 0;
   private nextWriteError: string | null = null;
 
+  constructor(readonly maxWriteBytes?: number) {}
+
   /** The next write reports this error instead of writing. */
   failNextWrite(error: string): void {
     this.nextWriteError = error;

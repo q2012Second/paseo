@@ -4456,6 +4456,7 @@ rendering; changing them does not re-render your panel. A `watch` listener, or a
 | -------------------------------- | ------------------------------------------------------------------------------------------- |
 | `path`, `name`, `extension`      | Absolute path on the host, basename, and lowercase extension without the dot (or `""`).     |
 | `size`, `modifiedAt`, `mimeType` | Size in bytes, modification timestamp, and host-reported MIME type.                         |
+| `maxWriteBytes`                  | The largest file the host writes, in bytes. `undefined` when the host does not report it.   |
 | `readText()`                     | Reads the file as UTF-8. A byte order mark is dropped and written back by `writeText`.      |
 | `readBytes()`                    | Reads the file's bytes.                                                                     |
 | `url()`                          | A local `blob:` (web) or `file:` (native) URL of the current bytes, for `DocumentFrame`.    |
@@ -4471,8 +4472,11 @@ writes it back reports only `{ type: "changed" }`. A deleted file that comes bac
 
 A write rejects with `PluginFileConflictError` when the file changed on disk after the handle's
 last read or write. Pass `{ force: true }` to write anyway. A write rejects with
-`PluginFileDeletedError` when the file is gone, with or without `force`. The handle's own writes do not notify
-its watchers. Paseo owns the URL from `url()`: it stays valid until a URL for a newer version
+`PluginFileDeletedError` when the file is gone, with or without `force`. A write rejects when the new
+content or the file on disk is larger than the host's limit, and the file stays as it was. Compare
+`size` with `maxWriteBytes` to show a file as view only before the user edits it. `maxWriteBytes`
+requires a Paseo app and host newer than 0.23.2; older hosts write files up to 1 MiB. The handle's own
+writes do not notify its watchers. Paseo owns the URL from `url()`: it stays valid until a URL for a newer version
 resolves or the tab closes. Do not build daemon URLs from `file.path`; local URLs also work when
 the daemon is remote.
 

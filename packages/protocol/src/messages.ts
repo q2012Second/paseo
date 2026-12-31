@@ -5053,6 +5053,8 @@ export const ServerInfoStatusPayloadSchema = z
         fileByteWrites: z.boolean().optional(),
         // COMPAT(fileNameLookup): added in v0.24.0, remove gate after 2027-06-30.
         fileNameLookup: z.boolean().optional(),
+        // COMPAT(maxEditableFileBytes): added in v0.24.0, remove gate after 2027-06-30.
+        maxEditableFileBytes: z.number().int().positive().optional(),
         // COMPAT(providerUsageList): added in v0.1.98, drop the gate when daemon floor >= v0.1.98.
         providerUsageList: z.boolean().optional(),
         // COMPAT(agentDetach): added in v0.1.98, remove gate after 2026-12-19 once daemon floor >= v0.1.98.

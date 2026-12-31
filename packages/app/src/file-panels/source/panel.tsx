@@ -47,7 +47,11 @@ const sourceAppearance = (theme: Theme) => ({
 const ThemedFileEditorView = withUnistyles(FileEditorView, sourceAppearance);
 const ThemedFileSourceView = withUnistyles(FileSourceView, sourceAppearance);
 
-/** The daemon refuses to write larger files. */
+/**
+ * The largest file Source opens for editing: each autosave sends the whole file. A file that grows
+ * while it is open stays editable up to the host's write limit. Also the write limit of hosts that
+ * do not report one.
+ */
 const MAX_EDITABLE_BYTES = 1024 * 1024;
 
 /** A rendered view of the file's text: the panel's Preview, shown instead of its source. */
@@ -68,14 +72,33 @@ type TextFilePanelProps = BuiltinFilePanelProps & {
  * the panel passes one, its Preview. Both views show the one read of the file and, while editing, the one editor buffer, so switching
  * between them neither re-reads nor loses edits. Each view stays mounted once shown, so switching
  * back also returns to where it was scrolled. The exception is the HTML Preview on iOS: iOS
- * replaces the WebView of a hidden view, so the page loads again from the top. Edits files up to 1 MiB on web; shows larger files
- * and every file on native read-only, and refuses files above the display budget before reading.
+ * replaces the WebView of a hidden view, so the page loads again from the top. Edits files that open at up to 1 MiB on web; shows larger files,
+ * files that another program grows over the host's write limit, and every file on native read-only,
+ * and refuses files that open above the display budget before reading.
  */
 export function TextFilePanel(props: TextFilePanelProps) {
-  const size = props.file.size;
+  const size = useFileSize(props.file);
+  const opensEditable = isWeb && size <= MAX_EDITABLE_BYTES;
+  const [editable, setEditable] = useState(opensEditable);
+  if (opensEditable && !editable) setEditable(true);
+  if (editable) return <EditableTextFile {...props} />;
+  return <ViewOnlyTextFile {...props} />;
+}
+
+/**
+ * The file's size, kept current. `file` stays the same object when its size changes, so React
+ * Compiler keeps the elements that hold it and a new size renders nothing by itself.
+ */
+function useFileSize(file: TextFilePanelProps["file"]): number {
+  const subscribe = useCallback((onChange: () => void) => file.watch(onChange), [file]);
+  const getSize = () => file.size;
+  return useSyncExternalStore(subscribe, getSize, getSize);
+}
+
+function ViewOnlyTextFile(props: TextFilePanelProps) {
+  const size = useFileSize(props.file);
   const presentation = selectSourcePresentation({ size });
   if (presentation === "unsupported") return <TooLargeTextFile size={size} />;
-  if (isWeb && size <= MAX_EDITABLE_BYTES) return <EditableTextFile {...props} />;
   return <ReadonlyTextFile {...props} presentation={presentation} />;
 }
 
@@ -163,17 +186,11 @@ function ReadonlyTextFile({
   );
 }
 
-function EditableTextFile({
-  file,
-  tab,
-  params,
-  revision,
-  workspaceId,
-  host,
-  preview: Preview,
-}: TextFilePanelProps) {
+function EditableTextFile(props: TextFilePanelProps) {
+  const { file, tab, params, revision, workspaceId, host, preview: Preview } = props;
   const { settings } = useAppSettings();
   const { t } = useTranslation();
+  const size = useFileSize(file);
   const [model] = useState(() => new FileEditorModel({ file }));
   const [view, setView] = useTextFileView(params, revision);
   const [cursor, setCursor] = useState({ line: 1, column: 1 });
@@ -210,6 +227,9 @@ function EditableTextFile({
     [params.lineEnd, params.lineStart, params.path],
   );
 
+  // The host refuses every save of a file this large. Unsaved edits keep the editor, which holds them.
+  const writable = size <= (file.maxWriteBytes ?? MAX_EDITABLE_BYTES);
+  if (!writable && !snapshot.modified) return <ViewOnlyTextFile {...props} />;
   if (snapshot.status === "loading") return <FilePanelLoading />;
   if (snapshot.status === "failed") {
     return (
@@ -237,7 +257,7 @@ function EditableTextFile({
   return (
     <View style={styles.container}>
       <TextFileToolbar
-        size={file.size}
+        size={size}
         lineCount={snapshot.content.split("\n").length}
         view={Preview ? view : undefined}
         onViewChange={Preview ? setView : undefined}
