@@ -39,13 +39,14 @@ Chats in the sidebar:
 | `archived-history` | Shows the earlier chats above a coordinator chat that took over from them, read-only.                                      | coordinator chats; our hand-over message (not public)                  |
 | `squad-lanes`      | Shows worker runs outside Paseo and the transcript of each run, view-only.                                                 | our worker run tool (not public)                                       |
 
-Actions and dictation:
+Actions, files and dictation:
 
 | Plugin           | What it does for you                                                                                                   | Needs                                                                                     |
 | ---------------- | ---------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
 | `run-blocks`     | Puts a Run button under each shell code block. A tap runs the command and shows its output under the block.            | stock Paseo                                                                               |
 | `quick-actions`  | Gives a project its own buttons: open a link, run a job or a command, or send a prompt to a chat.                      | our actions tool, and our job tool for jobs (not public); this fork for jobs and commands |
 | `sql-viewer`     | Opens a tab where you run SQL on one of your databases. A write needs Touch ID on the Mac, then Commit or Rollback.    | our database tool (not public)                                                            |
+| `office-viewer`  | Opens Excel and Word files in a tab. You can make simple edits on the Mac. A save changes only the parts you edited.   | stock Paseo                                                                               |
 | `hub-views`      | Adds a Jobs page for scheduled jobs: what failed and why, a calendar, and buttons to run, pause or mute a job.         | our job tool (not public); this fork for the reasons and the buttons                      |
 | `phone-recorder` | Adds a Record button to the phone app. The phone keeps the recording until its text is ready, also with no connection. | this fork on the Mac; the store phone app is enough                                       |
 
@@ -62,6 +63,7 @@ In the background:
 - On this fork, `coordinator-rows` also shows the coordinator's state in the project header and hides the coordinator's own workspace row.
 - `run-blocks` sends the agent the exit code and the last lines of the output. You can turn this off on each block. On this fork, it opens no terminal tab.
 - `sql-viewer` opens from a SQL block in a chat or from its list of databases. The SQL and the rows stay in the tab: it sends them to no chat and no model. On the phone it only reads.
+- `office-viewer` keeps one copy of the original file before the first save. A phone shows the files view-only.
 - `approval-block` never answers a permission request.
 - `board-sync` also keeps one coordinator chat per project. A closed tab keeps that chat on this fork; stock Paseo archives it. The plugin archives a coordinator chat that a newer one replaced, after 10 quiet minutes. It tells you when the coordinator chat of a board was archived, and restores nothing.
 - `chat-tags` sends the chat name to a small Claude model when no word of a tag fits, with the project's tag names and their words. It sends no other text of the chat. You can turn the model off: then only the words tag a chat. Paseo can name a new chat after the first line of your first message, so the start of that line can go too.
