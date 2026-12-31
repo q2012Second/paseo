@@ -12,6 +12,7 @@ All Markdown surfaces use one engine, `MarkdownRenderer`. Callers supply Markdow
 - Keep native link variants color-only. Other styles stop paths from wrapping.
 - The library's anchor click drops the mouse event, so Command/Ctrl state reaches `onLinkPress` only through `MarkdownLinkModifierContext`.
 - The file preview card renders in a portal, and `@gorhom/portal` drops React context. Bind what it needs in `MarkdownLinkPreviewContext`, and read that at the link.
+- In agent chat the host decides which file names are links, because text alone cannot tell a file from a word such as `Node.js`. A bare name that fits two files is no link, and a search that stopped early answers no bare name: the reader could not tell which file opens. Ask again for a missing name when another message shows it, because agents name files before they write them.
 - `destinations="https"` surfaces show third-party text. Their web links always open the system browser, whatever the [open location](explorer-sidebar.md#placement-intent) is.
 
 ## Native selection limits

@@ -5,7 +5,7 @@ import type { Root } from "react-dom/client";
 import { I18nextProvider } from "react-i18next";
 import { preloadMarkdownParser } from "react-native-enriched-markdown";
 import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { AgentCommandsProvider, type AgentSlashCommand } from "@/agent-commands";
 import { agentCommandsQueryKey } from "@/agent-commands/cache";
@@ -21,6 +21,9 @@ import {
   type PointerCapabilitiesSource,
 } from "@/hooks/pointer-capabilities";
 import { i18n } from "@/i18n/i18next";
+import { getHostRuntimeStore, type HostRuntimeSnapshot } from "@/runtime/host-runtime";
+import { useSessionStore } from "@/stores/session-store";
+import { seedSessionHosts } from "@/test/seed-session";
 import { getShortcutOs } from "@/utils/shortcut-platform";
 import type { OpenFileDisposition } from "@/workspace/file-open";
 import type { WebLinkPressOptions } from "@/assistant-file-links";
@@ -63,7 +66,22 @@ function bytesOf(file: HostFile): Uint8Array {
 
 function createHost(files: Record<string, HostFile>) {
   const reads: FileRead[] = [];
+  const searches: string[] = [];
+  function isFolder(path: string) {
+    return Object.keys(files).some((file) => file.startsWith(`${path}/`));
+  }
   const client = {
+    async findFilesByNames({ names }: { names: string[] }) {
+      const found = names.flatMap((name) => {
+        const folder = name.replace(/^\.\//, "");
+        if (isFolder(folder)) return [{ name, path: folder }];
+        const matches = Object.keys(files).filter(
+          (path) => path === name || path.endsWith(`/${name}`),
+        );
+        return matches.length === 1 ? [{ name, path: matches[0] }] : [];
+      });
+      return { files: found, error: null };
+    },
     async readFileConditional(cwd: string, path: string, options?: { maxBytes?: number }) {
       reads.push({ cwd, path, maxBytes: options?.maxBytes });
       const file = files[path];
@@ -82,17 +100,19 @@ function createHost(files: Record<string, HostFile>) {
         modifiedAt: "2026-01-01T00:00:00.000Z",
       };
     },
-    async listDirectory() {
-      throw new Error("Requested path is not a directory");
+    async listDirectory(_cwd: string, path: string) {
+      if (!isFolder(path)) throw new Error("Requested path is not a directory");
+      return {};
     },
     async getDirectorySuggestions({ query }: { query: string }) {
+      searches.push(query);
       const entries = Object.keys(files)
         .filter((path) => path === query || path.endsWith(`/${query}`))
         .map((path) => ({ path, kind: "file" as const }));
       return { entries, error: null };
     },
   };
-  return { client: client as unknown as DaemonClient, reads };
+  return { client: client as unknown as DaemonClient, reads, searches };
 }
 
 async function pngBytes(): Promise<Uint8Array> {
@@ -167,12 +187,14 @@ function Harness({
   pointer,
   destinations,
   agentCommands,
+  linkNamedFiles,
 }: {
   text: string;
   host: ReturnType<typeof createHost>;
   pointer: PointerCapabilitiesSource;
   destinations?: "host" | "https";
   agentCommands: boolean;
+  linkNamedFiles?: boolean;
 }): ReactNode {
   const [active, setActive] = useState(true);
   const [shown, setShown] = useState(true);
@@ -191,6 +213,7 @@ function Harness({
               client={host.client}
               serverId={SERVER_ID}
               workspaceRoot={ROOT}
+              linkNamedFiles={linkNamedFiles}
               toast={toast}
               onOpenWorkspaceFile={recordOpen}
             >
@@ -256,10 +279,12 @@ function renderChat(
     pointer?: PointerCapabilitiesSource;
     destinations?: "host" | "https";
     agentCommands?: boolean;
+    linkNamedFiles?: boolean;
   } = {},
 ) {
   renderInApp(
     <Harness
+      linkNamedFiles={options.linkNamedFiles}
       text={text}
       host={host}
       pointer={options.pointer ?? FINE_POINTER}
@@ -710,5 +735,75 @@ describe("file link hover preview", () => {
 
     expect(card().query()).toBeNull();
     expect(host.reads).toEqual([]);
+  });
+});
+
+function connectHostWithNameLookup() {
+  seedSessionHosts([SERVER_ID]);
+  const session = useSessionStore.getState();
+  session.initializeSession(SERVER_ID, null);
+  session.updateSessionServerInfo(SERVER_ID, {
+    serverId: SERVER_ID,
+    hostname: null,
+    version: null,
+    features: { fileNameLookup: true },
+  });
+  const { controllers } = getHostRuntimeStore() as unknown as {
+    controllers: Map<
+      string,
+      { updateSnapshot: (patch: Pick<HostRuntimeSnapshot, "connectionStatus">) => void }
+    >;
+  };
+  controllers.get(SERVER_ID)?.updateSnapshot({ connectionStatus: "online" });
+  onTestFinished(() => {
+    seedSessionHosts([]);
+    session.clearSession(SERVER_ID);
+  });
+}
+
+describe("links for names of files that the host found", () => {
+  it("draws a name with a space as a link, and shows and opens that file", async () => {
+    connectHostWithNameLookup();
+    const host = createHost({
+      "reports/Q3 budget.csv": { kind: "text", text: "month,total" },
+      "docs/a.md": { kind: "text", text: "one" },
+      "other/a.md": { kind: "text", text: "two" },
+    });
+    renderChat("Wrote `Q3 budget.csv`, not `Q4 budget.csv` or a.md.", host, {
+      linkNamedFiles: true,
+    });
+
+    await expect.element(link("Q3 budget.csv")).toBeVisible();
+    expect(page.getByRole("link").elements()).toHaveLength(1);
+    expect(opened).toEqual([]);
+    expect(host.reads).toEqual([]);
+
+    await openCard("Q3 budget.csv");
+    await expect.element(card()).toHaveTextContent("month,total");
+    expect(host.reads.map((read) => read.path)).toEqual(["reports/Q3 budget.csv"]);
+
+    await link("Q3 budget.csv").click();
+    await expect.poll(() => opened.length).toBe(1);
+    expect(opened[0]?.[0].path).toBe("/repo/reports/Q3 budget.csv");
+    expect(host.searches).toEqual([]);
+  });
+
+  it("keeps a folder a link, with a card that says it has no preview", async () => {
+    connectHostWithNameLookup();
+    const host = createHost({ "packages/app/a.ts": { kind: "text", text: "one" } });
+    renderChat("Look in `./packages/app`, not in `./packages/gone`.", host, {
+      linkNamedFiles: true,
+    });
+
+    await expect.element(link("./packages/app")).toBeVisible();
+    expect(page.getByRole("link").elements()).toHaveLength(1);
+    await openCard("./packages/app");
+    await expect.element(card()).toHaveTextContent("No preview available");
+    expect(host.reads).toEqual([]);
+
+    await link("./packages/app").click();
+    await expect.poll(() => opened.length).toBe(1);
+    expect(opened[0]?.[0].path).toBe("/repo/packages/app");
+    expect(toast.show).not.toHaveBeenCalled();
   });
 });

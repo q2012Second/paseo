@@ -99,6 +99,7 @@ function fileLinkPreviewQueryKey(source: AssistantFileLinkSource, preview: Markd
     source.href,
     source.text ?? null,
     source.sourceType ?? null,
+    source.file ?? null,
   ] as const;
 }
 

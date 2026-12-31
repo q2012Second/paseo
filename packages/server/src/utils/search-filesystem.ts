@@ -64,7 +64,7 @@ parentPort.on("message", ({ operation, target }) => {
   try {
     parentPort.postMessage({ value: operations[operation](target) });
   } catch (error) {
-    parentPort.postMessage({ error: error.message });
+    parentPort.postMessage({ error: { message: error.message, code: error.code } });
   }
 });
 `;
@@ -73,7 +73,7 @@ type Operation = "readdir" | "stat" | "lstat" | "realpath";
 
 interface Reply {
   value?: unknown;
-  error?: string;
+  error?: { message: string; code?: string };
 }
 
 interface SearchWorker {
@@ -105,7 +105,7 @@ function startWorker(): SearchWorker {
     if (idleWorkers.length < CONCURRENT_CALLS) idleWorkers.push(worker);
     else void worker.thread.terminate();
     if (reply.error === undefined) request?.resolve(reply.value);
-    else request?.reject(new Error(reply.error));
+    else request?.reject(Object.assign(new Error(reply.error.message), { code: reply.error.code }));
   });
   worker.thread.on("error", (error) => retire(error.message));
   worker.thread.on("exit", (code) => retire(`exited with ${code}`));

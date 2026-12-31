@@ -1,18 +1,20 @@
 import { pluginOverviewUrl } from "@getpaseo/protocol/plugin-overview";
 import { classifyAssistantFileLink } from "@/assistant-file-links";
 import { ASSISTANT_FILE_EXTENSIONS } from "@/assistant-file-links/extensions";
+import { readFileName, type FileNameReference } from "@/assistant-file-links/named-files";
 import { combineMarkdownPatterns, type MarkdownMatcherPattern } from "@/markdown-matchers/pattern";
 import { LRUCache } from "@/utils/lru-cache";
+import { classifyBlockLine, createBlockScanState, findLineEnd } from "./block-scan";
 import {
   CELL_LINE_BREAK,
   CHARACTER_REFERENCE,
   normalizeMarkdownHtml,
   type ParseMarkdown,
 } from "./html";
-import { adaptMarkdownMath, isOffsetInRanges } from "./math";
+import { adaptMarkdownMath, findClosingFence, isOffsetInRanges } from "./math";
 import { gfmTable } from "micromark-extension-gfm-table";
 import { gfmTableFromMarkdown } from "mdast-util-gfm-table";
-import type { AssistantFileLinkSource } from "@/assistant-file-links";
+import type { AssistantFileLinkSource, InlinePathTarget } from "@/assistant-file-links";
 import { decodeString } from "micromark-util-decode-string";
 import { fromMarkdown } from "mdast-util-from-markdown";
 import type { Link, Nodes, Paragraph, PhrasingContent, Root } from "mdast";
@@ -88,13 +90,17 @@ const KOREAN_PARTICLE =
 // bytes that defeat V8's zero-copy external one-byte bundle mmap.
 const KOREAN_ENDING = String.raw`(?:${KOREAN_PARTICLE}{1,3}(?:\uC785\uB2C8\uB2E4|\uC774\uB2E4)?|\uC785\uB2C8\uB2E4|\uC774\uB2E4)`;
 const FILE_BEFORE_PARTICLE = String.raw`${PATH_PREFIX}?(?:${PATH_SEGMENT}[\\/])*${FILE_NAME}${LINE_SUFFIX}(?=${KOREAN_ENDING}${PATH_END})`;
+const LIKELY_FILE = String.raw`${FILE_BEFORE_PARTICLE}|(?:${PROSE_PATH}|${FILE_NAME})${LINE_SUFFIX}${PATH_END}`;
+// The same grammar without bare names, for text whose names the host looks up.
+const SEPARATED_FILE_BEFORE_PARTICLE = String.raw`(?:${PATH_PREFIX}(?:${PATH_SEGMENT}[\\/])*|(?:${PATH_SEGMENT}[\\/])+)${FILE_NAME}${LINE_SUFFIX}(?=${KOREAN_ENDING}${PATH_END})`;
+const SEPARATED_FILE = String.raw`${SEPARATED_FILE_BEFORE_PARTICLE}|${PROSE_PATH}${LINE_SUFFIX}${PATH_END}`;
 
-function createTextPattern(path: string, forgeReferencePattern?: string): RegExp {
+function createTextPattern(file: string, forgeReferencePattern?: string): RegExp {
   // Forge references come before paths so `group/project#12` is not read as a path.
   const forgeReference = forgeReferencePattern ? `|${forgeReferencePattern}` : "";
   // The native adapter mistakes a literal + in lookbehind for a quantifier; use its hex escape.
   return new RegExp(
-    String.raw`(?:${BARE_URL}${forgeReference}|(?<![a-zA-Z0-9${PATH_NON_ASCII}_@.%\x2b~:/\\-])(?:${FILE_BEFORE_PARTICLE}|(?:${path}|${FILE_NAME})${LINE_SUFFIX}${PATH_END}))`,
+    String.raw`(?:${BARE_URL}${forgeReference}|(?<![a-zA-Z0-9${PATH_NON_ASCII}_@.%\x2b~:/\\-])(?:${file}))`,
     "g",
   );
 }
@@ -111,15 +117,47 @@ const URL_BRACKET_GROUP = String.raw`\[(?:${URL_CHARACTER}|${URL_FLAT_GROUP})*\]
 const URL_GROUP = String.raw`\((?:${URL_CHARACTER}|${URL_FLAT_BRACKET_GROUP})*\)`;
 const BARE_URL = String.raw`https?://(?:${URL_CHARACTER}|${URL_GROUP}|${URL_BRACKET_GROUP})*(?:[^\s<>()\[\]"'\x60.,;:!?${URL_BOUNDARY}]|${URL_GROUP}|${URL_BRACKET_GROUP})`;
 
-const TEXT_PATTERN = createTextPattern(PROSE_PATH);
+const TEXT_PATTERN = createTextPattern(LIKELY_FILE);
 // One entry per distinct workspace forge remote; reuse keeps the engine's regex identity stable.
 const textPatternsByForgeReference = new Map<string, RegExp>();
 function textPattern(forgeReferencePattern?: string): RegExp {
   if (!forgeReferencePattern) return TEXT_PATTERN;
   let pattern = textPatternsByForgeReference.get(forgeReferencePattern);
   if (!pattern) {
-    pattern = createTextPattern(PROSE_PATH, forgeReferencePattern);
+    pattern = createTextPattern(LIKELY_FILE, forgeReferencePattern);
     textPatternsByForgeReference.set(forgeReferencePattern, pattern);
+  }
+  return pattern;
+}
+
+function escapePattern(literal: string): string {
+  return literal.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+// Names in prose have no spaces, so a name that only code spans can show stays out.
+const PROSE_NAME = new RegExp(`^${PATH_SEGMENT}${LINE_SUFFIX}$`);
+// Text without a found name is the common case, and every streaming update is one.
+const separatedTextPatternsByForgeReference = new Map<string, RegExp>();
+/** Links the names in `namedFiles` in place of every likely bare name. */
+function namedTextPattern(
+  namedFiles: ReadonlyMap<string, InlinePathTarget>,
+  forgeReferencePattern = "",
+): RegExp {
+  const names = [...namedFiles.keys()]
+    .filter((name) => PROSE_NAME.test(name))
+    // `run.py:12` before `run.py`.
+    .sort((a, b) => b.length - a.length)
+    .map(escapePattern);
+  if (names.length > 0) {
+    return createTextPattern(
+      String.raw`(?:${names.join("|")})(?=(?:${KOREAN_ENDING})?${PATH_END})|${SEPARATED_FILE}`,
+      forgeReferencePattern,
+    );
+  }
+  let pattern = separatedTextPatternsByForgeReference.get(forgeReferencePattern);
+  if (!pattern) {
+    pattern = createTextPattern(SEPARATED_FILE, forgeReferencePattern);
+    separatedTextPatternsByForgeReference.set(forgeReferencePattern, pattern);
   }
   return pattern;
 }
@@ -172,19 +210,36 @@ function createBuiltInLinkCheck(builtInLinkPattern: string) {
 function inlineCodePattern(inlineCodePaths: ReadonlySet<string>): RegExp {
   // The engine accepts regexes on both platforms. Classify complete code spans
   // first, then pass literal matches rather than maintaining a second path grammar.
-  const alternatives = [...inlineCodePaths].map((path) =>
-    path.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"),
-  );
+  const alternatives = [...inlineCodePaths].map(escapePattern);
   return new RegExp(
     String.raw`^(?:https?://[^\s<>]+${alternatives.length ? `|${alternatives.join("|")}` : ""})$`,
   );
 }
 
-function collectInlineCodePaths(
-  source: string,
-  workspaceRoot?: string,
-  commandNames?: ReadonlySet<string>,
-): ReadonlySet<string> {
+// CommonMark code spans replace line endings and strip one surrounding space.
+function readCodeSpan(content: string): string {
+  const value = content.replace(/\r\n?|\n/g, " ");
+  const isPadded = value.startsWith(" ") && value.endsWith(" ") && /[^ ]/.test(value);
+  return isPadded ? value.slice(1, -1) : value;
+}
+
+interface HostLinkOptions {
+  workspaceRoot?: string;
+  commandNames?: ReadonlySet<string>;
+  namedFiles?: ReadonlyMap<string, InlinePathTarget>;
+}
+
+function isInlineCodePath(
+  value: string,
+  { workspaceRoot, commandNames, namedFiles }: HostLinkOptions,
+): boolean {
+  if (value.startsWith("/") && commandNames?.has(value.slice(1))) return true;
+  if (namedFiles && readFileName(value)) return namedFiles.has(value);
+  const classification = classifyAssistantFileLink(value, { workspaceRoot });
+  return classification !== null && classification.kind !== "external";
+}
+
+function collectInlineCodePaths(source: string, options: HostLinkOptions): ReadonlySet<string> {
   const paths = new Set<string>();
   const previousEnds = new Map<number, number>();
   // Collect candidates between consecutive runs of equal length. The engine owns
@@ -196,22 +251,90 @@ function collectInlineCodePaths(
     const previousEnd = previousEnds.get(length);
     previousEnds.set(length, match.index + length);
     if (previousEnd === undefined) continue;
-    let value = source.slice(previousEnd, match.index).replace(/\r\n?|\n/g, " ");
-    // CommonMark code spans replace line endings and strip one surrounding space.
-    if (value.startsWith(" ") && value.endsWith(" ") && /[^ ]/.test(value)) {
-      value = value.slice(1, -1);
-    }
-    const classification = classifyAssistantFileLink(value, { workspaceRoot });
-    if (
-      (classification && classification.kind !== "external") ||
-      (value.startsWith("/") && commandNames?.has(value.slice(1)))
-    )
-      paths.add(value);
+    const value = readCodeSpan(source.slice(previousEnd, match.index));
+    if (isInlineCodePath(value, options)) paths.add(value);
   }
   return paths;
 }
 
+const CODE_SPAN = /(?<![`\\])(`+)(?!`)([\s\S]*?[^`])\1(?!`)/g;
+// Any ending counts here. `~` may start strikethrough, which the engine removes.
+const NAME_IN_PROSE = new RegExp(
+  String.raw`(?<![a-zA-Z0-9${PATH_NON_ASCII}_@.%\x2b:/\\-])(?:${PATH_SEGMENT}\.[a-zA-Z0-9]{1,10}${LINE_SUFFIX}(?=${KOREAN_ENDING}${PATH_END})|${PATH_SEGMENT}${LINE_SUFFIX}${PATH_END})`,
+  "g",
+);
+
+/** The file names that Markdown shows, by their text: whole code spans and bare names in prose. */
+export function collectFileNames(source: string): ReadonlyMap<string, FileNameReference> {
+  const names = new Map<string, FileNameReference>();
+  function add(text: string, name = text) {
+    const reference = readFileName(name);
+    if (reference) names.set(text, reference);
+  }
+  // `@report.md` in prose mentions `report.md`.
+  function addFromProse(text: string) {
+    add(text, text.replace(/^@/, ""));
+  }
+  for (const block of readTextBlocks(source)) {
+    const prose = block.replace(CODE_SPAN, (_span, _fence: string, content: string) => {
+      add(readCodeSpan(content));
+      return " ";
+    });
+    for (const [text] of prose.replace(/\\([!-/:-@[-`{-~])/g, "$1").matchAll(NAME_IN_PROSE)) {
+      addFromProse(text);
+      // The underscores are part of the name, or emphasis that the engine removes.
+      const inner = text.replace(/^_+|_+$/g, "");
+      if (inner !== text) addFromProse(inner);
+    }
+  }
+  return names;
+}
+
+/** The text of each block, without code blocks. */
+function readTextBlocks(source: string): string[] {
+  const blocks: string[] = [];
+  const state = createBlockScanState();
+  let block = "";
+  let cursor = 0;
+  while (cursor < source.length) {
+    const { contentEnd, nextLineStart } = findLineEnd(source, cursor);
+    const line = classifyBlockLine(state, source, cursor, contentEnd);
+    cursor = nextLineStart;
+    if (line.kind === "text") {
+      block += source.slice(line.afterQuotes, nextLineStart);
+      continue;
+    }
+    blocks.push(block);
+    block = "";
+    if (line.kind === "fence") {
+      const close = findClosingFence(
+        source,
+        nextLineStart,
+        line.quoteDepth,
+        line.maxCloseIndent,
+        line.listMinIndent,
+        line.char,
+        line.length,
+      );
+      cursor = close.closed ? close.closeLineEnd : close.exitedAt;
+    }
+  }
+  blocks.push(block);
+  return blocks;
+}
+
 type LinkSourceType = "markdown" | "text" | "inline-code";
+
+function namedLinkSource(
+  namedFiles: ReadonlyMap<string, InlinePathTarget>,
+  url: string,
+  sourceType?: LinkSourceType,
+): AssistantFileLinkSource {
+  const source = markdownLinkSource(url, sourceType);
+  // An authored link names its own destination.
+  const file = isRecognizedLink({ sourceType }) ? namedFiles.get(url) : undefined;
+  return file ? { ...source, file } : source;
+}
 
 export function markdownLinkSource(
   url: string,
@@ -283,6 +406,11 @@ interface MarkdownSourceOptions {
   destinations?: MarkdownDestinations;
   /** Extra links to recognize in prose, after Paseo's own. Code spans are not matched. */
   matcherPatterns?: readonly MarkdownMatcherPattern[];
+  /**
+   * The files that the host found for the names in this text. With it, a relative name or path
+   * the host did not find stays plain text; without it, every likely name is a link.
+   */
+  namedFiles?: ReadonlyMap<string, InlinePathTarget>;
 }
 
 /** Read-only because every mount that asks for the same source gets the same object. */
@@ -308,6 +436,7 @@ interface PreparedSourceCacheEntry {
 
 const commandNamesKeyCache = new WeakMap<ReadonlySet<string>, string>();
 const matcherPatternsKeyCache = new WeakMap<readonly MarkdownMatcherPattern[], string>();
+const namedFilesKeyCache = new WeakMap<ReadonlyMap<string, InlinePathTarget>, string>();
 
 function encodeOptionalString(value: string | undefined): string {
   return value !== undefined ? `${value.length}:${value}` : "-";
@@ -344,6 +473,18 @@ function getMatcherPatternsCacheKey(
   return key;
 }
 
+function getNamedFilesCacheKey(
+  namedFiles: ReadonlyMap<string, InlinePathTarget> | undefined,
+): string {
+  // An empty map links fewer names than no map.
+  if (!namedFiles) return "-";
+  const cached = namedFilesKeyCache.get(namedFiles);
+  if (cached !== undefined) return cached;
+  const key = JSON.stringify([...namedFiles]);
+  namedFilesKeyCache.set(namedFiles, key);
+  return key;
+}
+
 function buildOptionsCacheKey(
   workspaceRoot: string | undefined,
   options: MarkdownSourceOptions,
@@ -354,7 +495,8 @@ function buildOptionsCacheKey(
     `${options.destinations === "https" ? "h" : "d"}|` +
     `${encodeOptionalString(options.forgeReferencePattern)}|` +
     `${getCommandNamesCacheKey(options.commandNames)}|` +
-    `${getMatcherPatternsCacheKey(options.matcherPatterns)}`
+    `${getMatcherPatternsCacheKey(options.matcherPatterns)}|` +
+    `${getNamedFilesCacheKey(options.namedFiles)}`
   );
 }
 
@@ -420,6 +562,16 @@ export function createMarkdownSourcePreparer({
 // Shared by every message and outlives them, so reopening a chat does not parse it again.
 export const prepareMarkdownSource = createMarkdownSourcePreparer();
 
+function getOwnTextPattern({
+  destinations,
+  forgeReferencePattern,
+  namedFiles,
+}: MarkdownSourceOptions): RegExp {
+  if (destinations === "https") return httpsTextPattern(forgeReferencePattern);
+  if (namedFiles) return namedTextPattern(namedFiles, forgeReferencePattern);
+  return textPattern(forgeReferencePattern);
+}
+
 function adaptMarkdownSource(
   source: string,
   workspaceRoot: string | undefined,
@@ -437,18 +589,20 @@ function adaptMarkdownSource(
       mdastExtensions: [gfmTableFromMarkdown()],
     }));
   const httpsOnly = options.destinations === "https";
-  const ownTextPattern = httpsOnly
-    ? httpsTextPattern(options.forgeReferencePattern)
-    : textPattern(options.forgeReferencePattern);
+  const namedFiles = httpsOnly ? undefined : options.namedFiles;
+  const ownTextPattern = getOwnTextPattern({ ...options, namedFiles });
   const builtInLinkPattern = `^(?:${ownTextPattern.source})$`;
   const metadata = {
     linkRecognition: {
       text: withMatcherPatterns(ownTextPattern, options.matcherPatterns),
       inlineCode: httpsOnly
         ? HTTPS_INLINE_CODE_PATTERN
-        : inlineCodePattern(collectInlineCodePaths(source, workspaceRoot, options.commandNames)),
+        : inlineCodePattern(collectInlineCodePaths(source, { ...options, workspaceRoot })),
     },
-    linkSource: markdownLinkSource,
+    // Stable while text streams, because link previews depend on it.
+    linkSource: namedFiles?.size
+      ? (url: string, sourceType?: LinkSourceType) => namedLinkSource(namedFiles, url, sourceType)
+      : markdownLinkSource,
     isBuiltInLink: createBuiltInLinkCheck(builtInLinkPattern),
     builtInLinkPattern,
   };

@@ -24,6 +24,7 @@ import {
   useAssistantFileLinkEnvironment,
   type AssistantFileLinkSource,
 } from "@/assistant-file-links";
+import { useNamedFiles } from "@/assistant-file-links/use-named-files";
 import type { MarkdownPhase } from "@/hooks/use-revealed-text";
 import { isRasterImagePath } from "@/attachments/file-types";
 import { useStableEvent } from "@/hooks/use-stable-event";
@@ -578,35 +579,35 @@ function MarkdownPartBody({
     <LinkModeContext.Provider value={linkMode}>
       <CodeFenceDocument markdown={markdown} streaming={streaming} messagePhase={messagePhase}>
         <MarkdownLinkModifierContext.Provider value={linkModifierRef}>
-        <MarkdownLinkPreviewContext.Provider value={linkPreview}>
-        <LinkMenu describeLink={describeLink}>
-          <MarkdownBlockStack imageSources={imageSources}>
-            {segments.map((segment) =>
-              segment.kind === "fence" ? (
-                <Fragment key={segment.key}>{segment.element}</Fragment>
-              ) : (
-                <MarkdownText
-                  key={segment.key}
-                  markdown={segment.source}
-                  uniProps={textStyle}
-                  flavor="github"
-                  selectable={selectable}
-                  md4cFlags={softBreaks === "join" ? JOINED_SOFT_BREAKS_MD4C_FLAGS : MD4C_FLAGS}
-                  linkRecognition={linkRecognition}
-                  enableTaskListItemToggle={false}
-                  enableLinkPreview={false}
-                  enableBlockContextMenu={false}
-                  // JS reveal owns pacing; native fade animation is a separate experiment.
-                  streamingAnimation={false}
-                  onLinkPress={pressLink}
-                  onImagePress={onImagePress}
-                  renderers={isWeb ? WEB_RENDERERS : undefined}
-                />
-              ),
-            )}
-          </MarkdownBlockStack>
-        </LinkMenu>
-        </MarkdownLinkPreviewContext.Provider>
+          <MarkdownLinkPreviewContext.Provider value={linkPreview}>
+            <LinkMenu describeLink={describeLink}>
+              <MarkdownBlockStack imageSources={imageSources}>
+                {segments.map((segment) =>
+                  segment.kind === "fence" ? (
+                    <Fragment key={segment.key}>{segment.element}</Fragment>
+                  ) : (
+                    <MarkdownText
+                      key={segment.key}
+                      markdown={segment.source}
+                      uniProps={textStyle}
+                      flavor="github"
+                      selectable={selectable}
+                      md4cFlags={softBreaks === "join" ? JOINED_SOFT_BREAKS_MD4C_FLAGS : MD4C_FLAGS}
+                      linkRecognition={linkRecognition}
+                      enableTaskListItemToggle={false}
+                      enableLinkPreview={false}
+                      enableBlockContextMenu={false}
+                      // JS reveal owns pacing; native fade animation is a separate experiment.
+                      streamingAnimation={false}
+                      onLinkPress={pressLink}
+                      onImagePress={onImagePress}
+                      renderers={isWeb ? WEB_RENDERERS : undefined}
+                    />
+                  ),
+                )}
+              </MarkdownBlockStack>
+            </LinkMenu>
+          </MarkdownLinkPreviewContext.Provider>
         </MarkdownLinkModifierContext.Provider>
       </CodeFenceDocument>
     </LinkModeContext.Provider>
@@ -680,6 +681,7 @@ const MarkdownPart = memo(function MarkdownPart({
     return (stabilizerRef.current ??= createStreamingMarkdownStabilizer()).stabilize(text);
   }, [streaming, preStabilized, text]);
   const workspaceRoot = resolveHostMarkdownWorkspaceRoot(destinations, imageContext, environment);
+  const namedFiles = useNamedFiles({ text: stabilizedText, streaming, enabled: !httpsOnly });
   const prepared = usePreparedMarkdownSource(
     stabilizedText,
     workspaceRoot,
@@ -688,6 +690,7 @@ const MarkdownPart = memo(function MarkdownPart({
       forgeReferencePattern: activeForgeShorthand?.pattern,
       destinations,
       matcherPatterns: activeMatchers?.patterns,
+      namedFiles,
     },
     { streaming },
   );

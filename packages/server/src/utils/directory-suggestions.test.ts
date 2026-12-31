@@ -1,6 +1,7 @@
 import { createHook } from "node:async_hooks";
 import { execFileSync, spawn, type ChildProcess } from "node:child_process";
 import {
+  chmodSync,
   existsSync,
   mkdtempSync,
   mkdirSync,
@@ -9,6 +10,7 @@ import {
   rmSync,
   symlinkSync,
   unlinkSync,
+  utimesSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -19,8 +21,10 @@ import { isPlatform } from "../test-utils/platform.js";
 import { startPathContainmentMetrics, stopPathContainmentMetrics } from "./path.js";
 import { startGitCommandMetrics, stopGitCommandMetrics } from "./run-git-command.js";
 import {
+  findFilesByNames,
   searchDirectoryEntries,
   WORKSPACE_SEARCH_HIDDEN_DIRECTORIES,
+  type FindFilesByNamesOptions,
 } from "./directory-suggestions.js";
 import type { FilesystemEntry, ReadDirectory } from "./search-filesystem.js";
 
@@ -1510,6 +1514,362 @@ describe("filesystem threads held by concurrent searches", () => {
     const peak = await peakPendingFilesystemRequests(searchWhileTyping);
 
     expect(peak).toBe(0);
+  });
+});
+
+describe("findFilesByNames", () => {
+  let parent: string;
+  let root: string;
+
+  beforeEach(() => {
+    parent = realpathSync.native(mkdtempSync(path.join(tmpdir(), "find-files-by-names-")));
+    root = path.join(parent, "workspace");
+    mkdirSync(root);
+  });
+
+  afterEach(() => {
+    rmSync(parent, { recursive: true, force: true });
+  });
+
+  function writeFiles(...relativePaths: string[]): void {
+    for (const relativePath of relativePaths) {
+      const target = path.join(root, relativePath);
+      mkdirSync(path.dirname(target), { recursive: true });
+      writeFileSync(target, "");
+    }
+  }
+
+  function find(names: string[], options: Partial<FindFilesByNamesOptions> = {}) {
+    return findFilesByNames({
+      root,
+      names,
+      traversableHiddenDirectoryNames: WORKSPACE_SEARCH_HIDDEN_DIRECTORIES,
+      respectGitIgnore: true,
+      ...options,
+    });
+  }
+
+  // Changes each folder after it is listed, so a second walk cannot reuse the cached listing.
+  function recordReads() {
+    const folders: string[] = [];
+    let changes = 0;
+    const readDirectory: ReadDirectory = async (directory) => {
+      folders.push(path.relative(root, directory).split(path.sep).join("/") || ".");
+      const entries = readdirSync(directory, { withFileTypes: true });
+      changes += 1;
+      utimesSync(directory, changes, changes);
+      return entries.map((entry) => ({
+        name: entry.name,
+        kind: entry.isDirectory() ? "directory" : "file",
+      }));
+    };
+    return { folders, readDirectory };
+  }
+
+  it("answers a name that one file has with its relative path", async () => {
+    writeFiles("reports/2026/Q3 budget.xlsx", "Звіт.docx", "a/b/export.made-up");
+
+    await expect(find(["Q3 budget.xlsx", "Звіт.docx", "export.made-up"])).resolves.toEqual([
+      { name: "Q3 budget.xlsx", path: "reports/2026/Q3 budget.xlsx" },
+      { name: "Звіт.docx", path: "Звіт.docx" },
+      { name: "export.made-up", path: "a/b/export.made-up" },
+    ]);
+  });
+
+  it("leaves out a name that no file or more than one file has", async () => {
+    writeFiles("a/twice.md", "b/twice.md", "README.md", "docs/README.md", "a/folder.md/in.txt");
+
+    await expect(find(["missing.md", "twice.md", "README.md", "folder.md"])).resolves.toEqual([]);
+  });
+
+  it("prefers the exact place of a path over other files that end with it", async () => {
+    writeFiles("src/main.ts", "packages/app/src/main.ts", "README.md", "docs/README.md");
+
+    await expect(find(["src/main.ts", "./README.md"])).resolves.toEqual([
+      { name: "src/main.ts", path: "src/main.ts" },
+      { name: "./README.md", path: "README.md" },
+    ]);
+  });
+
+  it("finds the one file that ends with a path", async () => {
+    writeFiles("packages/app/src/view.tsx", "a/lib/util.ts", "b/lib/util.ts", "app/other/view.tsx");
+
+    await expect(find(["src/view.tsx", "lib/util.ts", "rc/view.tsx"])).resolves.toEqual([
+      { name: "src/view.tsx", path: "packages/app/src/view.tsx" },
+    ]);
+  });
+
+  it("matches a name across letter case and accent composition", async () => {
+    writeFiles(
+      "docs/ReadMe.md",
+      ...["files/Копій.docx", "Мій.docx"].map((name) => name.normalize("NFD")),
+    );
+
+    const found = await find(["readme.md", "Копій.docx", "Мій.docx"]);
+
+    expect(found.map((file) => ({ name: file.name, path: file.path.normalize("NFC") }))).toEqual([
+      { name: "readme.md", path: "docs/ReadMe.md" },
+      { name: "Копій.docx", path: "files/Копій.docx" },
+      { name: "Мій.docx", path: "Мій.docx" },
+    ]);
+  });
+
+  it("leaves out a name that two files have with other letter case and composition", async () => {
+    writeFiles(...["Мій.docx", "docs/Мій.docx"].map((name) => name.normalize("NFD")));
+
+    await expect(find(["мій.docx"])).resolves.toEqual([]);
+  });
+
+  it("counts files whose name starts with a dot", async () => {
+    writeFiles(".gitignore", "packages/app/.gitignore", "packages/app/.eslintrc.json");
+
+    await expect(find([".gitignore", "./.gitignore", ".eslintrc.json"])).resolves.toEqual([
+      { name: "./.gitignore", path: ".gitignore" },
+      { name: ".eslintrc.json", path: "packages/app/.eslintrc.json" },
+    ]);
+  });
+
+  it.each<[string, (index: number) => FilesystemEntry]>([
+    ["files", (index) => ({ name: `f${index}.txt`, kind: "file" })],
+    ["folders that it skips", (index) => ({ name: `.f${index}`, kind: "directory" })],
+  ])("lets other work run while it goes through many %s", async (_case, makeEntry) => {
+    let turns = 0;
+    let nextTurn: NodeJS.Immediate | undefined;
+    const countTurn = () => {
+      turns += 1;
+      nextTurn = setImmediate(countTurn);
+    };
+    // Counting starts at the listing: the calls before it wait for the filesystem.
+    const readDirectory: ReadDirectory = async () => {
+      nextTurn = setImmediate(countTurn);
+      return Array.from({ length: 3_500 }, (_, index) => makeEntry(index));
+    };
+
+    await find(["missing.md"], { readDirectory });
+    clearImmediate(nextTurn);
+
+    expect(turns).toBeGreaterThanOrEqual(3);
+  });
+
+  it("walks the folder once for all names", async () => {
+    writeFiles("a/one.md", "a/deep/two.md", "b/three.md", "b/deep/four.md");
+    const { folders, readDirectory } = recordReads();
+
+    const found = await find(["one.md", "two.md", "three.md", "deep/four.md", "missing.md"], {
+      readDirectory,
+    });
+
+    expect(found.map((file) => file.path)).toEqual([
+      "a/one.md",
+      "a/deep/two.md",
+      "b/three.md",
+      "b/deep/four.md",
+    ]);
+    expect(folders.sort()).toEqual([".", "a", "a/deep", "b", "b/deep"]);
+  });
+
+  it("does not walk when each path is at its exact place", async () => {
+    writeFiles("src/main.ts", "docs/guide.md");
+    const { folders, readDirectory } = recordReads();
+
+    const found = await find(["src/main.ts", "docs/guide.md"], { readDirectory });
+
+    expect(found.map((file) => file.path)).toEqual(["src/main.ts", "docs/guide.md"]);
+    expect(folders).toEqual([]);
+  });
+
+  it("refuses names that are not a file name or a relative path", async () => {
+    writeFiles("inside.md", "src/inside.ts");
+    writeFileSync(path.join(parent, "outside.md"), "");
+    const { folders, readDirectory } = recordReads();
+
+    const found = await find(
+      [
+        "",
+        " ",
+        ".",
+        "src/",
+        "../outside.md",
+        "src/../inside.md",
+        "..\\outside.md",
+        path.join(root, "inside.md"),
+        "C:\\inside.md",
+        "~/inside.md",
+        "inside.md\0",
+      ],
+      { readDirectory },
+    );
+
+    expect({ found, folders }).toEqual({ found: [], folders: [] });
+  });
+
+  it.skipIf(isWindows)("does not follow a symlink out of the folder", async () => {
+    mkdirSync(path.join(parent, "elsewhere"));
+    writeFileSync(path.join(parent, "elsewhere", "secret.md"), "");
+    symlinkSync(path.join(parent, "elsewhere"), path.join(root, "linked"));
+    symlinkSync(path.join(parent, "elsewhere", "secret.md"), path.join(root, "alias.md"));
+
+    await expect(find(["secret.md", "linked/secret.md", "alias.md"])).resolves.toEqual([]);
+  });
+
+  it("finds a file that is ignored or in a hidden folder at its exact place only", async () => {
+    initGitRepo(root, "*.log\ngenerated/\n");
+    writeFiles("debug.log", "generated/notes.md", ".storybook/main.ts");
+
+    await expect(
+      find(["debug.log", "generated/notes.md", "notes.md", ".storybook/main.ts", "main.ts"]),
+    ).resolves.toEqual([
+      { name: "debug.log", path: "debug.log" },
+      { name: "generated/notes.md", path: "generated/notes.md" },
+      { name: ".storybook/main.ts", path: ".storybook/main.ts" },
+    ]);
+  });
+
+  it("answers only a path at its exact place when the walk reaches its limit", async () => {
+    // Ten entries. The walk reaches the second `a.md` last.
+    writeFiles("a.md", "b/in/x.md", "far/1/2/3/4/a.md");
+    const names = ["a.md", "x.md", "in/x.md", "b/in/x.md"];
+
+    await expect(find(names, { maxEntriesScanned: 9 })).resolves.toEqual([
+      { name: "b/in/x.md", path: "b/in/x.md" },
+    ]);
+    await expect(find(names, { maxEntriesScanned: 10 })).resolves.toEqual([
+      { name: "x.md", path: "b/in/x.md" },
+      { name: "in/x.md", path: "b/in/x.md" },
+      { name: "b/in/x.md", path: "b/in/x.md" },
+    ]);
+  });
+
+  it.each([
+    ["the deadline passes", { deadlineMs: 1_000 }],
+    ["a folder does not answer", { readTimeoutMs: 100 }],
+  ])("answers only a path at its exact place when %s", async (_case, limits) => {
+    writeFiles("a.md", "b/x.md", "stuck/a.md");
+    const { readDirectory: read } = recordReads();
+    let settle = () => {};
+    const readDirectory: ReadDirectory = (directory) =>
+      path.basename(directory) === "stuck"
+        ? new Promise((resolve) => {
+            settle = () => resolve([]);
+          })
+        : read(directory);
+
+    const found = await find(["a.md", "x.md", "b/x.md"], { ...limits, readDirectory });
+    settle();
+
+    expect(found).toEqual([{ name: "b/x.md", path: "b/x.md" }]);
+  });
+
+  function readDirectoryFailingOn(folder: string, code: string): ReadDirectory {
+    const { readDirectory: read } = recordReads();
+    return async (directory) => {
+      if (path.basename(directory) === folder)
+        throw Object.assign(new Error(`${code}: scandir`), { code });
+      return read(directory);
+    };
+  }
+
+  it.each(["EACCES", "EPERM", "ENOENT", "ENOTDIR"])(
+    "still answers bare names beside a folder whose read fails with %s",
+    async (code) => {
+      writeFiles("a.md", "locked/b.md");
+      const readDirectory = readDirectoryFailingOn("locked", code);
+
+      await expect(find(["a.md", "b.md"], { readDirectory })).resolves.toEqual([
+        { name: "a.md", path: "a.md" },
+      ]);
+    },
+  );
+
+  it.skipIf(isWindows || process.getuid?.() === 0)(
+    "still answers bare names beside a folder that this user may not read",
+    async () => {
+      writeFiles("a.md", "locked/b.md");
+      chmodSync(path.join(root, "locked"), 0o000);
+      try {
+        await expect(find(["a.md", "b.md"])).resolves.toEqual([{ name: "a.md", path: "a.md" }]);
+      } finally {
+        chmodSync(path.join(root, "locked"), 0o700);
+      }
+    },
+  );
+
+  it.each(["EIO", "EMFILE", "ETIMEDOUT"])(
+    "answers only a path at its exact place when the read of a folder fails with %s",
+    async (code) => {
+      writeFiles("a.md", "b/x.md", "bad/a.md");
+      const readDirectory = readDirectoryFailingOn("bad", code);
+      // A search shares its folder listings with the lookup.
+      await searchDirectoryEntries({ root, query: "a.md", pathFormat: "relative", readDirectory });
+
+      await expect(find(["a.md", "x.md", "b/x.md"], { readDirectory })).resolves.toEqual([
+        { name: "b/x.md", path: "b/x.md" },
+      ]);
+    },
+  );
+
+  it("counts a file at any depth", async () => {
+    const deep = Array.from({ length: 16 }, (_, index) => `d${index}`).join("/");
+    writeFiles("near.md", `${deep}/near.md`, `${deep}/deep.md`);
+
+    await expect(find(["near.md", "deep.md"])).resolves.toEqual([
+      { name: "deep.md", path: `${deep}/deep.md` },
+    ]);
+  });
+
+  it("prefers the exact spelling when names differ only in letter case", async () => {
+    writeFiles("ui/button.tsx", "components/Button.tsx", "a/lib/Menu.tsx", "b/lib/menu.tsx");
+    writeFiles("one/Icon.tsx", "two/Icon.tsx", "three/icon.tsx");
+
+    await expect(
+      find(["Button.tsx", "button.tsx", "BUTTON.tsx", "lib/menu.tsx", "Icon.tsx", "icon.tsx"]),
+    ).resolves.toEqual([
+      { name: "Button.tsx", path: "components/Button.tsx" },
+      { name: "button.tsx", path: "ui/button.tsx" },
+      { name: "lib/menu.tsx", path: "b/lib/menu.tsx" },
+      { name: "icon.tsx", path: "three/icon.tsx" },
+    ]);
+  });
+
+  it("finds a folder at its exact place only", async () => {
+    writeFiles("packages/app/a.ts", ".github/ci.yml", "docs/.github/ci.yml", "docs/site.d/a.ts");
+    // A file deeper in the tree has the name of this folder.
+    writeFiles("guide.d/a.ts", "docs/guide.d");
+
+    await expect(
+      find(["./packages/app", "docs/.github", ".github", "site.d", "guide.d"]),
+    ).resolves.toEqual([
+      { name: "./packages/app", path: "packages/app" },
+      { name: "docs/.github", path: "docs/.github" },
+      { name: ".github", path: ".github" },
+    ]);
+  });
+
+  it.skipIf(isWindows)("stays out of an excluded folder unless the walk starts in it", async () => {
+    writeFiles("Library/Mail/letter.md", "Library/a.md", "notes/a.md");
+    const library = path.join(root, "Library");
+    symlinkSync(path.join(library, "Mail", "letter.md"), path.join(library, "Mail", "link.md"));
+    const excludedDiscoveryPaths = [library];
+
+    await expect(find(["letter.md", "a.md"], { excludedDiscoveryPaths })).resolves.toEqual([
+      { name: "a.md", path: "notes/a.md" },
+    ]);
+    await expect(
+      find(["letter.md", "link.md"], { root: library, excludedDiscoveryPaths }),
+    ).resolves.toEqual([
+      { name: "letter.md", path: "Mail/letter.md" },
+      { name: "link.md", path: "Mail/link.md" },
+    ]);
+  });
+
+  it("does not count a private file against a visible one", async () => {
+    writeFiles("key.txt", "docs/key.txt", "secret/only.txt");
+
+    await expect(
+      find(["key.txt", "only.txt", "secret/only.txt"], {
+        isPrivate: (relativePath) => !relativePath.startsWith("docs/"),
+      }),
+    ).resolves.toEqual([{ name: "key.txt", path: "docs/key.txt" }]);
   });
 });
 

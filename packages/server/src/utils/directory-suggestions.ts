@@ -8,7 +8,6 @@ import {
   lstat,
   readdir,
   realpath,
-  StalledFilesystemCallError,
   stat,
   type FilesystemEntry,
   type FilesystemInfo,
@@ -82,7 +81,7 @@ interface WalkStart {
 interface WalkChildrenOptions {
   parent: WalkStart;
   depth: number;
-  input: SearchInput;
+  input: WalkInput;
   visited: Set<string>;
 }
 
@@ -121,6 +120,12 @@ const DEFAULT_LIMIT = 30;
 const MAX_LIMIT = 100;
 const DEFAULT_MAX_DEPTH = 12;
 const DEFAULT_MAX_ENTRIES_SCANNED = 20_000;
+// A name lookup has no use for a partial walk, so it goes further than a search does.
+const NAME_LOOKUP_MAX_ENTRIES_SCANNED = 50_000;
+// A walk over listings in memory never waits, and every terminal and chat of the daemon stops with it.
+const NAME_LOOKUP_ENTRIES_PER_TURN = 1_000;
+// The user may not open a file in such a folder, or the folder is gone.
+const SKIPPED_FOLDER_ERROR_CODES = new Set(["EACCES", "EPERM", "ENOENT", "ENOTDIR"]);
 const DIRECTORY_LIST_CACHE_TTL_MS = 8_000;
 const DIRECTORY_LIST_CACHE_MAX_DIRECTORIES = 4_000;
 const DIRECTORY_LIST_CACHE_MAX_CHILDREN = 200_000;
@@ -177,26 +182,238 @@ const gitIgnoredPathsCache = new Map<string, GitIgnoredPathsCacheEntry>();
 export async function searchDirectoryEntries(
   options: SearchDirectoryEntriesOptions,
 ): Promise<DirectorySuggestionEntry[]> {
-  const deadline = new AbortController();
-  const deadlineTimer = setTimeout(
-    () => deadline.abort(),
-    options.deadlineMs ?? DEFAULT_SEARCH_DEADLINE_MS,
-  );
   const progress: SearchProgress = { input: null, exact: null };
+  const entries = await runUntilDeadline(options.deadlineMs, (signal) =>
+    runSearch({ options, progress, signal }),
+  );
+  return entries ?? collectResults(progress);
+}
+
+// Stalled folders each cost a read timeout, so a walk can take longer than the caller waits. Past
+// the deadline the answer is null, and what the search found so far is the caller's result.
+async function runUntilDeadline<T>(
+  deadlineMs: number = DEFAULT_SEARCH_DEADLINE_MS,
+  run: (signal: AbortSignal) => Promise<T>,
+): Promise<T | null> {
+  const deadline = new AbortController();
+  const deadlineTimer = setTimeout(() => deadline.abort(), deadlineMs);
   const expired = new Promise<null>((resolve) =>
     deadline.signal.addEventListener("abort", () => resolve(null), { once: true }),
   );
-  const search = runSearch({ options, progress, signal: deadline.signal });
+  const search = run(deadline.signal);
   try {
-    // Stalled folders each cost a read timeout, so a walk can take longer than the caller waits.
-    // Whatever it found by the deadline is the answer.
-    return (await Promise.race([search, expired])) ?? collectResults(progress);
+    return await Promise.race([search, expired]);
   } finally {
     clearTimeout(deadlineTimer);
     deadline.abort();
     // An abandoned search finishes or fails on its own; nobody is left to report it to.
     search.catch(() => undefined);
   }
+}
+
+export interface FindFilesByNamesOptions {
+  root: string;
+  // File names, or paths relative to `root`.
+  names: readonly string[];
+  traversableHiddenDirectoryNames?: readonly string[];
+  respectGitIgnore?: boolean;
+  // Absolute paths that the walk never enters, unless the root is inside one.
+  excludedDiscoveryPaths?: readonly string[];
+  // Whether a path relative to the root is hidden from the caller. It then counts as missing.
+  isPrivate?: (relativePath: string) => boolean;
+  maxEntriesScanned?: number;
+  deadlineMs?: number;
+  readTimeoutMs?: number;
+  readDirectory?: ReadDirectory;
+}
+
+export interface NamedFile {
+  name: string;
+  // Relative to the root, as the file is spelled on disk.
+  path: string;
+}
+
+interface AskedName {
+  name: string;
+  relativePath: string;
+  isPath: boolean;
+  matchKey: string;
+  // The file or folder at the exact place that the name gives, from the root.
+  exactPath: string | null;
+  // Paths with this name, spelled as asked or with other letter case. Two of a kind already mean
+  // that the name is ambiguous, so neither holds more.
+  sameSpelling: Map<string, string>;
+  otherSpelling: Map<string, string>;
+}
+
+/**
+ * Finds the file each name stands for. A path names the file at that place, or else the one file
+ * that ends with it; a bare name must belong to one file only. A folder counts at its exact place
+ * only. A name without an answer is left out.
+ */
+export async function findFilesByNames(options: FindFilesByNamesOptions): Promise<NamedFile[]> {
+  const asked = [...new Set(options.names)]
+    .map(readAskedName)
+    .filter((name): name is AskedName => name !== null);
+  if (asked.length === 0) return [];
+  const isComplete = await runUntilDeadline(options.deadlineMs, (signal) =>
+    matchAskedNames({ options, asked, signal }),
+  );
+  return asked.flatMap((name) => {
+    const exactPath = name.isPath ? name.exactPath : null;
+    // The part of the tree that an incomplete walk left out can hold a second file with the name.
+    const match = exactPath ?? (isComplete ? findOnlyMatch(name) : null);
+    return match ? [{ name: name.name, path: match }] : [];
+  });
+}
+
+// `Button.tsx` beside `button.tsx` is the first one only. `readme.md` alone can be `README.md`.
+function findOnlyMatch({ sameSpelling, otherSpelling }: AskedName): string | null {
+  const matches = sameSpelling.size > 0 ? sameSpelling : otherSpelling;
+  const [match] = matches.values();
+  return match !== undefined && matches.size === 1 ? match : null;
+}
+
+function readAskedName(name: string): AskedName | null {
+  const normalized = name.replace(/\\/g, "/");
+  const segments = normalized.split("/");
+  const last = segments.at(-1)?.trim();
+  if (
+    !last ||
+    last === "." ||
+    name.includes("\0") ||
+    normalized.startsWith("/") ||
+    /^[A-Za-z]:/.test(normalized) ||
+    segments[0] === "~" ||
+    segments.includes("..")
+  )
+    return null;
+  const relativePath = segments.filter((segment) => segment && segment !== ".").join("/");
+  return {
+    name,
+    relativePath,
+    isPath: segments.length > 1,
+    matchKey: toMatchKey(relativePath),
+    exactPath: null,
+    sameSpelling: new Map(),
+    otherSpelling: new Map(),
+  };
+}
+
+// macOS lists accented names decomposed; people and agents type them composed.
+function toMatchKey(filePath: string): string {
+  return filePath.normalize("NFC").toLowerCase();
+}
+
+/** Fills in the matches of each name. Answers whether it saw the whole tree. */
+async function matchAskedNames({
+  options,
+  asked,
+  signal,
+}: {
+  options: FindFilesByNamesOptions;
+  asked: AskedName[];
+  signal: AbortSignal;
+}): Promise<boolean> {
+  const root = await resolveDirectory(options.root);
+  if (!root) return true;
+
+  await Promise.all(
+    asked.map(async (name) => {
+      const entry = await findEntryAt(root, name.relativePath);
+      if (!entry) return;
+      const relativePath = normalizeRelativePath(root, entry.path);
+      if (options.isPrivate?.(relativePath)) return;
+      name.exactPath = relativePath;
+      matchesWithSpellingOf(name, relativePath).set(relativePath.normalize("NFC"), relativePath);
+    }),
+  );
+  const askedByLastSegment = new Map<string, AskedName[]>();
+  for (const name of asked) {
+    if (name.isPath && name.exactPath) continue;
+    const lastSegment = name.matchKey.slice(name.matchKey.lastIndexOf("/") + 1);
+    const sameEnd = askedByLastSegment.get(lastSegment);
+    if (sameEnd) sameEnd.push(name);
+    else askedByLastSegment.set(lastSegment, [name]);
+  }
+  if (askedByLastSegment.size === 0) return true;
+
+  let hasUnansweredFolder = false;
+  let passedEntries = 0;
+  const excludedPaths = await resolveExistingPaths(options.excludedDiscoveryPaths ?? []);
+  const input: WalkInput = {
+    root,
+    includeFiles: true,
+    includeDotFiles: true,
+    hiddenDirectoryNames: new Set(options.traversableHiddenDirectoryNames ?? []),
+    maxDepth: Infinity,
+    gitIgnoredPaths: options.respectGitIgnore ? await loadGitIgnoredPaths(root) : new Set(),
+    excludedDiscoveryPaths: new Set(
+      [...excludedPaths].filter((excludedPath) => !isPathInsideRoot(excludedPath, root)),
+    ),
+    readDirectory: options.readDirectory,
+    readTimeoutMs: options.readTimeoutMs,
+    signal,
+    onUnansweredFolder: () => {
+      hasUnansweredFolder = true;
+    },
+    onEntry: () => {
+      passedEntries += 1;
+      return passedEntries % NAME_LOOKUP_ENTRIES_PER_TURN === 0
+        ? new Promise((resolve) => setImmediate(resolve))
+        : undefined;
+    },
+  };
+  const start: WalkStart = { visiblePath: root, resolvedPath: root };
+  const maxEntriesScanned = options.maxEntriesScanned ?? NAME_LOOKUP_MAX_ENTRIES_SCANNED;
+  let scanned = 0;
+  for await (const entry of walkChildren({
+    parent: start,
+    depth: 1,
+    input,
+    visited: new Set([root]),
+  })) {
+    scanned += 1;
+    if (signal.aborted || scanned > maxEntriesScanned) return false;
+    if (entry.kind === "file") {
+      matchFile({ root, entry, askedByLastSegment, isPrivate: options.isPrivate });
+    }
+  }
+  // A folder that this user may not read does not count: a link could not open a file in it, and
+  // one such folder must not take the links away from the whole tree.
+  return !signal.aborted && !hasUnansweredFolder;
+}
+
+function matchFile({
+  root,
+  entry,
+  askedByLastSegment,
+  isPrivate,
+}: {
+  root: string;
+  entry: TraversedEntry;
+  askedByLastSegment: ReadonlyMap<string, AskedName[]>;
+  isPrivate: FindFilesByNamesOptions["isPrivate"];
+}): void {
+  const candidates = askedByLastSegment.get(toMatchKey(entry.name));
+  if (!candidates) return;
+  const relativePath = normalizeRelativePath(root, entry.visiblePath);
+  const entryKey = `/${toMatchKey(relativePath)}`;
+  for (const name of candidates) {
+    if (!entryKey.endsWith(`/${name.matchKey}`)) continue;
+    const matches = matchesWithSpellingOf(name, relativePath);
+    if (matches.size > 1 || isPrivate?.(relativePath)) continue;
+    // A symlink at its exact place keeps the composition the caller typed. A listing has the one on
+    // disk.
+    matches.set(relativePath.normalize("NFC"), relativePath);
+  }
+}
+
+function matchesWithSpellingOf(name: AskedName, relativePath: string): Map<string, string> {
+  const hasSameSpelling = `/${relativePath}`
+    .normalize("NFC")
+    .endsWith(`/${name.relativePath.normalize("NFC")}`);
+  return hasSameSpelling ? name.sameSpelling : name.otherSpelling;
 }
 
 interface SearchProgress {
@@ -283,10 +500,10 @@ async function resolveTypedParent(input: SearchInput): Promise<WalkStart | null>
 }
 
 async function withResolvedSpelling(visiblePath: string, resolvedPath: string): Promise<string> {
-  if (visiblePath.toLowerCase() !== resolvedPath.toLowerCase()) return visiblePath;
+  if (toMatchKey(visiblePath) !== toMatchKey(resolvedPath)) return visiblePath;
 
   // Check the entire changed suffix. A symlink can keep its basename while redirecting
-  // into a parent directory that differs only in case.
+  // into a parent directory that differs only in case or composition.
   let visible = visiblePath;
   let resolved = resolvedPath;
   while (visible !== resolved && visible !== path.parse(visible).root) {
@@ -338,6 +555,7 @@ function buildSearchInput({
     plan,
     includeDirectories,
     includeFiles,
+    includeDotFiles: false,
     matchMode: options.matchMode ?? "fuzzy",
     pathQueryPolicy: options.pathQueryPolicy ?? "slashes",
     pathFormat: options.pathFormat,
@@ -357,42 +575,59 @@ function buildSearchInput({
 
 async function findExactEntry(input: SearchInput): Promise<DirectorySuggestionEntry | null> {
   if (!input.plan.normalizedQuery) return null;
-  const visiblePath = path.resolve(input.root, input.plan.normalizedQuery);
+  const entry = await findEntryAt(input.root, input.plan.normalizedQuery);
+  if (
+    !entry ||
+    (entry.kind === "directory" && !input.includeDirectories) ||
+    (entry.kind === "file" && !input.includeFiles)
+  )
+    return null;
+  return formatEntry(entry, input.root, input.pathFormat);
+}
+
+async function findEntryAt(
+  root: string,
+  relativePath: string,
+): Promise<DirectorySuggestionEntry | null> {
+  const visiblePath = path.resolve(root, relativePath);
   const resolvedPath = await realpath(visiblePath).catch(() => null);
-  if (!resolvedPath || !isPathInsideRoot(input.root, resolvedPath)) return null;
+  if (!resolvedPath || !isPathInsideRoot(root, resolvedPath)) return null;
   // No ignore filtering here: the caller named this exact path, so containment above is the
   // only question left to answer. Filtering belongs to discovery, not retrieval.
   const info = await stat(resolvedPath).catch(() => null);
   const kind = getEntryKind(info);
-  if (
-    !kind ||
-    (kind === "directory" && !input.includeDirectories) ||
-    (kind === "file" && !input.includeFiles)
-  )
-    return null;
-  const entryPath = await withResolvedSpelling(visiblePath, resolvedPath);
-  return formatEntry({ path: entryPath, kind }, input.root, input.pathFormat);
+  return kind ? { path: await withResolvedSpelling(visiblePath, resolvedPath), kind } : null;
 }
 
-interface SearchInput {
+// What a walk needs to know; the rest of a search is about ranking.
+interface WalkInput {
   root: string;
-  plan: QueryPlan;
-  includeDirectories: boolean;
   includeFiles: boolean;
-  matchMode: DirectorySuggestionMatchMode;
-  pathQueryPolicy: PathQueryPolicy;
-  pathFormat: DirectorySuggestionPathFormat;
+  // Pickers offer no dot files, but a second one makes a name ambiguous.
+  includeDotFiles: boolean;
   hiddenDirectoryNames: Set<string>;
-  limit: number;
   maxDepth: number;
-  maxEntriesScanned: number;
-  confidentResultScanThreshold: number | undefined;
   gitIgnoredPaths: Set<string>;
   excludedDiscoveryPaths: Set<string>;
   readDirectory: ReadDirectory | undefined;
   readTimeoutMs: number | undefined;
-  // Aborts when the search deadline passes; walks stop and leave `found` as the answer.
+  // Aborts when the search deadline passes; walks stop and leave what they found as the answer.
   signal: AbortSignal;
+  // Called for a folder whose content stays unknown, because the filesystem gave no answer.
+  onUnansweredFolder?: () => void;
+  // Called for each entry of a listing, also one that the walk skips. The walk waits for the promise.
+  onEntry?: () => Promise<void> | undefined;
+}
+
+interface SearchInput extends WalkInput {
+  plan: QueryPlan;
+  includeDirectories: boolean;
+  matchMode: DirectorySuggestionMatchMode;
+  pathQueryPolicy: PathQueryPolicy;
+  pathFormat: DirectorySuggestionPathFormat;
+  limit: number;
+  maxEntriesScanned: number;
+  confidentResultScanThreshold: number | undefined;
   // Matches ranked so far, so a search cut off at its deadline still has them.
   found: RankedEntry[];
 }
@@ -477,7 +712,7 @@ async function searchTree(
 
 async function* walkBranch(
   entry: TraversedEntry,
-  input: SearchInput,
+  input: WalkInput,
   visited: Set<string>,
 ): AsyncGenerator<TraversedEntry> {
   if (visited.has(entry.resolvedPath)) return;
@@ -499,6 +734,8 @@ async function* walkChildren({
   // Visit siblings first. Only directories can contribute another turn.
   let active: AsyncGenerator<TraversedEntry>[] = [];
   for await (const child of readChildren(parent.resolvedPath, input)) {
+    const pause = input.onEntry?.();
+    if (pause) await pause;
     if (!staysInsideRoot(child, input.root) || !shouldDiscover(child, input)) continue;
     const entry = {
       ...child,
@@ -530,11 +767,11 @@ function staysInsideRoot(entry: ChildEntry, root: string): boolean {
   return !entry.viaSymlink || isPathInsideRoot(root, entry.resolvedPath);
 }
 
-function shouldDiscover(entry: ChildEntry, input: SearchInput): boolean {
+function shouldDiscover(entry: ChildEntry, input: WalkInput): boolean {
   if (isNewlyGitIgnored(entry, input)) return false;
   if (isNewlyExcluded(entry, input)) return false;
   if (entry.kind === "file") {
-    return input.includeFiles && !entry.name.startsWith(".");
+    return input.includeFiles && (input.includeDotFiles || !entry.name.startsWith("."));
   }
   if (IGNORED_DIRECTORY_NAMES.has(entry.name)) return false;
   if (!entry.name.startsWith(".")) return true;
@@ -544,27 +781,27 @@ function shouldDiscover(entry: ChildEntry, input: SearchInput): boolean {
 // Traversal only descends through entries that already passed this check, so every ancestor of
 // a named child is known discoverable and only the entry itself can be newly ignored. A symlink
 // resolves to a path with different ancestors, so it still needs the full walk.
-function isNewlyGitIgnored(entry: ChildEntry, input: SearchInput): boolean {
+function isNewlyGitIgnored(entry: ChildEntry, input: WalkInput): boolean {
   if (entry.viaSymlink) return isGitIgnoredPath(entry.resolvedPath, input);
   return input.gitIgnoredPaths.has(entry.resolvedPath);
 }
 
 // Same reasoning as Git-ignored paths: only a symlink can land inside an excluded path without
 // first passing through it by name.
-function isNewlyExcluded(entry: ChildEntry, input: SearchInput): boolean {
+function isNewlyExcluded(entry: ChildEntry, input: WalkInput): boolean {
   if (input.excludedDiscoveryPaths.size === 0) return false;
   if (entry.viaSymlink) return isInsideExcludedPath(entry.resolvedPath, input);
   return input.excludedDiscoveryPaths.has(entry.resolvedPath);
 }
 
-function isInsideExcludedPath(absolutePath: string, input: SearchInput): boolean {
+function isInsideExcludedPath(absolutePath: string, input: WalkInput): boolean {
   for (const excludedPath of input.excludedDiscoveryPaths) {
     if (isPathInsideRoot(excludedPath, absolutePath)) return true;
   }
   return false;
 }
 
-function isGitIgnoredPath(absolutePath: string, input: SearchInput): boolean {
+function isGitIgnoredPath(absolutePath: string, input: WalkInput): boolean {
   let candidate = absolutePath;
   while (candidate !== input.root && isPathInsideRoot(input.root, candidate)) {
     if (input.gitIgnoredPaths.has(candidate)) return true;
@@ -850,19 +1087,19 @@ function sortSharedListing(listing: Promise<FilesystemEntry[]>): Promise<RawChil
         entries
           .filter((entry): entry is RawChildEntry => entry.kind !== "other")
           .sort((left, right) => left.name.localeCompare(right.name)),
-      (error: unknown) =>
-        error instanceof StalledFilesystemCallError || error instanceof FilesystemWorkerError
-          ? null
-          : [],
+      (error: unknown) => (isUnanswered(error) ? null : []),
     );
     sortedListings.set(listing, sorted);
   }
   return sorted;
 }
 
-async function* readChildren(directory: string, input: SearchInput): AsyncGenerator<ChildEntry> {
+async function* readChildren(directory: string, input: WalkInput): AsyncGenerator<ChildEntry> {
   if (input.signal.aborted) return;
-  const directoryInfo = await stat(directory).catch(() => null);
+  const directoryInfo = await stat(directory).catch((error: unknown) => {
+    if (isUnanswered(error)) input.onUnansweredFolder?.();
+    return null;
+  });
   if (directoryInfo?.kind !== "directory") return;
 
   const cached = CAN_VALIDATE_DIRECTORY_CACHE_FROM_METADATA
@@ -884,7 +1121,10 @@ async function* readChildren(directory: string, input: SearchInput): AsyncGenera
         timeoutMs: input.readTimeoutMs,
       }),
     );
-    if (!listing) return;
+    if (!listing) {
+      input.onUnansweredFolder?.();
+      return;
+    }
     rawEntries = listing;
     if (CAN_VALIDATE_DIRECTORY_CACHE_FROM_METADATA) {
       directoryListCache.set(directory, {
@@ -899,6 +1139,11 @@ async function* readChildren(directory: string, input: SearchInput): AsyncGenera
     const entry = await resolveChild(directory, rawEntry);
     if (entry) yield entry;
   }
+}
+
+// A stalled call and a broken worker have no code, so they count as unanswered too.
+function isUnanswered(error: unknown): boolean {
+  return !SKIPPED_FOLDER_ERROR_CODES.has((error as NodeJS.ErrnoException).code ?? "");
 }
 
 async function loadGitIgnoredPaths(root: string): Promise<Set<string>> {

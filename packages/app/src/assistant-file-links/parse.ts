@@ -60,7 +60,7 @@ export interface NormalizedInlinePathTarget {
   file?: string;
 }
 
-function normalizePathToken(value: string): string | null {
+export function normalizePathToken(value: string): string | null {
   const trimmed = value
     .trim()
     .replace(/^['"`]/, "")
@@ -73,7 +73,9 @@ function normalizePathToken(value: string): string | null {
   return trimmed.replace(/\\/g, "/");
 }
 
-function parseLineFragment(value: string): Pick<InlinePathTarget, "lineStart" | "lineEnd"> | null {
+export function parseLineFragment(
+  value: string,
+): Pick<InlinePathTarget, "lineStart" | "lineEnd"> | null {
   const rawFragment = value.startsWith("#") ? value.slice(1) : value;
   if (!rawFragment) {
     return { lineStart: undefined, lineEnd: undefined };

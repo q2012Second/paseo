@@ -20,7 +20,13 @@ export interface AssistantFileLinkDaemonClient {
   getDirectorySuggestions: GetDirectorySuggestions;
   /** Without it, a link to a folder is taken for a file. */
   listDirectory?: (root: string, path: string) => Promise<unknown>;
+  findFilesByNames?: FindFilesByNames;
 }
+
+export type FindFilesByNames = (input: { cwd: string; names: string[] }) => Promise<{
+  files: { name: string; path: string }[];
+  error: string | null;
+}>;
 
 export interface AssistantFileLinkResolverConfig {
   client?: AssistantFileLinkDaemonClient | null;
@@ -29,6 +35,8 @@ export interface AssistantFileLinkResolverConfig {
   workspace?: WorkspaceRef;
   workspaceRoot?: string;
   relativePathBase?: string;
+  /** Link a relative file name only when the host finds its file. For text that agents write. */
+  linkNamedFiles?: boolean;
   onOpenWorkspaceFile?: (
     target: InlinePathTarget,
     disposition: OpenFileDisposition,
@@ -68,6 +76,7 @@ export function AssistantFileLinkResolverProvider({
   workspace,
   workspaceRoot,
   relativePathBase,
+  linkNamedFiles,
   onOpenWorkspaceFile,
   onOpenBrowserUrl,
   toast,
@@ -79,6 +88,7 @@ export function AssistantFileLinkResolverProvider({
     workspace,
     workspaceRoot,
     relativePathBase,
+    linkNamedFiles,
     onOpenWorkspaceFile,
     onOpenBrowserUrl,
     toast,
@@ -89,6 +99,7 @@ export function AssistantFileLinkResolverProvider({
     workspace,
     workspaceRoot,
     relativePathBase,
+    linkNamedFiles,
     onOpenWorkspaceFile,
     onOpenBrowserUrl,
     toast,

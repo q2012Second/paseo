@@ -10,7 +10,7 @@ import { recognizeTextLinks } from "react-native-enriched-markdown/src/web/recog
 import { matchCommandLink } from "@/agent-commands";
 import { createForgeShorthand } from "@/git/forge-shorthand";
 
-import { classifyAssistantFileLink } from "@/assistant-file-links";
+import { classifyAssistantFileLink, type InlinePathTarget } from "@/assistant-file-links";
 import { markInlineImages } from "react-native-enriched-markdown/src/web/utils";
 import type { ASTNode } from "react-native-enriched-markdown/src/web/types";
 import { QueryClient } from "@tanstack/react-query";
@@ -24,7 +24,12 @@ import {
 import { darkTheme, lightTheme, type Theme } from "@/styles/theme";
 import { createMarkdownStyles } from "./styles";
 import { resolveHostImageContext } from "./renderer";
-import { isRecognizedLink, prepareMarkdownSource, PENDING_MARKDOWN_IMAGE } from "./source";
+import {
+  collectFileNames,
+  isRecognizedLink,
+  prepareMarkdownSource,
+  PENDING_MARKDOWN_IMAGE,
+} from "./source";
 import { normalizeMarkdownHtml } from "./html";
 
 it("recognizes complete known commands in inline code", () => {
@@ -558,6 +563,183 @@ it("recognizes bare image and pdf names in prose", async () => {
     "shot.png",
     "a.pdf",
   ]);
+});
+
+describe("links for names of files that the host found", () => {
+  function hostFiles(files: Record<string, string>): ReadonlyMap<string, InlinePathTarget> {
+    return new Map(
+      Object.entries(files).map(([name, path]) => [
+        name,
+        { raw: `/repo/${path}`, path: `/repo/${path}` },
+      ]),
+    );
+  }
+
+  async function recognize(source: string, namedFiles?: ReadonlyMap<string, InlinePathTarget>) {
+    const prepared = prepareMarkdownSource(source, "/repo", { namedFiles });
+    const tree = recognizeTextLinks(
+      await parseMarkdown(prepared.render(), { latexMath: false }),
+      prepared.linkRecognition.text,
+      prepared.linkRecognition.inlineCode,
+    );
+    const links: string[] = [];
+    function collect(node: ASTNode) {
+      if (node.type === "Link" && node.attributes?.recognizedLink === "true") {
+        links.push(String(node.attributes.url));
+      }
+      node.children?.forEach(collect);
+    }
+    collect(tree);
+    return { links, prepared };
+  }
+
+  it("leaves names and relative paths that the host did not find as text", async () => {
+    const source =
+      "See `budget.xlsx`, `README.md`, `src/main.ts`, `./scripts/run`, notes.md and shot.png.";
+    const { links, prepared } = await recognize(source, new Map());
+    expect(links).toEqual([]);
+    expect(prepared.linkSource("README.md", "text")).not.toHaveProperty("file");
+  });
+
+  it("links the names that the host found, whatever their ending, to that file", async () => {
+    const files = hostFiles({
+      "Q3 budget.xlsx": "reports/Q3 budget.xlsx",
+      "track.mp3": "media/track.mp3",
+      "export.madeup": "out/export.madeup",
+      ".prettierrc": ".prettierrc",
+      "src/main.ts": "packages/web/src/main.ts",
+      "run.py:12": "tools/run.py",
+      "Звіт.docx": "Звіт.docx",
+    });
+    const { links, prepared } = await recognize(
+      "`Q3 budget.xlsx`, track.mp3, `export.madeup`, export.madeup, .prettierrc, `src/main.ts`, run.py:12, Звіт.docx, other.mp3.",
+      files,
+    );
+    expect(links).toEqual([
+      "Q3 budget.xlsx",
+      "track.mp3",
+      "export.madeup",
+      "export.madeup",
+      ".prettierrc",
+      "src/main.ts",
+      "run.py:12",
+      "Звіт.docx",
+    ]);
+    expect(prepared.linkSource("Q3 budget.xlsx", "inline-code")).toEqual({
+      href: "Q3 budget.xlsx",
+      text: "Q3 budget.xlsx",
+      sourceType: "inline-code",
+      file: { raw: "/repo/reports/Q3 budget.xlsx", path: "/repo/reports/Q3 budget.xlsx" },
+    });
+    expect(prepared.linkSource("track.mp3", "text")).toEqual({
+      href: "track.mp3",
+      text: "track.mp3",
+      markup: "linkify",
+      file: { raw: "/repo/media/track.mp3", path: "/repo/media/track.mp3" },
+    });
+    // A rejected native regex silently falls back to no recognition at all.
+    expect(toNativeLinkRecognition(prepared.linkRecognition).text).toMatchObject({
+      isDisabled: false,
+      isDefault: false,
+    });
+  });
+
+  it("matches a found name only as a whole word, also before a Korean particle", async () => {
+    const files = hostFiles({
+      "a.ts": "src/a.ts",
+      "요약.md": "docs/요약.md",
+      "a+b.md": "a+b.md",
+      "Q3 budget.xlsx": "Q3 budget.xlsx",
+    });
+    const { links } = await recognize(
+      "a.ts, a.tsx, a.ts.bak, data.ts, 요약.md에는 요약.md를수정 (a+b.md) aab.md Q3 budget.xlsx",
+      files,
+    );
+    expect(links).toEqual(["a.ts", "요약.md", "a+b.md"]);
+  });
+
+  it("keeps absolute paths, home paths, separated paths, URLs and authored links", async () => {
+    const source = [
+      "`/tmp/a.md`, `~/a.md`, `file:///tmp/a.md`, `https://example.com/a.md`",
+      "/tmp/b.md, src/app/b.md, docs/요약.md에는",
+      "[c.md](c.md) and [`d.md`](docs/d.md)",
+    ].join("\n\n");
+    const { links, prepared } = await recognize(source, new Map());
+    expect(links).toEqual((await recognize(source)).links);
+    expect(links).toEqual([
+      "/tmp/a.md",
+      "~/a.md",
+      "file:///tmp/a.md",
+      "https://example.com/a.md",
+      "/tmp/b.md",
+      "src/app/b.md",
+      "docs/요약.md",
+    ]);
+    expect(prepared.render()).toBe(source);
+    const authored = prepareMarkdownSource(source, "/repo", {
+      namedFiles: hostFiles({ "c.md": "docs/c.md" }),
+    });
+    expect(authored.linkSource("c.md", "markdown")).toEqual({ href: "c.md", text: "c.md" });
+  });
+
+  it("links a mention such as @report.md to the file without the sign", async () => {
+    const source = "See @report.md, (@report.md) and me@report.md.";
+    expect([...collectFileNames(source)].map(([text, { name }]) => [text, name])).toEqual([
+      ["@report.md", "report.md"],
+      ["me@report.md", "me@report.md"],
+    ]);
+
+    const { links, prepared } = await recognize(
+      source,
+      hostFiles({ "@report.md": "docs/report.md" }),
+    );
+    expect(links).toEqual(["@report.md", "@report.md"]);
+    expect(prepared.linkSource("@report.md", "text").file?.path).toBe("/repo/docs/report.md");
+  });
+
+  it("links a folder in a code span when the host found it", async () => {
+    const { links } = await recognize(
+      "`./packages/app`, `.github` and `./packages/gone`",
+      hostFiles({ "./packages/app": "packages/app", ".github": ".github" }),
+    );
+    expect(links).toEqual(["./packages/app", ".github"]);
+  });
+
+  it("links every likely name when the host cannot look names up", async () => {
+    const { links, prepared } = await recognize("`src/main.ts`, `my file.md`, notes.md, track.mp3");
+    expect(links).toEqual(["src/main.ts", "notes.md"]);
+    expect(prepared.linkRecognition.text).toBe(prepareMarkdownSource("").linkRecognition.text);
+    expect(prepared.linkSource("notes.md", "text")).not.toHaveProperty("file");
+  });
+
+  it("collects whole code spans and bare names, not code blocks", () => {
+    const source = [
+      "`Q3 budget.xlsx`, notes.md:12, README.md에는 and `/tmp/x.md` 1.2 v1.2.3 plan.docx.",
+      "**bold.docx** _draft.docx_ my\\_file.docx",
+      "```ts\nimport a from 'fenced.ts';\nrun(`span.ts`)\n```",
+      "- item\n  ~~~\n  tilde.ts\n  ~~~",
+      "after.csv ```inline.ts``` end.csv",
+    ].join("\n\n");
+    const names = collectFileNames(source);
+    for (const name of [
+      "Q3 budget.xlsx",
+      "notes.md:12",
+      "README.md",
+      "plan.docx",
+      "bold.docx",
+      "draft.docx",
+      "my_file.docx",
+      "after.csv",
+      "inline.ts",
+      "end.csv",
+    ]) {
+      expect(names.has(name), name).toBe(true);
+    }
+    for (const name of ["fenced.ts", "span.ts", "tilde.ts", "/tmp/x.md", "1.2", "v1.2.3"]) {
+      expect(names.has(name), name).toBe(false);
+    }
+    expect(names.get("notes.md:12")).toMatchObject({ name: "notes.md", lineStart: 12 });
+  });
 });
 
 describe("bare URL sentence punctuation", () => {

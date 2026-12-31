@@ -1,11 +1,17 @@
+import { useCallback, useEffect, useMemo, useSyncExternalStore } from "react";
 import {
   hashKey,
   keepPreviousData,
+  notifyManager,
+  QueriesObserver,
   QueryObserver,
   useQueries,
   useQuery,
+  useQueryClient,
   type QueryKey,
   type QueryClient,
+  type QueryObserverOptions,
+  type QueryObserverResult,
   type UseQueryOptions,
   type UseQueryResult,
 } from "@tanstack/react-query";
@@ -75,6 +81,38 @@ export function useLocalQueries<TQueryFnData, TData = TQueryFnData>(
   queryClient?: QueryClient,
 ): UseQueryResult<TData, Error>[] {
   return useQueries({ queries: inputs.map((input) => withFreshness(input)) }, queryClient);
+}
+
+const NO_RESULTS: QueryObserverResult[] = [];
+const subscribeNothing = () => () => {};
+
+/**
+ * `useLocalQueries` for a component that seldom has something to read. An empty list sets up no
+ * observer, which adds up when every chat message mounts one.
+ */
+export function useSparseLocalQueries<TQueryFnData>(
+  inputs: LocalQueriesInput<TQueryFnData>[],
+): { data: TQueryFnData | undefined }[] {
+  const queryClient = useQueryClient();
+  const queries = inputs.map((input) => withFreshness(input) as QueryObserverOptions);
+  const isEmpty = queries.length === 0;
+  const observer = useMemo(
+    () => (isEmpty ? null : new QueriesObserver(queryClient, queries)),
+    // A later list goes to the same observer, so the queries it still holds do not mount again.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [queryClient, isEmpty],
+  );
+  const subscribe = useCallback(
+    (onChange: () => void) =>
+      observer?.subscribe(notifyManager.batchCalls(onChange)) ?? subscribeNothing(),
+    [observer],
+  );
+  const getCurrent = () => observer?.getCurrentResult() ?? NO_RESULTS;
+  useSyncExternalStore(subscribe, getCurrent, getCurrent);
+  useEffect(() => observer?.setQueries(queries));
+  // The observer learns of a new list only after this render.
+  const [results] = observer?.getOptimisticResult(queries, undefined) ?? [NO_RESULTS];
+  return results as { data: TQueryFnData | undefined }[];
 }
 
 /** Turns `ReadOptions` into the options React Query takes. */

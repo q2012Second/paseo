@@ -234,6 +234,16 @@ describe("SessionAuthorization", () => {
     }
   });
 
+  test("a file name lookup needs the permission to read workspace files", () => {
+    const reader = new SessionAuthorization(["workspace.read"]);
+    expect(reader.allowsInbound(inboundMessage("fs.file.find_by_names.request"))).toBe(true);
+    expect(reader.allowsOutbound(outboundMessage("fs.file.find_by_names.response"))).toBe(true);
+
+    const other = new SessionAuthorization(["workspace.write", "daemon.read"]);
+    expect(other.allowsInbound(inboundMessage("fs.file.find_by_names.request"))).toBe(false);
+    expect(other.allowsOutbound(outboundMessage("fs.file.find_by_names.response"))).toBe(false);
+  });
+
   test("requires both daemon.manage and access.manage for daemon.auth.password.set", () => {
     const daemonOnly = new SessionAuthorization(["daemon.manage"]);
     expect(daemonOnly.allowsInbound(inboundMessage("daemon.auth.password.set.request"))).toBe(

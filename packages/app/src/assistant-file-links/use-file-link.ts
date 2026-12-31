@@ -404,10 +404,10 @@ function canResolveAssistantFileLinkToFile(
 }
 
 function useStableSource(source: AssistantFileLinkSource): AssistantFileLinkSource {
-  const { href, text, title, markup, sourceInfo, sourceType } = source;
+  const { href, text, title, markup, sourceInfo, sourceType, file } = source;
   return useMemo(
-    () => ({ href, text, title, markup, sourceInfo, sourceType }),
-    [href, text, title, markup, sourceInfo, sourceType],
+    () => ({ href, text, title, markup, sourceInfo, sourceType, file }),
+    [href, text, title, markup, sourceInfo, sourceType, file],
   );
 }
 

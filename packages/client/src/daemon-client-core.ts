@@ -148,6 +148,7 @@ import type {
   GitHubSearchResponse,
   GitHubSearchRequest,
   DirectorySuggestionsResponse,
+  FindFilesByNamesResponse,
   PaseoWorktreeListResponse,
   PaseoWorktreeArchiveResponse,
   ProjectIconSource,
@@ -1077,6 +1078,7 @@ type BranchSuggestionsPayload = BranchSuggestionsResponse["payload"];
 type ForgeSearchPayload = ForgeSearchResponse["payload"];
 type GitHubSearchPayload = GitHubSearchResponse["payload"];
 type DirectorySuggestionsPayload = DirectorySuggestionsResponse["payload"];
+type FindFilesByNamesPayload = FindFilesByNamesResponse["payload"];
 type PaseoWorktreeListPayload = PaseoWorktreeListResponse["payload"];
 type PaseoWorktreeArchivePayload = PaseoWorktreeArchiveResponse["payload"];
 type CreatePaseoWorktreePayload = Extract<
@@ -7525,6 +7527,18 @@ export class DaemonClientCore {
       responseType: "fs.file.write.response",
     });
     return payload.result;
+  }
+
+  /** Requires `server_info.features.fileNameLookup`. */
+  async findFilesByNames(
+    input: { cwd: string; names: string[] },
+    requestId?: string,
+  ): Promise<FindFilesByNamesPayload> {
+    return this.sendCorrelatedSessionRequest({
+      requestId,
+      message: { type: "fs.file.find_by_names.request", ...input },
+      responseType: "fs.file.find_by_names.response",
+    });
   }
 
   async createFileEntry(input: {

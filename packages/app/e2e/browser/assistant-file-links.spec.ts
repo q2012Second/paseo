@@ -72,7 +72,8 @@ async function returnToAssistant(page: Page, agentId: string): Promise<void> {
 }
 
 async function openAssistantInlinePath(page: Page, token: string): Promise<void> {
-  await page.getByText(token, { exact: true }).click();
+  // The name becomes a link once the host has found the file.
+  await replyLink(page, token).click();
 }
 
 async function expectPreviewText(page: Page, text: string): Promise<void> {
@@ -401,12 +402,9 @@ test.describe("Assistant link context menus and URL classification", () => {
       await expectMenuItems(page, ["Open in default browser", "Copy link"]);
       await dismissMenu(page);
 
-      // A bare name is looked up while the menu is open; acting on one that matches nothing says so.
-      await replyLink(page, "gone.md").click({ button: "right" });
-      await linkMenu(page).getByRole("menuitem", { name: "Download" }).click();
-      await expect(page.getByTestId("assistant-file-link-not-found-toast")).toContainText(
-        "gone.md",
-      );
+      // A bare name that matches no file stays plain text.
+      await expect(page.getByTestId("assistant-message")).toContainText("Nothing is at gone.md");
+      await expect(replyLink(page, "gone.md")).toHaveCount(0);
 
       await replyLink(page, "the report").click({ button: "right" });
       await linkMenu(page).getByRole("menuitem", { name: "Reveal in Files" }).click();

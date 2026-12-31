@@ -17,7 +17,7 @@ import { openExternalUrl } from "@/utils/open-external-url";
 import { workspaceRef, type WorkspaceRef } from "@/workspace/ref";
 import type { InlinePathTarget } from "./parse";
 import { AssistantFileLinkResolverProvider } from "./provider";
-import type { DirectorySuggestionResult } from "./resolver";
+import type { AssistantFileLinkSource, DirectorySuggestionResult } from "./resolver";
 import { useAssistantFileLinkActions, useFileLink } from "./use-file-link";
 import type { OpenFileDisposition } from "@/workspace/file-open";
 
@@ -446,6 +446,75 @@ describe("inspecting a link before acting on it", () => {
       variant: "error",
       testID: "assistant-file-link-not-found-toast",
     });
+  });
+});
+
+describe("a link whose file the host already found", () => {
+  afterEach(() => {
+    cleanup();
+  });
+
+  it("opens, shows and offers that file without another search", async () => {
+    const path = "/Users/test/project/reports/Q3 budget.xlsx";
+    const source: AssistantFileLinkSource = {
+      href: "Q3 budget.xlsx",
+      text: "Q3 budget.xlsx",
+      sourceType: "inline-code",
+      file: { raw: path, path },
+    };
+    const getDirectorySuggestions = vi.fn(async () => resolvedSuggestions([]));
+    const openedFiles: OpenedFile[] = [];
+    const wrapper = createWrapper({
+      client: {
+        getDirectorySuggestions,
+        listDirectory: async () => {
+          throw new Error("not a directory");
+        },
+      },
+      openedFiles,
+    });
+
+    const link = renderHook(() => useFileLink(source), { wrapper });
+    expect(link.result.current.tooltipPath).toBe("reports/Q3 budget.xlsx");
+    act(() => link.result.current.onHoverIn());
+    expect(openedFiles).toEqual([]);
+    act(() => link.result.current.onPress());
+    await waitFor(() =>
+      expect(openedFiles).toEqual([{ target: { raw: path, path }, disposition: "preferred" }]),
+    );
+
+    const actions = renderHook(() => useAssistantFileLinkActions(), { wrapper }).result.current;
+    expect(actions.canResolveFile(source)).toBe(true);
+    const inspection = actions.inspect(source);
+    if (inspection?.kind !== "path") throw new Error("Expected a path link");
+    await expect(inspection.lookup()).resolves.toEqual({
+      path: "reports/Q3 budget.xlsx",
+      kind: "file",
+    });
+    expect(getDirectorySuggestions).not.toHaveBeenCalled();
+  });
+
+  it("leads to the Files panel when what the host found is a folder", async () => {
+    const path = "/Users/test/project/packages/app";
+    const wrapper = createWrapper({
+      client: {
+        getDirectorySuggestions: async () => resolvedSuggestions([]),
+        listDirectory: async (_root, folder) => {
+          if (folder !== "packages/app") throw new Error("not a directory");
+          return {};
+        },
+      },
+      openedFiles: [],
+    });
+    const actions = renderHook(() => useAssistantFileLinkActions(), { wrapper }).result.current;
+    const inspection = actions.inspect({
+      href: "./packages/app",
+      text: "./packages/app",
+      sourceType: "inline-code",
+      file: { raw: path, path },
+    });
+    if (inspection?.kind !== "path") throw new Error("Expected a path link");
+    await expect(inspection.lookup()).resolves.toEqual({ path: "packages/app", kind: "directory" });
   });
 });
 

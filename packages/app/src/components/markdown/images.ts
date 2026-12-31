@@ -2,6 +2,7 @@ import { Image } from "react-native";
 import { isWeb } from "@/constants/platform";
 import { useMemo, useEffect, useId, useRef } from "react";
 import { useLocalQueries } from "@/data/query";
+import type { NamedFiles } from "@/assistant-file-links/use-named-files";
 import { createAssistantImageFileAcquisition } from "@/assistant-image/file-acquisition";
 import {
   persistAttachmentFromBytes,
@@ -90,6 +91,7 @@ export interface MarkdownSourceLinks {
   destinations?: MarkdownDestinations;
   /** Pass a stable array; a new one prepares the text again. */
   matcherPatterns?: readonly MarkdownMatcherPattern[];
+  namedFiles?: NamedFiles;
 }
 
 export interface ResolvedMarkdownSource {
@@ -107,7 +109,13 @@ export function usePreparedMarkdownSource(
   links: MarkdownSourceLinks = {},
   options?: { streaming?: boolean },
 ): PreparedMarkdownSource {
-  const { commandNames, forgeReferencePattern, destinations = "host", matcherPatterns } = links;
+  const {
+    commandNames,
+    forgeReferencePattern,
+    destinations = "host",
+    matcherPatterns,
+    namedFiles,
+  } = links;
   const resolvedWorkspaceRoot = destinations === "https" ? undefined : workspaceRoot;
   const streaming = options?.streaming === true;
   return useMemo(
@@ -118,6 +126,7 @@ export function usePreparedMarkdownSource(
         forgeReferencePattern,
         destinations,
         matcherPatterns,
+        namedFiles,
         // Every reveal of a live reply is new text; caching them would push out settled messages.
         cache: !streaming,
       }),
@@ -128,6 +137,7 @@ export function usePreparedMarkdownSource(
       forgeReferencePattern,
       destinations,
       matcherPatterns,
+      namedFiles,
       streaming,
     ],
   );

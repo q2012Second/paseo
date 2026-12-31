@@ -95,6 +95,24 @@ describe("prepared source cache", () => {
     expect(new Set(results).size).toBe(inputs.length);
   });
 
+  it("prepares a source again for each answer about the files it names", () => {
+    const { parsesFor, prepare } = createCountingPreparer();
+    const source = "a.md &amp; b";
+    const linksName = (namedFiles?: ReadonlyMap<string, { raw: string; path: string }>) =>
+      prepare(source, "/repo", { namedFiles }).isBuiltInLink("a.md");
+    const at = (path: string, lineStart?: number) =>
+      new Map([["a.md", { raw: path, path, lineStart }]]);
+
+    expect(linksName()).toBe(true);
+    expect(linksName(new Map())).toBe(false);
+    expect(linksName(at("/repo/a.md"))).toBe(true);
+    for (const file of [at("/repo/docs/a.md"), at("/repo/docs/a.md", 3)]) {
+      const prepared = prepare(source, "/repo", { namedFiles: file });
+      expect(prepared.linkSource("a.md", "text").file).toEqual(file.get("a.md"));
+    }
+    expect(parsesFor(source, "/repo", { namedFiles: at("/repo/docs/a.md", 3) }).parses).toBe(0);
+  });
+
   it("matches command names by content, not by set identity", () => {
     const { prepare } = createCountingPreparer();
     const first = prepare(source, "/repo", { commandNames: new Set(["review"]) });

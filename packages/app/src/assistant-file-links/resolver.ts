@@ -14,6 +14,8 @@ export interface AssistantFileLinkSource {
   markup?: string;
   sourceInfo?: string;
   sourceType?: "inline-code";
+  /** The file or folder that the host already found for this text. The link needs no lookup. */
+  file?: InlinePathTarget;
 }
 
 export interface AssistantFileLinkContext {
@@ -166,6 +168,10 @@ export function classifyForResolution(
   source: AssistantFileLinkSource,
   context: AssistantFileLinkContext,
 ): AssistantFileLinkResolution {
+  if (source.file) {
+    return { kind: "resolved", value: { kind: "file", target: source.file } };
+  }
+
   const tokenInfo = getAssistantFileLinkTokenInfo(source);
   const token = tokenInfo.token.trim();
   if (!token) {
@@ -279,7 +285,7 @@ function isLinkifiedSource(source: AssistantFileLinkSource): boolean {
   return source.markup === "linkify" || source.sourceInfo === "auto";
 }
 
-function joinWorkspacePath(workspaceRoot: string, relativePath: string): string {
+export function joinWorkspacePath(workspaceRoot: string, relativePath: string): string {
   const root = workspaceRoot.replace(/\\/g, "/").replace(/\/+$/, "");
   const child = relativePath.replace(/\\/g, "/").replace(/^\/+/, "");
   return root ? `${root}/${child}` : child;

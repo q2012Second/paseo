@@ -98,6 +98,7 @@ import {
   type WorkspaceScriptTunnelOpenRequest,
   type CloseItemsRequest,
   type DirectorySuggestionsRequest,
+  type FindFilesByNamesRequest,
   type ProjectPlacementPayload,
   type WorkspaceSetupSnapshot,
   type WorkspaceDescriptorPayload,
@@ -338,6 +339,7 @@ import {
 } from "./session/agent-updates/agent-updates-service.js";
 import { createRealpathAwarePathMatcher, expandTilde, isPathInsideRoot } from "../utils/path.js";
 import {
+  findFilesByNames,
   searchDirectoryEntries,
   WORKSPACE_SEARCH_HIDDEN_DIRECTORIES,
 } from "../utils/directory-suggestions.js";
@@ -1049,6 +1051,8 @@ export class Session {
   private readonly projectIcons: ProjectIconReader;
   private readonly worktreesRoot: string | undefined;
   private readonly daemonState: DaemonStateGuard;
+  // A lookup can walk a whole folder tree, so a client gets one walk at a time.
+  private readonly fileNameLookups = pLimit(1);
   private readonly rewindInitiators = new Map<string, object | undefined>();
 
   private agentManager: AgentManager;
@@ -4570,6 +4574,8 @@ export class Session {
         return this.workspaceFilesSession.handleFileUnsubscribeRequest(msg, this.delivery);
       case "fs.file.write.request":
         return this.workspaceFilesSession.handleFileWriteRequest(msg);
+      case "fs.file.find_by_names.request":
+        return this.handleFindFilesByNamesRequest(msg);
       case "fs.entry.create.request":
         return this.workspaceFilesSession.handleFileEntryCreateRequest(msg);
       case "fs.entry.rename.request":
@@ -7386,12 +7392,7 @@ export class Session {
     try {
       const workspaceCwd = cwd?.trim();
       const searchesWorkspace = Boolean(workspaceCwd);
-      const homeRoot = process.env.HOME ?? homedir();
-      // readdir on TCC-protected folders under ~/Library blocks forever for a process that cannot
-      // show a consent prompt, so discovery never starts one.
-      const excludedDiscoveryPaths =
-        !searchesWorkspace && process.platform === "darwin" ? [join(homeRoot, "Library")] : [];
-      const searchRoot = workspaceCwd ? expandTilde(workspaceCwd) : homeRoot;
+      const searchRoot = workspaceCwd ? expandTilde(workspaceCwd) : getHomeRoot();
       const foundEntries = await searchDirectoryEntries({
         root: searchRoot,
         query,
@@ -7404,7 +7405,7 @@ export class Session {
           : [],
         confidentResultScanThreshold: searchesWorkspace ? undefined : 5_000,
         respectGitIgnore: searchesWorkspace,
-        excludedDiscoveryPaths,
+        excludedDiscoveryPaths: searchesWorkspace ? [] : listProtectedHomePaths(),
         includeFiles,
         includeDirectories,
         matchMode,
@@ -7437,6 +7438,42 @@ export class Session {
           error: error instanceof Error ? error.message : String(error),
           requestId,
         },
+      });
+    }
+  }
+
+  private async handleFindFilesByNamesRequest(msg: FindFilesByNamesRequest): Promise<void> {
+    const { names, requestId } = msg;
+
+    try {
+      const cwd = msg.cwd.trim();
+      if (!cwd) throw new Error("A file name lookup needs a folder");
+      const searchRoot = expandTilde(cwd);
+      const files = await this.fileNameLookups(() =>
+        findFilesByNames({
+          root: searchRoot,
+          names,
+          traversableHiddenDirectoryNames: WORKSPACE_SEARCH_HIDDEN_DIRECTORIES,
+          respectGitIgnore: true,
+          excludedDiscoveryPaths: listProtectedHomePaths(),
+          isPrivate: (relativePath) =>
+            this.daemonState.reachesDaemonState({ cwd: searchRoot, relativePath }) ||
+            (this.authorization.hasScope() &&
+              !this.scopeResolver.allowsCwdAndOptionalRelative(searchRoot, relativePath)),
+        }),
+      );
+      this.emit({
+        type: "fs.file.find_by_names.response",
+        payload: {
+          files,
+          error: null,
+          requestId,
+        },
+      });
+    } catch (error) {
+      this.emit({
+        type: "fs.file.find_by_names.response",
+        payload: { files: [], error: getErrorMessage(error), requestId },
       });
     }
   }
@@ -12363,4 +12400,14 @@ function assertNoExternalRequiredPluginMutation(
       );
     }
   }
+}
+
+function getHomeRoot(): string {
+  return process.env.HOME ?? homedir();
+}
+
+// readdir on TCC-protected folders under ~/Library blocks forever for a process that cannot show a
+// consent prompt, so discovery never starts one.
+function listProtectedHomePaths(): string[] {
+  return process.platform === "darwin" ? [join(getHomeRoot(), "Library")] : [];
 }

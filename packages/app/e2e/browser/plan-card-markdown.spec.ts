@@ -128,10 +128,14 @@ test("linked inline code keeps code typography and wraps long paths", async ({
   page,
 }, testInfo) => {
   const longPath =
-    "packages/app/src/components/markdown/renderer/very-long-directory-name/another-long-directory-name/file.ts:12";
+    "packages/app/src/components/markdown/renderer/very-long-directory-name/another-long-directory-name/nested.ts:12";
   const session = await seedMockAgentWorkspace({
     repoPrefix: "inline-code-style-",
     title: "Inline code style",
+    // Only a name of one file is a link.
+    repo: {
+      files: ["file.ts", longPath.slice(0, -":12".length)].map((path) => ({ path, content: "" })),
+    },
     featureValues: {
       mockAssistantResponse:
         "Compare `ordinary_token`, `file.ts:12`, `https://example.com`. At the end of this line open `" +
@@ -212,6 +216,7 @@ test("inline-code paths preserve stable recognition and file navigation", async 
   try {
     await mkdir(`${session.cwd}/src/app/(tabs)`, { recursive: true });
     for (const path of paths) await writeFile(`${session.cwd}/${path}`, `Opened ${path}`);
+    await writeFile(`${session.cwd}/.gitignore`, "dist\n");
     await writeFile(
       `${session.cwd}/src/index.ts`,
       Array.from({ length: 30 }, (_, i) => `export const line${i + 1} = ${i + 1};`).join("\n"),

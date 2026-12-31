@@ -507,6 +507,13 @@ export default function contribute(server: PluginServerContext) {
       alice.getDirectorySuggestions({ query: "secret", cwd: dirB }),
       "directory_suggestions cwd dirB",
     );
+    await expectAccessDenied(
+      alice.findFilesByNames({ cwd: dirB, names: ["secret.txt"] }),
+      "fs.file.find_by_names cwd dirB",
+    );
+    await expect(
+      alice.findFilesByNames({ cwd: dirA, names: ["hello.txt", "escape-to-b/secret.txt"] }),
+    ).resolves.toMatchObject({ files: [{ name: "hello.txt", path: "hello.txt" }], error: null });
     const creationKey = "owner-only-creation-key";
     await owner.createWorkspace({
       source: { kind: "directory", path: dirB, projectId: projectBId },

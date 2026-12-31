@@ -147,7 +147,7 @@ function isAtLineStart(source: string, index: number): boolean {
   return index === 0 || source[index - 1] === "\n" || source[index - 1] === "\r";
 }
 
-function findClosingFence(
+export function findClosingFence(
   source: string,
   contentStart: number,
   quoteDepth: number,

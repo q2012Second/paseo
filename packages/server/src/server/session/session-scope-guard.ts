@@ -617,6 +617,7 @@ export const INBOUND_SCOPE_CHECKERS: {
   "fs.entry.delete.request": fsSingle,
   "fs.entry.duplicate.request": fsSingle,
   "fs.entry.rename.request": checkFsRename,
+  "fs.file.find_by_names.request": loc,
   "fs.file.subscribe.request": fileRead,
   "fs.file.unsubscribe.request": "unrestricted",
   "fs.file.write.request": fsSingle,
@@ -1122,6 +1123,7 @@ const OUTBOUND_FILTERS: {
   "fs.entry.delete.response": "unrestricted",
   "fs.entry.duplicate.response": "unrestricted",
   "fs.entry.rename.response": "unrestricted",
+  "fs.file.find_by_names.response": "handled_elsewhere",
   "fs.file.subscribe.response": "unrestricted",
   "fs.file.unsubscribe.response": "unrestricted",
   "fs.file.update": (msg, ctx) =>
@@ -1396,7 +1398,8 @@ const OUTBOUND_FILTERS: {
 /**
  * Projects or drops an outbound message in one place before delivery using typed payload shapes.
  * `directory_suggestions_response` filters relative/absolute entries against `searchRoot` inside
- * `handleDirectorySuggestionsRequest`; sync streams project per-item in `handleSyncRequest`.
+ * `handleDirectorySuggestionsRequest`, and `handleFindFilesByNamesRequest` leaves out-of-scope
+ * files out of its answer; sync streams project per-item in `handleSyncRequest`.
  */
 export function filterOutboundScope(
   msg: SessionOutboundMessage,

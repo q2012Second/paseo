@@ -7116,6 +7116,48 @@ describe("checkout operations that wait on Git, hooks, or a credential prompt", 
   });
 });
 
+test("finds files by their names via RPC", async () => {
+  const logger = createMockLogger();
+  const mock = createMockTransport();
+  const client = new DaemonClient({
+    url: "ws://test",
+    clientId: "clsk_unit_test",
+    logger,
+    reconnect: { enabled: false },
+    transportFactory: () => mock.transport,
+  });
+  clients.push(client);
+  const connectPromise = client.connect();
+  mock.triggerOpen();
+  await connectPromise;
+
+  const promise = client.findFilesByNames(
+    { cwd: "/tmp/project", names: ["Q3 budget.xlsx", "missing.md"] },
+    "req-names",
+  );
+
+  expect(mock.sent).toHaveLength(1);
+  expect(parseSentFrame(mock.sent[0])).toEqual({
+    type: "fs.file.find_by_names.request",
+    cwd: "/tmp/project",
+    names: ["Q3 budget.xlsx", "missing.md"],
+    requestId: "req-names",
+  });
+  const payload = {
+    files: [{ name: "Q3 budget.xlsx", path: "reports/Q3 budget.xlsx" }],
+    error: null,
+    requestId: "req-names",
+  };
+  mock.triggerMessage(
+    JSON.stringify({
+      type: "session",
+      message: { type: "fs.file.find_by_names.response", payload },
+    }),
+  );
+
+  await expect(promise).resolves.toEqual(payload);
+});
+
 test("requests checkout merge from base via RPC", async () => {
   const logger = createMockLogger();
   const mock = createMockTransport();

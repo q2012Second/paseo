@@ -1,7 +1,8 @@
-import { describe, test, expect, beforeEach, afterEach } from "vitest";
+import { describe, test, expect, beforeEach, afterEach, vi } from "vitest";
 import { writeFileSync, mkdirSync, symlinkSync, readdirSync, readlinkSync } from "fs";
 import path from "path";
 import { execFileSync } from "node:child_process";
+import { isPlatform } from "../../test-utils/platform.js";
 import { createDaemonTestContext, type DaemonTestContext } from "../test-utils/index.js";
 import { createGitFixture } from "../../test-utils/git-fixture.js";
 import { createTempDirSync } from "../../test-utils/temp-dir.js";
@@ -128,6 +129,80 @@ describe("file explorer", () => {
         });
         expect(response.error).toBeNull();
         expect(response.entries).toEqual([entry]);
+      }
+    },
+  );
+
+  test("finds the one file that has a name, inside the workspace only", async () => {
+    const directory = tmpCwd();
+    const cwd = path.join(directory, "workspace");
+    mkdirSync(path.join(cwd, "reports"), { recursive: true });
+    mkdirSync(path.join(cwd, "docs"));
+    writeFileSync(path.join(cwd, "reports", "Q3 budget.xlsx"), "sheet");
+    writeFileSync(path.join(cwd, "README.md"), "root");
+    writeFileSync(path.join(cwd, "docs", "README.md"), "docs");
+    writeFileSync(path.join(directory, "outside.md"), "outside");
+
+    const response = await ctx.client.findFilesByNames({
+      cwd,
+      names: ["Q3 budget.xlsx", "README.md", "docs/README.md", "missing.md", "../outside.md"],
+    });
+
+    expect(ctx.client.getLastServerInfoMessage()?.features?.fileNameLookup).toBe(true);
+    expect(response).toMatchObject({
+      files: [
+        { name: "Q3 budget.xlsx", path: "reports/Q3 budget.xlsx" },
+        { name: "docs/README.md", path: "docs/README.md" },
+      ],
+      error: null,
+    });
+  });
+
+  test("a name lookup never answers with a secret file of the daemon", async () => {
+    const home = ctx.daemon.paseoHome;
+    mkdirSync(path.join(home, "terminal-worker", "test"), { recursive: true });
+    mkdirSync(path.join(home, "plans"), { recursive: true });
+    writeFileSync(path.join(home, "terminal-worker", "test", "lookup-secret.txt"), "secret");
+    writeFileSync(path.join(home, "terminal-worker", "test", "lookup-plan.md"), "secret");
+    writeFileSync(path.join(home, "plans", "lookup-plan.md"), "plan");
+
+    const response = await ctx.client.findFilesByNames({
+      cwd: home,
+      names: ["lookup-secret.txt", "terminal-worker/test/lookup-secret.txt", "lookup-plan.md"],
+    });
+
+    expect(response).toMatchObject({
+      files: [{ name: "lookup-plan.md", path: "plans/lookup-plan.md" }],
+      error: null,
+    });
+  });
+
+  test.runIf(isPlatform("darwin"))(
+    "a name lookup in the home folder does not search ~/Library",
+    async () => {
+      const home = tmpCwd();
+      vi.stubEnv("HOME", home);
+      try {
+        mkdirSync(path.join(home, "Library"));
+        mkdirSync(path.join(home, "notes"));
+        writeFileSync(path.join(home, "Library", "letter.md"), "letter");
+        writeFileSync(path.join(home, "Library", "plan.md"), "plan");
+        writeFileSync(path.join(home, "notes", "plan.md"), "plan");
+
+        const response = await ctx.client.findFilesByNames({
+          cwd: home,
+          names: ["letter.md", "plan.md", "Library/letter.md"],
+        });
+
+        expect(response).toMatchObject({
+          files: [
+            { name: "plan.md", path: "notes/plan.md" },
+            { name: "Library/letter.md", path: "Library/letter.md" },
+          ],
+          error: null,
+        });
+      } finally {
+        vi.unstubAllEnvs();
       }
     },
   );

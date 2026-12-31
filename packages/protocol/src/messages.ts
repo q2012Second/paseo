@@ -3821,6 +3821,14 @@ export const FileWriteRequestSchema = z.object({
   requestId: z.string(),
 });
 
+export const FindFilesByNamesRequestSchema = z.object({
+  type: z.literal("fs.file.find_by_names.request"),
+  cwd: z.string(),
+  // File names, or paths relative to `cwd`.
+  names: z.array(z.string().max(1_024)).min(1).max(200),
+  requestId: z.string(),
+});
+
 export const FileEntryCreateRequestSchema = z.object({
   type: z.literal("fs.entry.create.request"),
   cwd: z.string(),
@@ -4604,6 +4612,7 @@ export const SessionInboundMessageSchema = z.discriminatedUnion("type", [
   FileSubscribeRequestSchema,
   FileUnsubscribeRequestSchema,
   FileWriteRequestSchema,
+  FindFilesByNamesRequestSchema,
   FileEntryCreateRequestSchema,
   FileEntryRenameRequestSchema,
   FileEntryDuplicateRequestSchema,
@@ -5042,6 +5051,8 @@ export const ServerInfoStatusPayloadSchema = z
         workspaceFileEditing: z.boolean().optional(),
         // COMPAT(fileByteWrites): added in v0.13.0, remove gate after 2027-04-20.
         fileByteWrites: z.boolean().optional(),
+        // COMPAT(fileNameLookup): added in v0.24.0, remove gate after 2027-06-30.
+        fileNameLookup: z.boolean().optional(),
         // COMPAT(providerUsageList): added in v0.1.98, drop the gate when daemon floor >= v0.1.98.
         providerUsageList: z.boolean().optional(),
         // COMPAT(agentDetach): added in v0.1.98, remove gate after 2026-12-19 once daemon floor >= v0.1.98.
@@ -7956,6 +7967,16 @@ export const FileWriteResponseSchema = z.object({
   }),
 });
 
+export const FindFilesByNamesResponseSchema = z.object({
+  type: z.literal("fs.file.find_by_names.response"),
+  payload: z.object({
+    // Only the names that belong to one file. The answer never says why a name is absent.
+    files: z.array(z.object({ name: z.string(), path: z.string() })),
+    error: z.string().nullable(),
+    requestId: z.string(),
+  }),
+});
+
 export const FileEntryCreateResponseSchema = z.object({
   type: z.literal("fs.entry.create.response"),
   payload: z.object({
@@ -9345,6 +9366,7 @@ export const SessionOutboundMessageSchema = z.discriminatedUnion("type", [
   FileSubscribeResponseSchema,
   FileUnsubscribeResponseSchema,
   FileWriteResponseSchema,
+  FindFilesByNamesResponseSchema,
   FileEntryCreateResponseSchema,
   FileEntryRenameResponseSchema,
   FileEntryDuplicateResponseSchema,
@@ -9882,6 +9904,8 @@ export type FileUnsubscribeRequest = z.infer<typeof FileUnsubscribeRequestSchema
 export type FileUnsubscribeResponse = z.infer<typeof FileUnsubscribeResponseSchema>;
 export type FileWriteRequest = z.infer<typeof FileWriteRequestSchema>;
 export type FileWriteResponse = z.infer<typeof FileWriteResponseSchema>;
+export type FindFilesByNamesRequest = z.infer<typeof FindFilesByNamesRequestSchema>;
+export type FindFilesByNamesResponse = z.infer<typeof FindFilesByNamesResponseSchema>;
 export type FileEntryCreateRequest = z.infer<typeof FileEntryCreateRequestSchema>;
 export type FileEntryCreateResponse = z.infer<typeof FileEntryCreateResponseSchema>;
 export type FileEntryRenameRequest = z.infer<typeof FileEntryRenameRequestSchema>;

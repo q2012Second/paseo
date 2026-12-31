@@ -921,12 +921,13 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
     );
 
     const renderWithFileLinks = useCallback(
-      (children: ReactNode) => (
+      (children: ReactNode, { linkNamedFiles }: { linkNamedFiles?: boolean } = {}) => (
         <AssistantFileLinkResolverProvider
           client={client}
           serverId={resolvedServerId}
           workspace={workspace}
           workspaceRoot={workspaceRoot}
+          linkNamedFiles={linkNamedFiles}
           onOpenWorkspaceFile={handleInlinePathPress}
           toast={toast}
         >
@@ -954,6 +955,7 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
               />
             )}
           </ChatFindExpansion>,
+          { linkNamedFiles: true },
         );
       },
       [agentId, client, renderWithFileLinks, resolvedServerId, workspaceRoot],

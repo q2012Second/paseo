@@ -233,8 +233,17 @@ function NavigableWebLink({ link, anchorProps, plainText, children }: LinkRender
   const forgeShorthand = useForgeShorthand();
   // A forge reference like `#12` carries its web URL so hover, copy and new-tab opens work.
   const forgeUrl = link.sourceType === "text" ? forgeShorthand?.resolve(link.url) : null;
+  const linkPreview = useContext(MarkdownLinkPreviewContext);
+  // The context changes with whatever decides the link's target, so this follows it.
+  const previewSource = useMemo(
+    () => linkPreview?.sourceOf({ url: link.url, sourceType: link.sourceType }) ?? null,
+    [link.sourceType, link.url, linkPreview],
+  );
+  // The preview source holds the file the host already found, so hovering needs no search.
   const { tooltipPath, onHoverIn } = useFileLink(
-    forgeUrl ? markdownLinkSource(forgeUrl) : markdownLinkSource(link.url, link.sourceType),
+    forgeUrl
+      ? markdownLinkSource(forgeUrl)
+      : (previewSource ?? markdownLinkSource(link.url, link.sourceType)),
   );
   const rawDestination = forgeUrl ?? anchorProps.href;
   const resolvedHref = resolveWebAnchorHref(rawDestination);
@@ -268,12 +277,6 @@ function NavigableWebLink({ link, anchorProps, plainText, children }: LinkRender
   }, [anchorProps, hasTooltipContent, recognized]);
   const openLinkMenu = useOpenLinkMenu();
   const modifierRef = useContext(MarkdownLinkModifierContext);
-  const linkPreview = useContext(MarkdownLinkPreviewContext);
-  // The context changes with whatever decides the link's target, so this follows it.
-  const previewSource = useMemo(
-    () => linkPreview?.sourceOf({ url: link.url, sourceType: link.sourceType }) ?? null,
-    [link.sourceType, link.url, linkPreview],
-  );
   const handleClick = useStableEvent((event: MouseEvent<HTMLAnchorElement>) => {
     if (!modifierRef) {
       anchorProps.onClick?.(event);

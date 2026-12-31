@@ -7,6 +7,8 @@ import {
   FileWriteRequestSchema,
   FileWriteResponseSchema,
   ServerInfoStatusPayloadSchema,
+  SessionInboundMessageSchema,
+  SessionOutboundMessageSchema,
 } from "./messages.js";
 
 describe("workspace file editing messages", () => {
@@ -93,5 +95,49 @@ describe("workspace file editing messages", () => {
         },
       }).payload.result.status,
     ).toBe("conflict");
+  });
+});
+
+describe("file name lookup messages", () => {
+  const request = {
+    type: "fs.file.find_by_names.request",
+    cwd: "/workspace",
+    names: ["Q3 budget.xlsx", "src/main.ts"],
+    requestId: "request-1",
+  };
+
+  test("parses a lookup and its answer", () => {
+    expect(SessionInboundMessageSchema.parse(request)).toEqual(request);
+    const response = {
+      type: "fs.file.find_by_names.response",
+      payload: {
+        files: [{ name: "Q3 budget.xlsx", path: "reports/Q3 budget.xlsx" }],
+        error: null,
+        requestId: "request-1",
+      },
+    };
+    expect(SessionOutboundMessageSchema.parse(response)).toEqual(response);
+  });
+
+  test("bounds the names of one lookup", () => {
+    const accepts = (names: string[]) =>
+      SessionInboundMessageSchema.safeParse({ ...request, names }).success;
+    expect(accepts(Array.from({ length: 200 }, (_, index) => `${index}.md`))).toBe(true);
+    expect(accepts(["a".repeat(1_024)])).toBe(true);
+    expect(accepts([])).toBe(false);
+    expect(accepts(Array.from({ length: 201 }, (_, index) => `${index}.md`))).toBe(false);
+    expect(accepts(["a".repeat(1_025)])).toBe(false);
+  });
+
+  test("reads the capability, and keeps server info from older and newer hosts valid", () => {
+    const parseFeatures = (features: Record<string, boolean>) =>
+      ServerInfoStatusPayloadSchema.parse({
+        status: "server_info",
+        serverId: "server-1",
+        features,
+      }).features;
+    expect(parseFeatures({ fileNameLookup: true })).toEqual({ fileNameLookup: true });
+    expect(parseFeatures({})).toEqual({});
+    expect(parseFeatures({ capabilityOfNewerHost: true })).toEqual({});
   });
 });
