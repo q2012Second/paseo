@@ -46,7 +46,7 @@ Actions, files and dictation:
 | `run-blocks`     | Puts a Run button under each shell code block. A tap runs the command and shows its output under the block.            | stock Paseo                                                                               |
 | `quick-actions`  | Gives a project its own buttons: open a link, run a job or a command, or send a prompt to a chat.                      | our actions tool, and our job tool for jobs (not public); this fork for jobs and commands |
 | `sql-viewer`     | Opens a tab where you run SQL on one of your databases. A write needs Touch ID on the Mac, then Commit or Rollback.    | our database tool (not public)                                                            |
-| `office-viewer`  | Opens Excel and Word files in a tab. You can make simple edits on the Mac. A save changes only the parts you edited.   | stock Paseo                                                                               |
+| `office-viewer`  | Opens Excel and Word files in a tab. You can make simple edits on the Mac. A save changes only the parts you edited.   | stock Paseo; this fork to save files over 1 MiB                                           |
 | `hub-views`      | Adds a Jobs page for scheduled jobs: what failed and why, a calendar, and buttons to run, pause or mute a job.         | our job tool (not public); this fork for the reasons and the buttons                      |
 | `phone-recorder` | Adds a Record button to the phone app. The phone keeps the recording until its text is ready, also with no connection. | this fork on the Mac; the store phone app is enough                                       |
 
@@ -109,6 +109,9 @@ Kind: **generic** = useful to all Paseo users, a pull request candidate. **custo
 | `fix(server): do not report a compaction as a finished turn`                 | generic | not opened yet; no branch yet, see below   | An agent that waits on another agent gets no second finish notice when that agent only compacts its context.        | Upstream does not count a compaction as a finished turn. |
 | `feat(plugins): let a plugin keep an agent when its tab closes`              | generic | not opened yet; no branch yet, see below   | A plugin can say which chats stay alive when you close their tab. Without a rule, the close archives the chat.      | Upstream ships a rule for tab close, or an equal one.    |
 | `fix(app): attach copied files pasted in the desktop app`                    | generic | not opened yet; no branch yet, see below   | A file copied in Finder and pasted into the message box is attached. Before, its name went in as text.              | Upstream attaches pasted files in the desktop app.       |
+| `feat(app): link file names in chat only when they name one file`            | generic | not opened yet; no branch yet, see below   | A file name in an answer is a link when exactly one file in the chat's folder has it, whatever its type.            | Upstream asks the host which names are files.            |
+| `feat(app): open files attached to sent messages`                            | generic | not opened yet; no branch yet, see below   | A press on a file attached to a sent message opens it in a file tab.                                                | Upstream opens sent files.                               |
+| `feat(files): save files up to 8 MiB`                                        | generic | not opened yet; no branch yet, see below   | The host saves files up to 8 MiB. Before, a file over 1 MiB was view only.                                          | Upstream raises the limit, or saves in pieces.           |
 
 - Stock Paseo since [#3585](https://github.com/getpaseo/paseo/pull/3585): a message sent at an open permission request denies that request.
   The custom fix keeps the request open instead. Upstream chose the stock behavior, so this fix waits for an opt-in setting.
@@ -180,6 +183,16 @@ Kind: **generic** = useful to all Paseo users, a pull request candidate. **custo
 - The pasted files: only on `local` so far. App only. Upstream attaches pasted files in the web app and leaves the desktop app out.
   Limits and errors are those of a drop. Text, a screenshot and document text with a picture paste as before.
   A drop or a paste while the host is offline now shows the error text. Before, a drop showed the name of a missing translation.
+- The file names in chat: only on `local` so far. App and daemon; an older host keeps the links of before.
+  A relative path in backticks is a link when it exists, or when exactly one file ends with it. Without backticks a path works as before.
+  A missing name, or a name that two files have, is plain text.
+  A bare name of a file in an ignored folder is no link; its path is. In a folder with more than 50,000 entries only paths are links.
+  A login that may see only some projects gets links only for files of those projects.
+- The sent files: only on `local` so far. App only. The file opens in the panel for its type, a plugin panel too. A workspace file opens at the attached lines.
+  The app shows the files of a sent message only until it reloads, and only on the device that sent it: the host does not keep them.
+  The daemon still decides which files the app may read. A file on a network share does not open. The store phone app does not have this patch.
+- The larger saves: only on `local` so far. A plugin reads the limit as `file.maxWriteBytes`; our `office-viewer` plugin uses it.
+  The Source panel still opens files over 1 MiB view only, because it sends the whole file on each autosave. A larger limit needs a save in pieces.
 
 ## Check
 
