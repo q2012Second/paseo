@@ -1,16 +1,21 @@
 import React, { act, Profiler } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { Dimensions, View } from "react-native";
+import { SafeAreaProvider } from "react-native-safe-area-context";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { page } from "vitest/browser";
 import type { AgentAttachment } from "@getpaseo/protocol/messages";
 import type { AgentCapabilityFlags } from "@getpaseo/protocol/agent-types";
 import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { persistAttachmentFromBlob } from "@/attachments/service";
 import { CoreRegistriesProvider } from "@/core-actions/testing";
 import { ToastApiProvider } from "@/contexts/toast-api-context";
 import { i18n } from "@/i18n/i18next";
+import { KeyboardRoot } from "@/keyboard";
 import { ViewportProvider } from "@/shell-layout/viewport-provider";
+import type { UserMessageImageAttachment } from "@/types/stream";
+import type { WorkspaceFileLocation } from "@/workspace/file-open";
 import { UserMessage } from "./message";
 import { createUserMessageExpansion } from "./user-message/expansion";
 import { UserMessageExpansionContext } from "./user-message/expansion-context";
@@ -62,36 +67,61 @@ const issues: AgentAttachment[] = [
   },
 ];
 
+const SAFE_AREA = {
+  frame: { x: 0, y: 0, width: 1024, height: 768 },
+  insets: { top: 0, right: 0, bottom: 0, left: 0 },
+};
+
 function SentMessage({
   message,
   attachments,
+  images,
   columnWidth,
+  isPending,
+  onOpenFile = noop,
 }: {
   message: string;
   attachments: AgentAttachment[];
+  images?: UserMessageImageAttachment[];
   columnWidth: number;
+  isPending?: boolean;
+  onOpenFile?: (file: WorkspaceFileLocation) => void;
 }) {
   const columnStyle = React.useMemo(() => ({ width: columnWidth }), [columnWidth]);
   return (
-    <ViewportProvider>
-      <QueryClientProvider client={queryClient}>
-        <ToastApiProvider api={toast}>
-          <CoreRegistriesProvider>
-            <View testID="column" style={columnStyle}>
-              <UserMessageExpansionContext.Provider value={expansion}>
-                <UserMessage
-                  itemId="message-1"
-                  serverId="server-1"
-                  message={message}
-                  attachments={attachments}
-                  timestamp={0}
-                />
-              </UserMessageExpansionContext.Provider>
-            </View>
-          </CoreRegistriesProvider>
-        </ToastApiProvider>
-      </QueryClientProvider>
-    </ViewportProvider>
+    <SentMessageProviders>
+      <View testID="column" style={columnStyle}>
+        <UserMessageExpansionContext.Provider value={expansion}>
+          <UserMessage
+            itemId="message-1"
+            serverId="server-1"
+            message={message}
+            attachments={attachments}
+            images={images}
+            timestamp={0}
+            isPending={isPending}
+            workspaceRoot="/repo/app"
+            onOpenFile={onOpenFile}
+          />
+        </UserMessageExpansionContext.Provider>
+      </View>
+    </SentMessageProviders>
+  );
+}
+
+function SentMessageProviders({ children }: { children: React.ReactNode }) {
+  return (
+    <SafeAreaProvider initialMetrics={SAFE_AREA}>
+      <ViewportProvider>
+        <QueryClientProvider client={queryClient}>
+          <ToastApiProvider api={toast}>
+            <CoreRegistriesProvider>
+              <KeyboardRoot>{children}</KeyboardRoot>
+            </CoreRegistriesProvider>
+          </ToastApiProvider>
+        </QueryClientProvider>
+      </ViewportProvider>
+    </SafeAreaProvider>
   );
 }
 
@@ -104,7 +134,19 @@ function bounds(testId: string): DOMRect {
 /** A chat column `columnWidth` wide on a screen `viewportWidth` wide: a phone, or a split. */
 async function mountSent(
   attachments: AgentAttachment[],
-  { viewportWidth, columnWidth }: { viewportWidth: number; columnWidth: number },
+  {
+    viewportWidth,
+    columnWidth,
+    message = "Use these",
+    ...rest
+  }: {
+    viewportWidth: number;
+    columnWidth: number;
+    message?: string;
+    images?: UserMessageImageAttachment[];
+    isPending?: boolean;
+    onOpenFile?: (file: WorkspaceFileLocation) => void;
+  },
 ) {
   await page.viewport(viewportWidth, 852);
   await expect.poll(() => Dimensions.get("window").width).toBe(viewportWidth);
@@ -112,7 +154,12 @@ async function mountSent(
   root = createRoot(container);
   act(() =>
     root?.render(
-      <SentMessage message="Use these" attachments={attachments} columnWidth={columnWidth} />,
+      <SentMessage
+        message={message}
+        attachments={attachments}
+        columnWidth={columnWidth}
+        {...rest}
+      />,
     ),
   );
 }
@@ -330,4 +377,106 @@ it("skips attachment ruler measurement and rewind mutation subscriptions on plai
   } finally {
     mutationSubscribeSpy.mockRestore();
   }
+});
+
+const WIDE = { viewportWidth: 1000, columnWidth: 700 };
+
+function storedUpload(digit: number, fileName: string) {
+  const id = `upload_00000000-0000-4000-8000-00000000000${digit}`;
+  return {
+    type: "uploaded_file",
+    id,
+    fileName,
+    mimeType: "application/octet-stream",
+    size: 10,
+    path: `/home/dev/.paseo/uploads/${id}/${fileName}`,
+  } satisfies AgentAttachment;
+}
+
+const selectedLines: AgentAttachment = {
+  type: "text",
+  mimeType: "text/plain",
+  title: "app.ts",
+  text: "Workspace file: src/app.ts\nLines: 12-24",
+};
+
+it("opens a sent upload when its chip is pressed, and not before", async () => {
+  const onOpenFile = vi.fn();
+  const budget = storedUpload(1, "Q3 budget.xlsx");
+  await mountSent([budget], { ...WIDE, onOpenFile });
+  const chip = page.getByRole("button", { name: "Open file: Q3 budget.xlsx" });
+  await expect.element(chip).toBeVisible();
+  expect(onOpenFile).not.toHaveBeenCalled();
+
+  await chip.click();
+  expect(onOpenFile.mock.calls).toEqual([[{ path: budget.path }]]);
+});
+
+it("opens a sent workspace file at its lines, and names its path to assistive tools", async () => {
+  const onOpenFile = vi.fn();
+  await mountSent([selectedLines], { ...WIDE, onOpenFile });
+
+  await page.getByRole("button", { name: "Open file: src/app.ts · 12-24" }).click();
+  expect(onOpenFile.mock.calls).toEqual([[{ path: "src/app.ts", lineStart: 12, lineEnd: 24 }]]);
+});
+
+it("opens a file of a message the host has not accepted yet", async () => {
+  const onOpenFile = vi.fn();
+  await mountSent([storedUpload(1, "notes.md")], { ...WIDE, onOpenFile, isPending: true });
+
+  await page.getByRole("button", { name: "Open file: notes.md" }).click();
+  expect(onOpenFile).toHaveBeenCalledTimes(1);
+});
+
+it("leaves a long message folded when a file in it is opened", async () => {
+  const onOpenFile = vi.fn();
+  const message = Array.from({ length: 60 }, (_, line) => `Line ${line + 1}`).join("\n");
+  await mountSent([storedUpload(1, "notes.md")], { ...WIDE, onOpenFile, message });
+  const showMore = page.getByRole("button", { name: "Show more" });
+  await expect.element(showMore).toBeVisible();
+
+  await page.getByRole("button", { name: "Open file: notes.md" }).click();
+  expect(onOpenFile).toHaveBeenCalledTimes(1);
+  await expect.element(showMore).toBeVisible();
+});
+
+it("opens one of several files from the list, and closes the list", async () => {
+  const onOpenFile = vi.fn();
+  const budget = storedUpload(2, "quarterly-budget-with-a-long-name.xlsx");
+  await mountSent(
+    [storedUpload(1, "meeting-notes-with-a-long-name.md"), budget, selectedLines, ...issues],
+    { viewportWidth: 1000, columnWidth: 200, onOpenFile },
+  );
+  await expect.poll(hasSummary).toBe(true);
+  await page.getByTestId("attachment-summary").click();
+  const list = page.getByTestId("attachment-list");
+  await expect.element(list).toBeVisible();
+  expect(onOpenFile).not.toHaveBeenCalled();
+
+  await list.getByRole("button", { name: `Open file: ${budget.fileName}` }).click();
+  expect(onOpenFile.mock.calls).toEqual([[{ path: budget.path }]]);
+  await expect.element(list).not.toBeInTheDocument();
+});
+
+it("shows a sent image in the lightbox, not as a file", async () => {
+  const onOpenFile = vi.fn();
+  const canvas = new OffscreenCanvas(40, 30);
+  canvas.getContext("2d")?.fillRect(0, 0, 40, 30);
+  const blob = await canvas.convertToBlob({ type: "image/png" });
+  const image = await persistAttachmentFromBlob({ blob, fileName: "chart.png" });
+  await mountSent([], { ...WIDE, images: [image], onOpenFile });
+
+  await page.getByRole("button", { name: "Open image attachment" }).click();
+  await expect.element(page.getByTestId("attachment-lightbox-image")).toBeVisible();
+  expect(onOpenFile).not.toHaveBeenCalled();
+});
+
+it("offers no file to open for an upload whose path is not the one the host gave it", async () => {
+  const onOpenFile = vi.fn();
+  await mountSent([{ ...storedUpload(1, "notes.md"), path: "/etc/notes.md" }], {
+    ...WIDE,
+    onOpenFile,
+  });
+
+  await expect.element(page.getByRole("button", { name: "notes.md" })).toBeDisabled();
 });

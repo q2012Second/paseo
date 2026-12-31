@@ -97,24 +97,37 @@ export function workspaceFileAttachmentToAgentAttachment(
 }
 
 /**
- * What a sent workspace file says about itself, as the draft's chip does: its path and, for a
- * selection, its lines. Null for any other text attachment.
+ * The workspace file a sent text attachment names. Null for any other text attachment.
  *
  * The wire has no kind for a workspace file: it is a plain `text` attachment, which browser
  * elements, pull request context, chat history and plugin resources are too. So this reads back
  * only the exact shape `workspaceFileAttachmentToAgentAttachment` writes, with the file's name as
- * the title and nothing marking it as another kind of text. It is presentation only: it grants
- * the attachment no action.
+ * the title and nothing marking it as another kind of text. Any sender can write that shape, so
+ * its path is not to be trusted: `getSentFile` decides whether it may be opened.
  */
-export function getSentWorkspaceFileSubtitle(
+export function readSentWorkspaceFile(
   attachment: Extract<AgentAttachment, { type: "text" }>,
-): string | null {
+): WorkspaceFileComposerAttachment | null {
   if (attachment.externalResource || attachment.contextKind) return null;
   const match = /^Workspace file: (.+?)(?:\nLines: (\d+)-(\d+))?$/.exec(attachment.text);
   if (!match) return null;
   const [, path, startLine, endLine] = match;
   if (attachment.title !== path.split("/").pop()) return null;
-  return startLine ? `${path} · ${startLine}-${endLine}` : path;
+  return {
+    kind: "workspace_file",
+    path,
+    selection: startLine
+      ? { kind: "line_range", startLine: Number(startLine), endLine: Number(endLine) }
+      : { kind: "whole_file" },
+  };
+}
+
+/** What a sent workspace file says about itself, as the draft's chip does. */
+export function getSentWorkspaceFileSubtitle(
+  attachment: Extract<AgentAttachment, { type: "text" }>,
+): string | null {
+  const file = readSentWorkspaceFile(attachment);
+  return file && getWorkspaceFileAttachmentSubtitle(file);
 }
 
 export function getWorkspaceFileAttachmentSubtitle(

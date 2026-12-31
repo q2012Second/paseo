@@ -44,6 +44,7 @@ import { getDefaultMarkdownClipboardEnvironment } from "@/utils/rich-clipboard-d
 import { formatDuration, formatMessageTimestamp } from "@/utils/time";
 import { useToolCallExpanded } from "@/tool-calls/expansion-context";
 import { useToolCallPresentation } from "@/tool-calls/use-tool-call-presentation";
+import type { WorkspaceFileLocation } from "@/workspace/file-open";
 import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
 import type { AgentMessage } from "@getpaseo/protocol/agent-message";
 import type {
@@ -124,6 +125,9 @@ interface UserMessageProps {
   isLastInGroup?: boolean;
   isPending?: boolean;
   disableOuterSpacing?: boolean;
+  /** The chat's folder, which the path of a sent workspace file starts from. */
+  workspaceRoot?: string;
+  onOpenFile?: (file: WorkspaceFileLocation) => void;
 }
 
 const MessageOuterSpacingContext = createContext(false);
@@ -360,6 +364,8 @@ interface UserMessageAttachmentsProps {
   hasText: boolean;
   client?: DaemonClient | null;
   serverId?: string;
+  workspaceRoot?: string;
+  onOpenFile?: (file: WorkspaceFileLocation) => void;
   room: MeasuredWidthReader;
 }
 
@@ -370,6 +376,8 @@ function UserMessageAttachments({
   hasText,
   client,
   serverId,
+  workspaceRoot,
+  onOpenFile,
   room,
 }: UserMessageAttachmentsProps) {
   const style = useAttachmentPreviewStyle(hasText);
@@ -383,6 +391,8 @@ function UserMessageAttachments({
         attachments={attachments}
         client={client}
         serverId={serverId}
+        workspaceRoot={workspaceRoot}
+        onOpenFile={onOpenFile}
         room={room}
       />
     </View>
@@ -461,6 +471,8 @@ function UserMessageBody({
   isLastInGroup,
   isPending,
   disableOuterSpacing,
+  workspaceRoot,
+  onOpenFile,
   attachmentRoom,
   attachmentRulerRef,
 }: Omit<
@@ -526,6 +538,8 @@ function UserMessageBody({
                 hasText={hasText}
                 client={client}
                 serverId={serverId}
+                workspaceRoot={workspaceRoot}
+                onOpenFile={onOpenFile}
                 room={attachmentRoom}
               />
             ) : null}

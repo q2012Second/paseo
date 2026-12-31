@@ -11,6 +11,12 @@ import { i18n as testI18n } from "@/i18n/i18next";
 import { AgentStreamView, type AgentStreamViewProps } from "@/agent-stream/view";
 import { estimateInitialStreamItemHeight } from "@/agent-stream/initial-row-estimate";
 import { useAccountDirectory } from "@/accounts";
+import type { WorkspaceFileSelection } from "@/attachments/types";
+import {
+  createWorkspaceFileAttachment,
+  workspaceFileAttachmentToAgentAttachment,
+} from "@/attachments/workspace-file";
+import { RetainedPanelActivity } from "@/components/retained-panel";
 import type { ToastApi } from "@/components/toast-host";
 import { FloatingPanelPortalHost } from "@/components/ui/floating-panel-portal";
 import { ToastApiProvider } from "@/contexts/toast-api-context";
@@ -1610,5 +1616,118 @@ describe("AgentStreamView history row renders", () => {
     await receiveAccounts([OWNER, SECOND]);
 
     await expect.poll(() => container.textContent).toContain("Alex");
+  });
+});
+
+describe("AgentStreamView files of a sent message", () => {
+  const id = "upload_00000000-0000-4000-8000-000000000001";
+  const uploadPath = `/home/dev/.paseo/uploads/${id}/Q3 budget.xlsx`;
+  const upload: UserMessageItem = {
+    ...userPrompt("u1", "Check the budget"),
+    attachments: [
+      {
+        type: "uploaded_file",
+        id,
+        fileName: "Q3 budget.xlsx",
+        mimeType: "application/octet-stream",
+        size: 10,
+        path: uploadPath,
+      },
+    ],
+  };
+  // A host that takes every path for a folder: a sent file must open without asking it.
+  const listDirectory = vi.fn(async (_cwd: string, path: string) => ({ path, entries: [] }));
+
+  beforeEach(() => {
+    listDirectory.mockClear();
+    useSessionStore.getState().clearSession("host-a");
+    useSessionStore.getState().initializeSession("host-a", {
+      listDirectory,
+      getDirectorySuggestions: async () => ({ entries: [], error: null }),
+    } as unknown as DaemonClient);
+  });
+  afterEach(() => useSessionStore.getState().clearSession("host-a"));
+
+  function workspaceFile(path: string, selection?: WorkspaceFileSelection): UserMessageItem {
+    const file = createWorkspaceFileAttachment({ path, selection });
+    return {
+      ...userPrompt("u1", "Check the app"),
+      attachments: [workspaceFileAttachmentToAgentAttachment(file)],
+    };
+  }
+
+  function mountMessage(
+    message: UserMessageItem,
+    props: Partial<AgentStreamViewProps> = {},
+    panelActive = true,
+  ) {
+    const onOpenWorkspaceFile = vi.fn();
+    mountStream(
+      <RetainedPanelActivity active={panelActive}>
+        <AgentStreamView
+          {...baseProps("agent-sent-file", [message], [], false)}
+          onOpenWorkspaceFile={onOpenWorkspaceFile}
+          {...props}
+        />
+      </RetainedPanelActivity>,
+    );
+    return onOpenWorkspaceFile;
+  }
+
+  it.each([
+    ["a chat", {}],
+    ["a read-only chat", { readOnly: true }],
+    [
+      "a chat with no workspace folder",
+      { context: { serverId: "host-a", id: "agent-sent-file", status: "idle", cwd: "" } },
+    ],
+  ] satisfies [string, Partial<AgentStreamViewProps>][])(
+    "opens an upload by its absolute path in %s",
+    async (_, props) => {
+      const onOpenWorkspaceFile = mountMessage(upload, props);
+
+      await page.getByRole("button", { name: "Open file: Q3 budget.xlsx" }).click();
+      expect(onOpenWorkspaceFile.mock.calls).toEqual([
+        [{ location: { path: uploadPath }, disposition: "preferred" }],
+      ]);
+      expect(listDirectory).not.toHaveBeenCalled();
+    },
+  );
+
+  it("opens a workspace file at its lines", async () => {
+    const onOpenWorkspaceFile = mountMessage(
+      workspaceFile("src/app.ts", { kind: "line_range", startLine: 12, endLine: 24 }),
+    );
+
+    await page.getByRole("button", { name: "Open file: src/app.ts · 12-24" }).click();
+    expect(onOpenWorkspaceFile.mock.calls).toEqual([
+      [
+        {
+          location: { path: "src/app.ts", lineStart: 12, lineEnd: 24 },
+          disposition: "preferred",
+        },
+      ],
+    ]);
+    expect(listDirectory).not.toHaveBeenCalled();
+  });
+
+  it.each(["src/app.ts", "/repo/other/README.md"])(
+    "opens %s without a folder check",
+    async (path) => {
+      const onOpenWorkspaceFile = mountMessage(workspaceFile(path));
+
+      await page.getByRole("button", { name: `Open file: ${path}` }).click();
+      expect(onOpenWorkspaceFile.mock.calls).toEqual([
+        [{ location: { path }, disposition: "preferred" }],
+      ]);
+      expect(listDirectory).not.toHaveBeenCalled();
+    },
+  );
+
+  it("opens nothing from a panel that is not active", async () => {
+    const onOpenWorkspaceFile = mountMessage(upload, {}, false);
+
+    await page.getByRole("button", { name: "Open file: Q3 budget.xlsx" }).click();
+    expect(onOpenWorkspaceFile).not.toHaveBeenCalled();
   });
 });

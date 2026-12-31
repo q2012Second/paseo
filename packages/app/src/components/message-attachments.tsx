@@ -5,11 +5,13 @@ import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
 import type { AgentAttachment } from "@getpaseo/protocol/messages";
 import type { MeasuredWidthReader } from "@/hooks/use-measured-width";
 import { getAgentAttachmentPillContent } from "@/attachments/attachment-pill-content";
+import { getSentFile } from "@/attachments/sent-file";
 import { getSentWorkspaceFileSubtitle } from "@/attachments/workspace-file";
 import { useDaemonUploadedImages } from "@/attachments/use-daemon-uploaded-image";
 import { CompactAttachments, type AttachmentEntry } from "@/components/compact-attachments";
 import { contentEntry, fileKind, imageEntry } from "@/components/compact-attachments/entries";
 import type { DaemonUploadedImageAttachment, UserMessageImageAttachment } from "@/types/stream";
+import type { WorkspaceFileLocation } from "@/workspace/file-open";
 
 function isDaemonUpload(image: UserMessageImageAttachment): image is DaemonUploadedImageAttachment {
   return image.storageType === "daemon-upload";
@@ -21,12 +23,17 @@ export function CompactMessageAttachments({
   attachments,
   client,
   serverId,
+  workspaceRoot = "",
+  onOpenFile,
   room,
 }: {
   images: readonly UserMessageImageAttachment[];
   attachments: readonly AgentAttachment[];
   client?: DaemonClient | null;
   serverId?: string;
+  /** The chat's folder, which the path of a sent workspace file starts from. */
+  workspaceRoot?: string;
+  onOpenFile?: (file: WorkspaceFileLocation) => void;
   /** The room the line has inside the message's bubble. */
   room: MeasuredWidthReader;
 }) {
@@ -52,35 +59,50 @@ export function CompactMessageAttachments({
       });
     });
     const attachmentEntries = attachments.map((attachment, index) =>
-      sentAttachmentEntry(attachment, index, t),
+      sentAttachmentEntry({ attachment, index, t, workspaceRoot, onOpenFile }),
     );
     return [...imageEntries, ...attachmentEntries];
-  }, [attachments, downloaded, images, t, uploads]);
+  }, [attachments, downloaded, images, onOpenFile, t, uploads, workspaceRoot]);
   return <CompactAttachments entries={entries} room={room} />;
 }
 
-function sentAttachmentEntry(
-  attachment: AgentAttachment,
-  index: number,
-  t: TFunction,
-): AttachmentEntry {
+function sentAttachmentEntry({
+  attachment,
+  index,
+  t,
+  workspaceRoot,
+  onOpenFile,
+}: {
+  attachment: AgentAttachment;
+  index: number;
+  t: TFunction;
+  workspaceRoot: string;
+  onOpenFile?: (file: WorkspaceFileLocation) => void;
+}): AttachmentEntry {
   const pill = getAgentAttachmentPillContent(attachment, t);
   const key = `${attachment.type}:${"number" in attachment ? attachment.number : index}`;
-  const closed = { open: null, openLabel: pill.title, onRemove: null, removeLabel: "" };
   // A workspace file reads as it did in the draft: its type, with its path for the list.
   const path = attachment.type === "text" ? getSentWorkspaceFileSubtitle(attachment) : null;
+  const file = onOpenFile ? getSentFile(attachment, workspaceRoot) : null;
+  const action = {
+    open: file && onOpenFile ? { type: "call" as const, run: () => onOpenFile(file) } : null,
+    // A press opens the file instead of listing its path, so the label carries the path.
+    openLabel: file ? `${t("message.actions.openFile")}: ${path ?? pill.title}` : pill.title,
+    onRemove: null,
+    removeLabel: "",
+  };
   if (path) {
     const kind = fileKind(pill.title);
     const type = kind.type === "file" ? kind.fileType : "";
-    return contentEntry({ key, content: { ...pill, subtitle: path }, type, kind, ...closed });
+    return contentEntry({ key, content: { ...pill, subtitle: path }, type, kind, ...action });
   }
   if (attachment.type === "text") {
     const type = attachment.externalResource?.identifier.trim();
-    return contentEntry({ key, content: pill, type, ...closed });
+    return contentEntry({ key, content: pill, type, ...action });
   }
   const kind =
     attachment.type === "uploaded_file"
       ? fileKind(pill.title, pill.subtitle)
       : { type: "other" as const, name: pill.title };
-  return contentEntry({ key, content: pill, kind, ...closed });
+  return contentEntry({ key, content: pill, kind, ...action });
 }

@@ -634,6 +634,11 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
       handleInlinePathPress({ raw: filePath, path: filePath }, "preferred");
     });
 
+    // A sent file is known, so it skips the link opener, which guesses home paths and folders.
+    const handleOpenSentFile = useStableEvent((file: WorkspaceFileLocation) => {
+      if (isActive) openInlineFile(file, "preferred");
+    });
+
     const handleForkAssistantTurn: AssistantTurnForkHandler = useStableEvent(
       async ({ target, boundary }) => {
         await forkAgent({
@@ -906,6 +911,8 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
               item.clientMessageId !== undefined &&
               pendingClientMessageIds.has(item.clientMessageId)
             }
+            workspaceRoot={workspaceRoot}
+            onOpenFile={handleOpenSentFile}
           />
         );
       },
@@ -914,9 +921,11 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
         context.capabilities,
         agentId,
         client,
+        handleOpenSentFile,
         pendingClientMessageIds,
         resolvedServerId,
         userAttribution,
+        workspaceRoot,
       ],
     );
 
