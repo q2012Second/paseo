@@ -1,6 +1,7 @@
 import { useMemo, useRef } from "react";
 import { collectFileNames } from "@/components/markdown/source";
 import { useSparseLocalQueries } from "@/data/query";
+import { i18n } from "@/i18n/i18next";
 import { useHostFeature } from "@/runtime/host-features";
 import { useHostRuntimeIsConnected } from "@/runtime/host-runtime";
 import type { FileNameReference } from "./named-files";
@@ -49,7 +50,7 @@ export function useNamedFiles({
     names.map((name) => ({
       queryKey: ["namedFile", serverId ?? null, cwd, name],
       queryFn: async ({ client: queryClient, queryKey }) => {
-        if (!client) throw new Error("Host is not connected");
+        if (!client) throw new Error(i18n.t("workspaceSetup.errors.hostDisconnected"));
         const last = queryClient.getQueryState(queryKey);
         if (last?.data === null) await waitToAskAgain(last.dataUpdatedAt);
         return findNamedFile({ client, cwd, name });

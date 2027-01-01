@@ -189,6 +189,7 @@ Kind: **generic** = useful to all Paseo users, a pull request candidate. **custo
   A missing name, or a name that two files have, is plain text.
   A bare name of a file in an ignored folder is no link; its path is. In a folder with more than 50,000 entries only paths are links.
   A login that may see only some projects gets links only for files of those projects.
+  Second commit: `fix(app): translate the error of the file name check`.
 - The sent files: only on `local` so far. App only. The file opens in the panel for its type, a plugin panel too. A workspace file opens at the attached lines.
   The app shows the files of a sent message only until it reloads, and only on the device that sent it: the host does not keep them.
   The daemon still decides which files the app may read. A file on a network share does not open. The store phone app does not have this patch.
