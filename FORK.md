@@ -117,6 +117,7 @@ Kind: **generic** = useful to all Paseo users, a pull request candidate. **custo
 | `fix(app): send waits for attachments that are still being added`            | generic | not opened yet; no branch yet, see below   | Send waits until each pasted, dropped or picked file is ready. A failed one is named.                               | Upstream waits for images that are still saving.         |
 | `fix(app): keep a touch drag from scrolling the list`                        | generic | not opened yet; no branch yet, see below   | On a phone browser, a row that you hold and move keeps moving. Before, the list scrolled and the row went back.     | Upstream fixes the touch drag of a list row.             |
 | `feat(server): remove uploads when no chat needs them`                       | generic | not opened yet; no branch yet, see below   | The host removes uploads of deleted chats, and of chats archived for over 365 days.                                 | Upstream cleans up its uploads.                          |
+| `test: create no real GitHub repository without an opt-in`                   | generic | not opened yet; no branch yet, see below   | A test run on your Mac makes no repository with your GitHub login, unless you allow it.                             | Upstream asks before its tests write to GitHub.          |
 
 - Stock Paseo since [#3585](https://github.com/getpaseo/paseo/pull/3585): a message sent at an open permission request denies that request.
   The custom fix keeps the request open instead. Upstream chose the stock behavior, so this fix waits for an opt-in setting.
@@ -215,6 +216,8 @@ Kind: **generic** = useful to all Paseo users, a pull request candidate. **custo
   Its touch moves then did not reach the window, so the browser scrolled and canceled the drag. The phone app does not use this code.
 - The upload cleanup: only on `local` so far. Daemon only. Files are in `$PASEO_HOME/uploads/`, and the table `upload_owners` says which chat got which.
   Uploads from before this patch, and uploads that were never sent, stay: nothing records who uses them.
+- The GitHub tests: only on `local` so far. Tests only. `PASEO_TEST_GITHUB_WRITES=1` allows the tests that create a real, private repository.
+  Without it the browser tests are skipped, and the daemon tests stop with an error before they create anything.
 
 ## Check
 

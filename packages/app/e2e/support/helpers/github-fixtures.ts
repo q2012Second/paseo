@@ -3,7 +3,13 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import path from "node:path";
 
+// A plain test run uses the developer's own login, so a real repository needs a clear yes.
+function githubWritesAllowed(): boolean {
+  return process.env.PASEO_TEST_GITHUB_WRITES === "1";
+}
+
 export function hasGithubAuth(): boolean {
+  if (!githubWritesAllowed()) return false;
   try {
     execSync("gh auth status", { stdio: "ignore" });
     return true;
@@ -177,6 +183,11 @@ export async function createTempGithubRepo(options: {
   prs?: PrSpec[];
   issues?: IssueSpec[];
 }): Promise<GhRepoFixture> {
+  if (!githubWritesAllowed()) {
+    throw new Error(
+      "This test creates a real GitHub repository. Set PASEO_TEST_GITHUB_WRITES=1 to allow it.",
+    );
+  }
   const { category, prs = [], issues = [] } = options;
   const uniqueSuffix = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
   const repoName = `${TEMP_GITHUB_REPO_PREFIX}${category}-${uniqueSuffix}`;
