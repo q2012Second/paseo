@@ -9,7 +9,13 @@ import type {
 import { renderPromptAttachmentAsText } from "@getpaseo/protocol/prompt-attachment-text";
 import { readWorkspaceFileAttachment } from "@getpaseo/protocol/workspace-file-attachment";
 import type { Logger } from "pino";
-import { isStoredUpload, readUploadedImageFile, writeUploadedImage } from "../file-upload/index.js";
+import {
+  assertUploadStored,
+  isStoredUpload,
+  isUploadedFile,
+  readUploadedImageFile,
+  writeUploadedImage,
+} from "../file-upload/index.js";
 import type { AgentPromptContentBlock, AgentPromptInput } from "./agent-sdk-types.js";
 import { sniffRasterMimeType } from "./image-dimensions.js";
 import { preprocessImages } from "./preprocess-image.js";
@@ -133,6 +139,8 @@ export async function resolveAgentPrompt(input: {
   text: string;
   images?: Array<{ data: string; mimeType: string }>;
   attachments?: AgentAttachment[];
+  /** For a message that was accepted before: its text still goes out when a plain file is gone. */
+  allowMissingFiles?: boolean;
   logger?: Logger;
 }): Promise<ResolvedAgentPrompt> {
   const inlineImages = input.images ?? [];
@@ -152,6 +160,9 @@ export async function resolveAgentPrompt(input: {
     if (isUploadedImageAttachment(attachment)) {
       uploadedImageAttachments.push(attachment);
     } else {
+      if (input.paseoHome && !input.allowMissingFiles && isUploadedFile(attachment)) {
+        await assertUploadStored({ paseoHome: input.paseoHome, upload: attachment });
+      }
       remainingAttachments.push(attachment);
     }
   }

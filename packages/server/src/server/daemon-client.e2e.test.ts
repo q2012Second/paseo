@@ -14,6 +14,15 @@ import {
 } from "./test-utils/index.js";
 import { createTestPaseoDaemon } from "./test-utils/paseo-daemon.js";
 import { renderPromptAttachmentAsText } from "./agent/prompt-attachments.js";
+import { createTestLogger } from "../test-utils/test-logger.js";
+import {
+  agentMessageQueueSchema,
+  createSqliteAgentMessageQueueStore,
+} from "./agent/agent-messages/index.js";
+import { AgentStorage, agentStorageSchema } from "./agent/agent-storage.js";
+import { openDaemonDatabase } from "./database/index.js";
+import { writeUploadedImage } from "./file-upload/index.js";
+import { uploadOwnersSchema } from "./file-upload/upload-owners.js";
 import { resolveDaemonVersion } from "./daemon-version.js";
 import { createTestAgentClients } from "./test-utils/fake-agent-client.js";
 import { getFullAccessConfig, getAskModeConfig } from "./daemon-e2e/agent-configs.js";
@@ -179,6 +188,147 @@ test("DaemonClient uploads file bytes to daemon temp storage", async () => {
     await expect(readFile(result.file?.path ?? "", "utf8")).resolves.toBe("hello world");
   } finally {
     await client.close();
+    await daemon.close();
+  }
+});
+
+test("deleting the last chat that got an uploaded file removes the file", async () => {
+  const daemon = await createTestPaseoDaemon({ agentClients: createTestAgentClients() });
+  const client = new DaemonClient({
+    url: `ws://127.0.0.1:${daemon.port}/ws`,
+    appVersion: "0.18.1",
+  });
+
+  try {
+    await client.connect();
+    const uploadNotes = async () => {
+      const upload = await client.uploadFile({
+        fileName: "notes.txt",
+        mimeType: "text/plain",
+        bytes: new TextEncoder().encode("hello world"),
+      });
+      return upload.file!;
+    };
+    const shared = await uploadNotes();
+    const unsent = await uploadNotes();
+    const folder = path.dirname(shared.path);
+
+    const first = await client.createAgent({
+      provider: "claude",
+      cwd: tmpCwd(),
+      title: "Gets the file with its first message",
+      initialPrompt: "Read the notes",
+      attachments: [shared],
+    });
+    await client.waitForFinish(first.id, 10_000);
+    const second = await client.createAgent({
+      provider: "claude",
+      cwd: tmpCwd(),
+      title: "Gets the file later",
+    });
+    await client.sendAgentMessage(second.id, "Read the notes", { attachments: [shared] });
+    await client.waitForFinish(second.id, 10_000);
+    const third = await client.createAgent({
+      provider: "claude",
+      cwd: tmpCwd(),
+      title: "Gets the file too late",
+    });
+
+    await client.deleteAgent(first.id);
+    expect(await readFile(shared.path, "utf8")).toBe("hello world");
+
+    await client.deleteAgent(second.id);
+    await expect.poll(() => existsSync(folder), { timeout: 10_000 }).toBe(false);
+    expect(existsSync(unsent.path)).toBe(true);
+
+    await expect(
+      client.sendAgentMessage(third.id, "Read the notes", { attachments: [shared] }),
+    ).rejects.toThrow("Uploaded file not found: notes.txt");
+    await expect(
+      client.createAgent({
+        provider: "claude",
+        cwd: tmpCwd(),
+        title: "Starts with a removed file",
+        initialPrompt: "Read the notes",
+        attachments: [shared],
+      }),
+    ).rejects.toThrow("Uploaded file not found: notes.txt");
+  } finally {
+    await client.close();
+    await daemon.close();
+  }
+});
+
+test("the cleanup after a start keeps the file of a queued message in a chat archived long ago", async () => {
+  const paseoHomeRoot = mkdtempSync(path.join(tmpdir(), "paseo-home-queued-upload-"));
+  const paseoHome = path.join(paseoHomeRoot, ".paseo");
+  mkdirSync(paseoHome, { recursive: true });
+  const logger = createTestLogger();
+  const database = openDaemonDatabase({
+    path: path.join(paseoHome, "paseo.db"),
+    modules: [agentStorageSchema, agentMessageQueueSchema, uploadOwnersSchema],
+    logger,
+  });
+  const day = 24 * 60 * 60 * 1000;
+  const archivedAt = new Date(Date.now() - 400 * day).toISOString();
+  const agentId = randomUUID();
+  await new AgentStorage(path.join(paseoHome, "agents"), logger, { database }).upsert({
+    id: agentId,
+    provider: "claude",
+    cwd: tmpCwd(),
+    createdAt: archivedAt,
+    updatedAt: archivedAt,
+    labels: {},
+    metadata: {},
+    lastStatus: "closed",
+    archivedAt,
+  });
+  const saveUpload = () =>
+    writeUploadedImage({
+      paseoHome,
+      data: Buffer.from("file bytes").toString("base64"),
+      mimeType: "image/png",
+    });
+  const queued = await saveUpload();
+  const unneeded = await saveUpload();
+
+  const queue = createSqliteAgentMessageQueueStore(database);
+  await queue.enqueue({
+    id: "queued-with-file",
+    recipientId: agentId,
+    enqueuedAt: archivedAt,
+    text: "Look",
+    attachments: [queued],
+    source: null,
+    unarchive: true,
+    clearPendingPermissions: false,
+    urgency: null,
+    held: true,
+  });
+  // The sweep goes through the rows in this order, so the second folder is the last to go.
+  for (const [uploadId, ownerId, releasedAt] of [
+    [queued.id, agentId, null],
+    [unneeded.id, randomUUID(), Date.now()],
+  ] as const) {
+    database.write((sql) =>
+      sql.run(
+        "INSERT INTO upload_owners (upload_id, agent_id, needed_at, owners_known_since, released_at) VALUES (?, ?, ?, 0, ?)",
+        uploadId,
+        ownerId,
+        Date.now() - 400 * day,
+        releasedAt,
+      ),
+    );
+  }
+  database.close();
+
+  const daemon = await createTestPaseoDaemon({ paseoHomeRoot });
+  try {
+    await expect
+      .poll(() => existsSync(path.dirname(unneeded.path)), { timeout: 10_000 })
+      .toBe(false);
+    expect(existsSync(queued.path)).toBe(true);
+  } finally {
     await daemon.close();
   }
 });

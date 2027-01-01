@@ -14,7 +14,7 @@ Un-encodable persistence, downgrade, caching, and priority-lane invariants acros
 
 ## Daemon database
 
-`$PASEO_HOME/paseo.db` uses `node:sqlite` (requires Node 22.16 or newer) and stores agents, workspaces, timelines, message queues, receipts, subscriptions, access control, and MCP tokens.
+`$PASEO_HOME/paseo.db` uses `node:sqlite` (requires Node 22.16 or newer) and stores agents, workspaces, timelines, message queues, receipts, subscriptions, upload owners, access control, and MCP tokens.
 
 - **Migrations and downgrades:** Pending migrations run in one startup transaction. Mark destructive changes `breaking` so `schema_versions.min_reader_version` stops older daemons with `DatabaseSchemaTooNewError`. Additive migrations keep older daemons working.
 - **Open failures:** `DatabaseOpenError` stops the daemon. Never delete or recreate `paseo.db`.
@@ -26,6 +26,8 @@ Un-encodable persistence, downgrade, caching, and priority-lane invariants acros
 - **Access control downgrade:** Downgrading to `v0.22.4` keeps host passwords enforced, but drops access control and invite-only relay enforcement until re-upgrade (data stays intact on disk).
 - **Receipts retention:** Finished receipts expire after 14 days. In-flight creations and `pending` messages are never deleted because their outcome is unknown.
 - **Sent files:** A `user_message` row keeps the paths of its files, never their bytes. Nothing checks that a file still exists when the row is read.
+- **Upload cleanup:** The daemon removes an upload folder only when every agent in `upload_owners` let go of it: deleted, or archived for more than 365 days and not in use. The 365 days start at the archive date or at `needed_at`, whichever is later, because an agent archived with its parent can get the parent's date. An upload without a row, one stored before its owners were recorded, and one whose agent has no readable record all stay: a missing record does not prove a delete.
+- **Upload cleanup gaps:** An older daemon that runs in between records no owner, so an upload it sends to a second agent looks unshared. A fork, or a provider session taken up under a new agent id, can keep the path of an upload without a row of its own. A clock that jumps can end the 365 days too early.
 
 ### Agent message queues
 

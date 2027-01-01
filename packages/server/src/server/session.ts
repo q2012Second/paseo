@@ -224,6 +224,7 @@ import {
 import { parsePluginClientId } from "./plugins/plugin-session-identity.js";
 import { UNKNOWN_PLUGIN_CALLER } from "./plugins/plugin-process-protocol.js";
 import type { PluginCaller } from "@getpaseo/plugin/server";
+import type { UploadOwners } from "./file-upload/upload-owners.js";
 import { buildAgentForkContextAttachment } from "./agent/activity-curator.js";
 import {
   buildAgentPrompt,
@@ -691,6 +692,8 @@ export interface SessionOptions {
   agentStorage: AgentStorage;
   messageReceipts: Pick<MessageReceipts, "send" | "accept">;
   agentMessages: AgentMessageDelivery;
+  /** Records the uploads of a new agent's first message, which does not go through `agentMessages`. */
+  claimUploads?: UploadOwners["claim"];
   agentQueue?: AgentQueueBackend;
   /** The daemon's archive heads, shared by every session. A session without them builds its own. */
   archiveHeads?: ArchiveHeads;
@@ -1146,6 +1149,7 @@ export class Session {
   private readonly workspaceScripts: WorkspaceScriptsService;
   private readonly messageReceipts: Pick<MessageReceipts, "send" | "accept">;
   private readonly agentMessages: AgentMessageDelivery;
+  private readonly claimUploads: SessionOptions["claimUploads"];
   private readonly agentQueue: AgentQueueBackend;
   private readonly ownsAgentQueue: boolean;
   private readonly archiveHeads: ArchiveHeads;
@@ -1251,6 +1255,7 @@ export class Session {
     this.paseoHome = paseoHome;
     this.messageReceipts = options.messageReceipts;
     this.agentMessages = options.agentMessages;
+    this.claimUploads = options.claimUploads;
     this.ownsAgentQueue = !options.agentQueue;
     this.agentQueue = this.resolveAgentQueue(options);
     this.ownsArchiveHeads = !options.archiveHeads;
@@ -6524,6 +6529,7 @@ export class Session {
           paseoHome: this.paseoHome,
           worktreesRoot: this.worktreesRoot,
           providerSnapshotManager: this.providerSnapshotManager,
+          claimUploads: this.claimUploads,
         },
         {
           kind: "session",

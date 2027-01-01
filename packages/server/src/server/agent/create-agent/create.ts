@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import type { AgentSubscriptions } from "../agent-subscriptions/index.js";
 import type { AgentPromptSource } from "../agent-messages/index.js";
 import type { DaemonCaller } from "../../authorization/index.js";
@@ -11,6 +12,8 @@ import type {
   CreatePaseoWorktreeWorkflowFn,
   CreatePaseoWorktreeWorkflowResult,
 } from "../../worktree-session.js";
+import { isUploadedFile, type SentUpload } from "../../file-upload/index.js";
+import type { UploadOwners } from "../../file-upload/upload-owners.js";
 import type { AgentAttachment, FirstAgentContext } from "../../messages.js";
 import type { AgentManager, CreateAgentOptions, ManagedAgent } from "../agent-manager.js";
 import type { AgentPromptInput, AgentRunOptions, AgentSessionConfig } from "../agent-sdk-types.js";
@@ -53,6 +56,7 @@ export interface CreateAgentCommandDependencies {
   createPaseoWorktree?: CreatePaseoWorktreeWorkflowFn;
   // Mints a fresh directory workspace for a cwd and returns its id.
   ensureWorkspaceForCreate?: EnsureWorkspaceForCreate;
+  claimUploads?: UploadOwners["claim"];
 }
 
 export type EnsureWorkspaceForCreate = (
@@ -176,6 +180,7 @@ interface ResolvedCreateAgent {
   prompt?: AgentPromptInput;
   uploadedImages?: readonly UploadedImage[];
   sentFiles?: SentFiles;
+  uploads?: readonly SentUpload[];
   source?: AgentPromptSource;
   author?: UserMessageAuthor;
   caller?: DaemonCaller;
@@ -196,7 +201,11 @@ export async function createAgentCommand(
 
   const snapshot = await dependencies.agentManager.createAgent(
     resolved.config,
-    input.kind === "session" ? input.agentId : undefined,
+    claimFirstMessageUploads({
+      dependencies,
+      agentId: input.kind === "session" ? input.agentId : undefined,
+      uploads: resolved.uploads ?? [],
+    }),
     resolved.createOptions,
   );
 
@@ -244,6 +253,22 @@ export async function createAgentCommand(
   };
 }
 
+/**
+ * Claims before the agent exists, so a removed upload fails the create and leaves no agent.
+ * Returns the id the agent must get.
+ */
+function claimFirstMessageUploads(input: {
+  dependencies: CreateAgentCommandDependencies;
+  agentId: string | undefined;
+  uploads: readonly SentUpload[];
+}): string | undefined {
+  const { dependencies, uploads } = input;
+  if (!dependencies.claimUploads || uploads.length === 0) return input.agentId;
+  const agentId = input.agentId ?? randomUUID();
+  dependencies.claimUploads({ agentId, uploads });
+  return agentId;
+}
+
 async function resolveSessionCreateAgent(
   dependencies: CreateAgentCommandDependencies,
   input: CreateAgentFromSessionInput,
@@ -263,7 +288,7 @@ async function resolveSessionCreateAgent(
     modeId: resolvedCreateConfig.modeId,
     providerOptions: resolvedCreateConfig.providerOptions,
   };
-  const { prompt, uploadedImages, sentFiles } =
+  const { prompt, uploadedImages, sentFiles, attachments } =
     input.resolvedPrompt ??
     (await resolveAgentPrompt({
       paseoHome: dependencies.paseoHome,
@@ -301,6 +326,7 @@ async function resolveSessionCreateAgent(
     prompt: hasPromptContent ? prompt : undefined,
     ...(uploadedImages.length > 0 ? { uploadedImages } : {}),
     sentFiles,
+    uploads: attachments.filter(isUploadedFile),
     source: input.source,
     ...(input.author ? { author: input.author } : {}),
     caller: input.caller,

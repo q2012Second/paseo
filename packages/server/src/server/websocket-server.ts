@@ -397,6 +397,7 @@ interface WebSocketServerConfig {
   projectConfigStore: ProjectConfigStore;
   /** Holds the creation and message receipts. Close it only after `closeReceiptStores`. */
   database: DaemonDatabase;
+  claimUploads?: SessionOptions["claimUploads"];
 }
 
 interface InflightRequestTracker {
@@ -1077,6 +1078,7 @@ export class VoiceAssistantWebSocketServer {
   private readonly advertiseRelayConfig: boolean;
   private readonly directorySync = new DirectorySyncService();
   private readonly pluginRuntime: WebSocketServerPluginRuntime | undefined;
+  private readonly claimUploads: SessionOptions["claimUploads"];
   private readonly tunnelManager: TunnelManager | null;
   private readonly orchestrationSkills: SessionOptions["orchestrationSkills"];
 
@@ -1154,6 +1156,7 @@ export class VoiceAssistantWebSocketServer {
     this.logger = logger.child({ module: "websocket-server" });
     this.workspaceFileObserver = wsConfig.workspaceFileObserver;
     this.projectConfigStore = wsConfig.projectConfigStore;
+    this.claimUploads = wsConfig.claimUploads;
     this.workspaceSetupRuntime = workspaceSetupRuntime;
     this.workspaceArchiveOperations = resolveWorkspaceArchiveOperations(workspaceArchiveOperations);
     this.advertiseDaemonStatusRpc = wsConfig.daemonStatusRpc !== false;
@@ -1177,6 +1180,7 @@ export class VoiceAssistantWebSocketServer {
     this.agentMessages = createAgentMessageDelivery({
       store: resolveAgentMessageQueueStore(agentMessageQueueStore),
       paseoHome,
+      claimUploads: wsConfig.claimUploads,
       recipientStatus: async (agentId) => {
         const record = await agentStorage.get(agentId);
         if (!record) return { status: "deleted" };
@@ -2583,6 +2587,7 @@ export class VoiceAssistantWebSocketServer {
       agentStorage: this.agentStorage,
       messageReceipts: this.messageReceipts,
       agentMessages: this.agentMessages,
+      claimUploads: this.claimUploads,
       agentQueue: this.agentQueue,
       archiveHeads: this.archiveHeads,
       liveHeartbeats: this.liveHeartbeats,

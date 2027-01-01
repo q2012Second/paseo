@@ -1,5 +1,14 @@
 import { randomUUID } from "node:crypto";
-import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
+import {
+  chmod,
+  mkdir,
+  mkdtemp,
+  readFile,
+  realpath,
+  rm,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import photon from "@silvia-odwyer/photon-node";
@@ -172,6 +181,73 @@ describe("resolveAgentPrompt uploaded images", () => {
 
     expect(resolved.uploadedImages).toHaveLength(2);
     expect(resolved.clientUploadedImages.map((image) => image.id)).toEqual(["upload_1"]);
+  });
+
+  it("rejects an uploaded file that is no longer stored", async () => {
+    const home = await makeHome();
+    const id = "upload_00000000-0000-4000-8000-000000000000";
+
+    await expect(
+      resolveAgentPrompt({
+        paseoHome: home,
+        text: "Read this",
+        attachments: [
+          {
+            type: "uploaded_file",
+            id,
+            fileName: "notes.txt",
+            mimeType: "text/plain",
+            size: 5,
+            path: join(home, "uploads", id, "notes.txt"),
+          },
+        ],
+      }),
+    ).rejects.toThrow("Uploaded file not found: notes.txt");
+  });
+
+  it.runIf(process.platform !== "win32" && process.getuid?.() !== 0)(
+    "passes on an uploaded file that cannot be checked",
+    async () => {
+      const home = await makeHome();
+      const id = "upload_00000000-0000-4000-8000-000000000000";
+      const unchecked = {
+        type: "uploaded_file" as const,
+        id,
+        fileName: "notes.txt",
+        mimeType: "text/plain",
+        size: 5,
+        path: join(home, "uploads", id, "notes.txt"),
+      };
+      await chmod(join(home, "uploads"), 0o000);
+
+      const resolved = await resolveAgentPrompt({
+        paseoHome: home,
+        text: "Read this",
+        attachments: [unchecked],
+      }).finally(() => chmod(join(home, "uploads"), 0o700));
+
+      expect(resolved.prompt).toEqual([{ type: "text", text: "Read this" }, unchecked]);
+    },
+  );
+
+  it("passes on an uploaded file with a path that this daemon did not make", async () => {
+    const home = await makeHome();
+    const elsewhere = {
+      type: "uploaded_file" as const,
+      id: "upload_00000000-0000-4000-8000-000000000000",
+      fileName: "notes.txt",
+      mimeType: "text/plain",
+      size: 5,
+      path: join(home, "elsewhere", "notes.txt"),
+    };
+
+    const resolved = await resolveAgentPrompt({
+      paseoHome: home,
+      text: "Read this",
+      attachments: [elsewhere],
+    });
+
+    expect(resolved.prompt).toEqual([{ type: "text", text: "Read this" }, elsewhere]);
   });
 
   it("saves inline images as uploaded files so history can show them", async () => {

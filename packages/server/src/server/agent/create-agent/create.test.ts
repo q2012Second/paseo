@@ -1,9 +1,12 @@
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { expect, test, vi } from "vitest";
 
 import { createTestLogger } from "../../../test-utils/test-logger.js";
+import { openDaemonDatabase } from "../../database/index.js";
+import { writeUploadedImage } from "../../file-upload/index.js";
+import { createUploadOwners, uploadOwnersSchema } from "../../file-upload/upload-owners.js";
 import { createTestAgentClients } from "../../test-utils/fake-agent-client.js";
 import { createProviderSnapshotManagerStub } from "../../test-utils/session-stubs.js";
 import { AgentManager } from "../agent-manager.js";
@@ -522,6 +525,120 @@ test("session create with an internal config skips provider session persistence"
   );
   expect(createAgent.mock.calls[1]?.[0]).not.toHaveProperty("internal");
   expect(createAgent.mock.calls[1]?.[2]).not.toHaveProperty("persistSession");
+});
+
+test("session create claims the uploads of the first message before the prompt starts", async () => {
+  const workdir = mkdtempSync(join(tmpdir(), "create-agent-claim-uploads-test-"));
+  const storage = new AgentStorage(join(workdir, "agents"), logger);
+  const agentManager = createRealAgentManager(storage);
+  const upload = {
+    type: "uploaded_file" as const,
+    id: "upload_00000000-0000-4000-8000-000000000000",
+    fileName: "notes.txt",
+    mimeType: "text/plain",
+    size: 5,
+    path: join(workdir, "uploads", "upload_00000000-0000-4000-8000-000000000000", "notes.txt"),
+  };
+  mkdirSync(dirname(upload.path), { recursive: true });
+  writeFileSync(upload.path, "notes");
+  const claims: Array<{ agentId: string; uploadIds: string[]; running: boolean }> = [];
+
+  try {
+    const { snapshot } = await createAgentCommand(
+      {
+        agentManager,
+        agentStorage: storage,
+        logger,
+        paseoHome: workdir,
+        providerSnapshotManager: createProviderSnapshotManagerStub().manager,
+        claimUploads: ({ agentId, uploads }) => {
+          claims.push({
+            agentId,
+            uploadIds: uploads.map(({ id }) => id),
+            running: agentManager.hasInFlightRun(agentId),
+          });
+        },
+      },
+      {
+        kind: "session",
+        config: { provider: "codex", cwd: workdir },
+        workspaceId: "ws-claim-uploads",
+        initialPrompt: "Read the notes",
+        attachments: [upload],
+        labels: {},
+        provisionalTitle: null,
+        firstAgentContext: { attachments: [] },
+      },
+    );
+
+    expect(claims).toEqual([{ agentId: snapshot.id, uploadIds: [upload.id], running: false }]);
+  } finally {
+    await removeRealAgentManagerWorkdir({ agentManager, storage, workdir });
+  }
+});
+
+test("a failed session create keeps the uploads for the draft that gets them back", async () => {
+  const workdir = mkdtempSync(join(tmpdir(), "create-agent-failed-upload-test-"));
+  const storage = new AgentStorage(join(workdir, "agents"), logger);
+  const database = openDaemonDatabase({
+    path: join(workdir, "paseo.db"),
+    modules: [uploadOwnersSchema],
+    logger,
+  });
+  let now = Date.now() - 60_000;
+  const owners = createUploadOwners({
+    database,
+    paseoHome: workdir,
+    agentStorage: storage,
+    isInUse: () => false,
+    logger,
+    now: () => now,
+  });
+  const upload = await writeUploadedImage({
+    paseoHome: workdir,
+    data: Buffer.from("notes").toString("base64"),
+    mimeType: "image/png",
+  });
+  const { role: _role, ...file } = upload;
+
+  try {
+    await expect(
+      createAgentCommand(
+        {
+          agentManager: {
+            createAgent: async () => {
+              throw new Error("Provider not available");
+            },
+          } as unknown as AgentManager,
+          agentStorage: storage,
+          logger,
+          paseoHome: workdir,
+          providerSnapshotManager: createProviderSnapshotManagerStub().manager,
+          claimUploads: owners.claim,
+        },
+        {
+          kind: "session",
+          config: { provider: "codex", cwd: workdir },
+          workspaceId: "ws-failed-upload",
+          background: false,
+          initialPrompt: "Read the notes",
+          attachments: [file],
+          labels: {},
+          provisionalTitle: null,
+          firstAgentContext: { attachments: [] },
+        },
+      ),
+    ).rejects.toThrow("Provider not available");
+
+    now += 200 * 24 * 60 * 60 * 1000;
+    await owners.sweep();
+
+    expect(existsSync(file.path)).toBe(true);
+  } finally {
+    await owners.close();
+    database.close();
+    rmSync(workdir, { recursive: true, force: true });
+  }
 });
 
 test("session create records inline images on the first user message", async () => {

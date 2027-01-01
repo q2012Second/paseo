@@ -4,6 +4,7 @@ import { createRestartRecovery, createResumeDispatch } from "./agent/restart-rec
 import { unarchiveAgentState } from "./agent/agent-prompt.js";
 import { createChangeRequestWatches } from "./agent/change-request-watches/index.js";
 import { createIdleRuntimeCleanup } from "./agent/idle-runtime-cleanup/index.js";
+import { createUploadOwners, uploadOwnersSchema } from "./file-upload/upload-owners.js";
 import {
   agentSubscriptionsSchema,
   createAgentSubscriptions,
@@ -703,6 +704,7 @@ export async function createPaseoDaemon(
         messageReceiptsSchema,
         agentStorageSchema,
         providerInstancesSchema,
+        uploadOwnersSchema,
       ],
       logger: rootLogger.child({ module: "database" }),
     });
@@ -1711,6 +1713,24 @@ async function assemblePaseoDaemon({
     );
   };
 
+  const uploadOwners = createUploadOwners({
+    database,
+    paseoHome: config.paseoHome,
+    agentStorage,
+    isInUse: (agentId) =>
+      agentManager.getAgent(agentId) !== null ||
+      (wsServer?.agentMessages.pendingMessageIds(agentId).length ?? 0) > 0,
+    logger,
+  });
+  const closeUploadOwners = () =>
+    withTimeout({
+      promise: uploadOwners.close(),
+      timeoutMs: AGENT_CLOSE_TIMEOUT_MS,
+      label: "finish upload cleanup",
+    }).catch((error) =>
+      logger.warn({ err: error }, "Upload cleanup did not finish before shutdown"),
+    );
+
   const createAgentCommandDependencies: CreateAgentCommandDependencies = {
     agentManager,
     agentStorage,
@@ -1936,6 +1956,8 @@ async function assemblePaseoDaemon({
       );
   });
 
+  agentManager.setAgentRestoringCallback(uploadOwners.keep);
+
   agentManager.setAgentArchivedCallback(async (agentId, context) => {
     wsServer?.agentQueue.evict({ agentId });
     wsServer?.evictAgentNotificationState(agentId);
@@ -2000,6 +2022,8 @@ async function assemblePaseoDaemon({
         .catch((err) =>
           logger.warn({ err, agentId }, "Could not update agent subscriptions on delete"),
         );
+      // Not awaited: a slow disk must not hold up the delete.
+      void uploadOwners.releaseChat(agentId);
       agentQueue.evict({ agentId });
       onAgentRemoved?.(agentId);
     });
@@ -2473,6 +2497,7 @@ async function assemblePaseoDaemon({
                 workspaceFileObserver,
                 projectConfigStore,
                 database,
+                claimUploads: uploadOwners.claim,
               },
               workspaceAutoName,
               workspaceRuntimeStore,
@@ -2555,6 +2580,7 @@ async function assemblePaseoDaemon({
             wsServer.beginAcceptingConnections();
             relayRuntime.start();
             await hubRelationships.start();
+            uploadOwners.start();
           };
 
           logAndResolve().then(resolve, reject);
@@ -2607,6 +2633,7 @@ async function assemblePaseoDaemon({
       projectConfigStore.dispose();
       workspaceFileObserver.dispose();
       try {
+        await closeUploadOwners();
         await timeline.close();
         database.close();
       } finally {
@@ -2741,6 +2768,7 @@ async function assemblePaseoDaemon({
       await disposeWorkspaceReconciliation();
       // A failed shutdown step must not leave paseo.db open or leak the launcher lease.
       try {
+        await closeUploadOwners();
         await timeline.close();
         database.close();
       } finally {

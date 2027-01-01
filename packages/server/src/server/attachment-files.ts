@@ -9,10 +9,16 @@ import { getRelativePathInsideRoot, normalizePathForIdentity } from "../utils/pa
  */
 
 const UPLOADS_DIRECTORY = "uploads";
+const UPLOAD_ID = /^upload_[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 const UPLOADED_FILE = /^upload_[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}[\\/][^\\/]+$/;
 
 export function createUploadId(): string {
   return `upload_${randomUUID()}`;
+}
+
+/** Clients send ids back as plain strings. Only the exact form made here names a directory. */
+export function isUploadId(value: string): boolean {
+  return UPLOAD_ID.test(value);
 }
 
 export function uploadsRoot(paseoHome: string): string {

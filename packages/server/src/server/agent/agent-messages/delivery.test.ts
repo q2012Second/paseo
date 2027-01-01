@@ -5,7 +5,7 @@ import {
 } from "../agent-prompt.js";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { expect, onTestFinished, test, vi } from "vitest";
 import { writeUploadedImage } from "../../file-upload/index.js";
 import {
@@ -4341,6 +4341,49 @@ test("multi-message batches carry per-message uploadedImagesByMessageId without 
   ]);
   expect(requests[0]?.uploadedImagesByMessageId?.get("text-only")).toEqual([]);
 
+  await delivery.close();
+});
+
+test("a queued message goes out with its text when its plain file is gone at dispatch", async () => {
+  const clock = createClock();
+  const paseoHome = await mkdtemp(join(tmpdir(), "paseo-delivery-missing-file-"));
+  onTestFinished(() => rm(paseoHome, { recursive: true, force: true }));
+  let running = true;
+  let wake!: (recipientId: string) => void;
+  const prompts: AgentPromptInput[] = [];
+  const delivery = createAgentMessageDelivery({
+    store: createMemoryAgentMessageQueueStore(),
+    paseoHome,
+    schedule: clock.schedule,
+    isRunning: () => running,
+    subscribe: (listener) => {
+      wake = listener;
+      return () => {};
+    },
+    dispatch: async (request) => {
+      prompts.push(request.prompt);
+      return "turn_started";
+    },
+    onError: () => {},
+  });
+  const { role: _role, ...file } = await writeUploadedImage({
+    paseoHome,
+    data: "Zmlyc3Q=",
+    mimeType: "image/png",
+  });
+  const receipt = await delivery.enqueue({
+    recipientId: "parent",
+    text: "A long text",
+    attachments: [file],
+    activeTurnBehavior: "queue",
+  });
+  await rm(dirname(file.path), { recursive: true });
+
+  running = false;
+  wake("parent");
+
+  await expect(receipt.dispatched).resolves.toBe("turn_started");
+  expect(prompts).toEqual([[{ type: "text", text: "A long text" }, file]]);
   await delivery.close();
 });
 

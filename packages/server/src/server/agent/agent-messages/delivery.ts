@@ -20,6 +20,8 @@ import type { SentFiles, UploadedImage, UserMessageAuthor } from "@getpaseo/prot
 import type { AgentAttachment, QueuedProviderSwitch } from "@getpaseo/protocol/messages";
 import type { AgentPromptContentBlock, AgentPromptInput } from "../agent-sdk-types.js";
 import type { DeliveryEvidence, DeliveryKeys } from "../timeline/index.js";
+import { isUploadedFile, type SentUpload } from "../../file-upload/index.js";
+import type { UploadClaim } from "../../file-upload/upload-owners.js";
 import { resolveAgentPrompt, type ResolvedAgentPrompt } from "../prompt-attachments.js";
 import {
   deliveryKeys,
@@ -262,6 +264,8 @@ interface Dependencies {
   store: AgentMessageQueueStore;
   /** Where uploaded image attachments are read from at dispatch. */
   paseoHome?: string;
+  /** Called before a message with uploads is accepted. A throw refuses the message. */
+  claimUploads?: (claim: UploadClaim) => void;
   /** What startup recovery may do with a recipient's saved messages. Absent: active. */
   recipientStatus?: (recipientId: string) => Promise<RecipientStartupStatus>;
   /** Called after startup recovery confirms durable removal of `clearedMessageIds` rows. */
@@ -567,6 +571,12 @@ function boundaryOfAdmitted(message: Admitted): DispatchBoundary {
 
 function modeGroups(messages: readonly Admitted[]): Admitted[][] {
   return dispatchGroups({ entries: messages, boundaryOf: boundaryOfAdmitted });
+}
+
+/** Images come in a field of their own, other files in the prompt blocks. */
+function uploadsOfDirect(direct: DirectPrompt): SentUpload[] {
+  const blocks = typeof direct.prompt === "string" ? [] : direct.prompt;
+  return [...blocks.filter(isUploadedFile), ...(direct.uploadedImages ?? [])];
 }
 
 /**
@@ -1024,6 +1034,7 @@ export function createAgentMessageDelivery(dependencies: Dependencies): AgentMes
           paseoHome: dependencies.paseoHome,
           text: message.text,
           attachments: message.attachments,
+          allowMissingFiles: true,
         });
         ready.push({ message, resolved });
       } catch (error) {
@@ -1798,6 +1809,10 @@ export function createAgentMessageDelivery(dependencies: Dependencies): AgentMes
     item.immediateAttempt = immediateAttempt;
   }
 
+  function claimUploads(agentId: string, uploads: readonly SentUpload[]): void {
+    if (uploads.length > 0) dependencies.claimUploads?.({ agentId, uploads });
+  }
+
   function buildAdmittedItem(
     message: Message,
     id: string,
@@ -1842,6 +1857,7 @@ export function createAgentMessageDelivery(dependencies: Dependencies): AgentMes
     const duplicate = findDuplicate(recipientId, id, fingerprint);
     if (duplicate) return await awaitDuplicate(duplicate);
 
+    claimUploads(recipientId, attachments.filter(isUploadedFile));
     const item = buildAdmittedItem(message, id, attachments);
     const admitted = admit(item);
     item.saved = save(item);
@@ -1939,6 +1955,7 @@ export function createAgentMessageDelivery(dependencies: Dependencies): AgentMes
       const stopped = () => (inboxes.get(recipientId)?.stops ?? 0) !== stopsBefore;
       const hasHeldMessages = (): boolean =>
         Boolean(inboxes.get(recipientId)?.messages.some((message) => message.held));
+      claimUploads(recipientId, uploadsOfDirect(direct));
       return new Promise<DirectSendResult<Result>>((resolve, reject) => {
         run(recipientId, async () => {
           let result: Result;

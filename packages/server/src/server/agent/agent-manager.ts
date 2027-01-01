@@ -716,6 +716,9 @@ export type AgentArchivedCallback = (
   context?: AgentArchivedContext,
 ) => Promise<void> | void;
 
+/** Runs before the provider restores the agent, while its record still says archived. */
+export type AgentRestoringCallback = (agentId: string) => void;
+
 export interface AgentRemovedContext {
   title?: string | null;
   wasActive: boolean;
@@ -1717,6 +1720,7 @@ export class AgentManager {
   private readonly resolvePaseoToolsConfig: () => ResolvedDaemonToolsConfig;
   private onAgentAttention?: AgentAttentionCallback;
   private onAgentArchived?: AgentArchivedCallback;
+  private onAgentRestoring?: AgentRestoringCallback;
   private onAgentRemoved?: AgentRemovedCallback;
   private onAgentDetached?: AgentDetachedCallback;
   private archivedQueueBoundary?: ArchivedQueueBoundary;
@@ -1917,6 +1921,10 @@ export class AgentManager {
 
   setAgentArchivedCallback(callback: AgentArchivedCallback): void {
     this.onAgentArchived = callback;
+  }
+
+  setAgentRestoringCallback(callback: AgentRestoringCallback): void {
+    this.onAgentRestoring = callback;
   }
 
   setAgentRemovedCallback(callback: AgentRemovedCallback): void {
@@ -5618,6 +5626,11 @@ export class AgentManager {
     const record = await registry.get(agentId);
     if (!record || !record.archivedAt) {
       return false;
+    }
+    try {
+      this.onAgentRestoring?.(agentId);
+    } catch (error) {
+      this.logger.warn({ err: error, agentId }, "onAgentRestoring callback failed");
     }
 
     // Close and native restore share the lifecycle lane with persisted resume.

@@ -1,11 +1,11 @@
 import { constants } from "node:fs";
 import { appendFile, lstat, mkdir, open, realpath, rm, writeFile } from "node:fs/promises";
-import { basename, extname, isAbsolute, join, relative, sep } from "node:path";
+import { basename, dirname, extname, isAbsolute, join, relative, sep } from "node:path";
 
 import { FileTransferOpcode, type FileTransferFrame } from "@getpaseo/protocol/binary-frames/index";
 import { getErrorMessage } from "@getpaseo/protocol/error-utils";
 import type { UploadedFileAttachment, UploadedImage } from "@getpaseo/protocol/messages";
-import { createUploadId, uploadDirectory, uploadsRoot } from "../attachment-files.js";
+import { createUploadId, isUploadId, uploadDirectory, uploadsRoot } from "../attachment-files.js";
 import type { FileUploadRequest, FileUploadResponse } from "../messages.js";
 
 export const MAX_UPLOADED_IMAGE_BYTES = 50 * 1024 * 1024;
@@ -75,8 +75,6 @@ export async function readUploadedImageFile(input: {
   }
 }
 
-const UPLOAD_ID_PATTERN = /^upload_[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
-
 /**
  * Whether `file` is exactly where this daemon stores an upload of that id and name. A client can
  * write any path, so this compares names only and never touches the disk.
@@ -86,11 +84,41 @@ export function isStoredUpload(input: {
   file: Pick<UploadedFileAttachment, "id" | "fileName" | "path">;
 }): boolean {
   const { id, fileName, path } = input.file;
-  if (!UPLOAD_ID_PATTERN.test(id) || !fileName || fileName === "." || fileName === "..")
-    return false;
+  if (!isUploadId(id) || !fileName || fileName === "." || fileName === "..") return false;
   // Both separators on every host: a client on Windows may read the row.
   if (/[\\/]/.test(fileName)) return false;
-  return path === join(input.paseoHome, "uploads", id, fileName);
+  return path === join(uploadDirectory(input.paseoHome, id), fileName);
+}
+
+export type SentUpload = Pick<UploadedFileAttachment, "id" | "fileName" | "path">;
+
+export class UploadedFileNotFoundError extends Error {
+  constructor(readonly fileName: string) {
+    super(`Uploaded file not found: ${fileName}`);
+    this.name = "UploadedFileNotFoundError";
+  }
+}
+
+/**
+ * Throws when an upload of this daemon is gone. A path that this daemon did not make is ignored,
+ * and so is a file that cannot be checked.
+ */
+export async function assertUploadStored(input: {
+  paseoHome: string;
+  upload: SentUpload;
+}): Promise<void> {
+  const { paseoHome, upload } = input;
+  if (!isUploadId(upload.id)) return;
+  if (dirname(upload.path) !== uploadDirectory(paseoHome, upload.id)) return;
+  await lstat(upload.path).catch((error: NodeJS.ErrnoException) => {
+    if (error.code === "ENOENT" || error.code === "ENOTDIR") {
+      throw new UploadedFileNotFoundError(upload.fileName);
+    }
+  });
+}
+
+export function isUploadedFile(value: { type: string }): value is UploadedFileAttachment {
+  return value.type === "uploaded_file";
 }
 
 /** Saves an image a client sent inline, so records can name the file instead of its bytes. */

@@ -12973,6 +12973,45 @@ test("unarchiveSnapshot unarchives native provider storage before clearing archi
   expect(stored?.labels).toEqual({ retained: "yes", source: "reimport" });
 });
 
+test("unarchiveSnapshot reports the restore before it closes the runtime, and survives a throw there", async () => {
+  const workdir = mkdtempSync(join(tmpdir(), "agent-manager-restoring-callback-"));
+  const storage = new AgentStorage(join(workdir, "agents"), logger);
+  const client = new NativeArchiveRecordingClient();
+  const manager = new AgentManager({
+    clients: { codex: client },
+    registry: storage,
+    logger,
+  });
+  const agent = await manager.createAgent(
+    { provider: "codex", cwd: workdir, title: "Restoring callback target" },
+    undefined,
+    { workspaceId: undefined },
+  );
+  await manager.archiveAgent(agent.id);
+  await ensureAgentLoaded(agent.id, { agentManager: manager, agentStorage: storage, logger });
+
+  const events: Array<{ event: string; loaded: boolean }> = [];
+  const record = (event: string) =>
+    events.push({ event, loaded: manager.getAgent(agent.id) !== null });
+  client.readArchivedAtDuringUnarchive = async () => {
+    record("provider restore");
+    return null;
+  };
+  manager.setAgentRestoringCallback((agentId) => {
+    record(`restoring ${agentId}`);
+    throw new Error("callback failed");
+  });
+
+  expect(await manager.unarchiveSnapshot(agent.id)).toBe(true);
+  expect((await storage.get(agent.id))?.archivedAt).toBeNull();
+  expect(await manager.unarchiveSnapshot(agent.id)).toBe(false);
+
+  expect(events).toEqual([
+    { event: `restoring ${agent.id}`, loaded: true },
+    { event: "provider restore", loaded: false },
+  ]);
+});
+
 test("unarchiveSnapshotByHandle unarchives native provider storage for the matched snapshot", async () => {
   const workdir = mkdtempSync(join(tmpdir(), "agent-manager-native-unarchive-handle-"));
   const storagePath = join(workdir, "agents");
