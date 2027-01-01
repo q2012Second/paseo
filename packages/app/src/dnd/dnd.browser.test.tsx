@@ -11,6 +11,7 @@ import {
   useDragScrollContainer,
   type DragPayload,
 } from "./index";
+import { WEB_TOUCH_HOLD_MS } from "./internal/driver/controllers";
 import {
   DRAG_ACTIVATION_STEP_PX,
   dragElementTo,
@@ -239,6 +240,41 @@ describe("@/dnd browser components", () => {
     expect(document.querySelector('[data-testid="split"]')).not.toBeNull();
     act(() => window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
     expect(document.querySelector('[data-testid="split"]')).toBeNull();
+  });
+
+  it("keeps a lifted touch drag from scrolling when a rerender removes the pressed element", () => {
+    const moveIsTaken = (target: EventTarget) =>
+      !target.dispatchEvent(new Event("touchmove", { bubbles: true, cancelable: true }));
+    act(() => root.render(<Scene />));
+    const row = byId("tab");
+    const pressed = document.createElement("span");
+    row.appendChild(pressed);
+    const { x: clientX, y: clientY } = elementCenter(row);
+    const fireTouch = (target: EventTarget, type: string) =>
+      target.dispatchEvent(
+        new PointerEvent(type, {
+          bubbles: true,
+          pointerId: 21,
+          pointerType: "touch",
+          clientX,
+          clientY,
+        }),
+      );
+
+    vi.useFakeTimers();
+    try {
+      act(() => void fireTouch(pressed, "pointerdown"));
+      expect(moveIsTaken(pressed)).toBe(false);
+      act(() => void vi.advanceTimersByTime(WEB_TOUCH_HOLD_MS));
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(document.querySelector('[data-testid="split"]')).not.toBeNull();
+    pressed.remove();
+    expect(moveIsTaken(pressed)).toBe(true);
+
+    act(() => void fireTouch(window, "pointerup"));
+    expect(moveIsTaken(pressed)).toBe(false);
   });
 
   it("suppresses the trailing synthetic click after drop or Escape cancel without blocking normal or keyboard clicks", () => {
