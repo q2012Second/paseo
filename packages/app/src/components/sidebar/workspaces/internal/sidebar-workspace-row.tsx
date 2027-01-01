@@ -4,9 +4,14 @@ import {
   SIDEBAR_CONTENT_END_INSET,
 } from "@/components/sidebar/sidebar-metrics";
 import { useWorkspaceRowPress } from "../../../../../modules/paseo-press-feedback";
-import { memo, useCallback, useMemo, useState, type ReactNode } from "react";
+import { memo, useCallback, useMemo, useState, type ReactNode, type RefObject } from "react";
 import { useTranslation } from "react-i18next";
-import { View, type ViewStyle } from "react-native";
+import {
+  View,
+  type GestureResponderEvent,
+  type GestureResponderHandlers,
+  type ViewStyle,
+} from "react-native";
 import { StyleSheet } from "react-native-unistyles";
 
 import {
@@ -118,7 +123,8 @@ export const SidebarWorkspaceRow = memo(function SidebarWorkspaceRow({
   );
 });
 
-function SidebarWorkspaceRowBound({
+/** The row of an entry that its caller resolved. */
+export const SidebarWorkspaceRowBound = memo(function SidebarWorkspaceRowBound({
   row,
   workspace,
   onToggleWorkspacePin,
@@ -128,6 +134,7 @@ function SidebarWorkspaceRowBound({
   depth,
   fold,
   isDragging,
+  dragHandlers,
 }: SidebarWorkspaceRowProps & {
   workspace: SidebarWorkspaceEntry;
   reserveIdleStatusIndicatorSpace: boolean;
@@ -135,6 +142,8 @@ function SidebarWorkspaceRowBound({
   leads: boolean;
   depth: number;
   isDragging: boolean;
+  /** The drag of a plugin view. With it the row opens on release. */
+  dragHandlers?: GestureResponderHandlers;
 }) {
   const { hostBadge, project, canPin } = row;
   const leadingProjectName = project?.name ?? null;
@@ -251,11 +260,12 @@ function SidebarWorkspaceRowBound({
         depth={depth}
         fold={fold}
         isDragging={isDragging}
+        dragHandlers={dragHandlers}
       />
       {rename.modal}
     </>
   );
-}
+});
 
 interface SidebarWorkspaceRowInnerProps {
   workspace: SidebarWorkspaceEntry;
@@ -285,6 +295,37 @@ interface SidebarWorkspaceRowInnerProps {
   depth: number;
   fold?: SidebarRowFold;
   isDragging: boolean;
+  dragHandlers?: GestureResponderHandlers;
+}
+
+/**
+ * A drag that ends on its own row still gives a browser click, and react-native-web drops the click
+ * handler with which `PanResponder` cancels it. The row's drag flag makes the row ignore it.
+ */
+function useClicklessDrag(
+  handlers: GestureResponderHandlers | undefined,
+  didDragRef: RefObject<boolean>,
+): GestureResponderHandlers | undefined {
+  return useMemo(() => {
+    if (!handlers) return undefined;
+    // The click comes before the timer. A flag that stayed would swallow the next Ctrl+click.
+    const allowClicks = () => setTimeout(() => void (didDragRef.current = false), 0);
+    return {
+      ...handlers,
+      onResponderGrant(event: GestureResponderEvent) {
+        didDragRef.current = true;
+        return handlers.onResponderGrant?.(event);
+      },
+      onResponderRelease(event: GestureResponderEvent) {
+        allowClicks();
+        handlers.onResponderRelease?.(event);
+      },
+      onResponderTerminate(event: GestureResponderEvent) {
+        allowClicks();
+        handlers.onResponderTerminate?.(event);
+      },
+    };
+  }, [didDragRef, handlers]);
 }
 
 function SidebarWorkspaceRowInner({
@@ -315,6 +356,7 @@ function SidebarWorkspaceRowInner({
   depth,
   fold,
   isDragging,
+  dragHandlers,
 }: SidebarWorkspaceRowInnerProps) {
   const { foldPress, accessibilityActions, onAccessibilityAction } = useSidebarWorkspaceRowFold(
     workspace,
@@ -340,6 +382,9 @@ function SidebarWorkspaceRowInner({
   const disableDrag = isEditingTitle || isSelectionMode;
 
   const { didDragRef, onPressIn: clearDidDrag } = useSidebarDragPressGuard(isDragging);
+  const viewDrag = useClicklessDrag(disableDrag ? undefined : dragHandlers, didDragRef);
+  // An opened chat takes the focus, and the blur of the row would end the drag.
+  const opensOnRelease = viewDrag !== undefined;
 
   const {
     onPress: handleNavigatePress,
@@ -355,7 +400,7 @@ function SidebarWorkspaceRowInner({
   const { onPress: handleRowPress, onPressIn: handleRowPressIn } = useWorkspaceSelectionPress({
     workspaceKey: workspace.workspaceKey,
     onNavigate: handleNavigatePress,
-    onNavigatePressIn: handleNavigatePressIn,
+    onNavigatePressIn: opensOnRelease ? undefined : handleNavigatePressIn,
     onPressIn: clearDidDrag,
   });
 
@@ -421,7 +466,7 @@ function SidebarWorkspaceRowInner({
           isHovered,
         });
         const rowNode = (
-          <View style={styles.workspaceRowContainer} {...hoverHandlers}>
+          <View {...viewDrag} style={styles.workspaceRowContainer} {...hoverHandlers}>
             <SidebarWorkspaceContextMenu
               contextMenuOpen={contextMenuOpen}
               onContextMenuOpenChange={onContextMenuOpenChange}
@@ -455,7 +500,7 @@ function SidebarWorkspaceRowInner({
               style={workspaceRowStyle}
               highlightStyle={isEditingTitle ? undefined : surfaceStyles.selected}
               onHighlightChange={setIsHighlighted}
-              delayPressIn={delayPressIn}
+              delayPressIn={opensOnRelease ? undefined : delayPressIn}
               onPressIn={isEditingTitle ? undefined : handleRowPressIn}
               onPress={isEditingTitle ? undefined : handleRowPress}
               testID={`sidebar-workspace-row-${workspace.workspaceKey}`}

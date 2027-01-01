@@ -58,6 +58,8 @@ export interface SidebarDragSequenceProps<T> {
   testID?: string;
   containerStyle?: ViewStyle;
   parentGestureRef?: MutableRefObject<GestureType | undefined>;
+  /** False outside a list: a list nested in a plain scroll view has no viewport to measure. */
+  virtualized?: boolean;
 }
 
 /**
@@ -76,6 +78,7 @@ export function SidebarDragSequence<T>({
   testID,
   containerStyle,
   parentGestureRef,
+  virtualized = platformIsNative,
 }: SidebarDragSequenceProps<T>) {
   const bridgeModel = useSidebarModelPortalBridge();
   const sidebarSurface = useSidebarSurface();
@@ -118,7 +121,7 @@ export function SidebarDragSequence<T>({
       disabled={disabled}
       simultaneousGestureRef={parentGestureRef}
       retainedGestureHost
-      virtualized={platformIsNative}
+      virtualized={virtualized}
       style={containerStyle}
     />
   );

@@ -128,6 +128,100 @@ status. Agent snapshots include their workspace and parent refs, `background`, a
 `backgroundWork.count`. Project snapshots provide
 `displayName`, `rootPath`, `kind` and `iconRevision`.
 
+## Draw Paseo's own rows
+
+`@getpaseo/plugin/client/ui` exports the rows of the Workspaces list. A row in your view has the same
+menu, rename field, archive with undo, select mode and shortcut number as in the list, and stays the
+same when Paseo changes it.
+
+```tsx
+import { useMemo, useState } from "react";
+import { usePaseo, useWorkspaces } from "@getpaseo/plugin/client";
+import {
+  ScrollView,
+  SidebarProjectHeader,
+  SidebarRowOrder,
+  SidebarWorkspaceRow,
+} from "@getpaseo/plugin/client/ui";
+
+function LooseWorkspaces() {
+  const paseo = usePaseo();
+  const [collapsed, setCollapsed] = useState(false);
+  const workspaces = useWorkspaces({
+    where: (item) => item.project === null,
+    orderBy: ["lastPromptAt", "desc"],
+  });
+  const rows = useMemo(() => (collapsed ? [] : workspaces), [collapsed, workspaces]);
+  return (
+    <ScrollView>
+      <SidebarRowOrder workspaces={rows} />
+      <SidebarProjectHeader
+        project={null}
+        collapsed={collapsed}
+        onToggle={() => setCollapsed((value) => !value)}
+      />
+      {rows.map((workspace) => (
+        <SidebarWorkspaceRow
+          key={workspace.key}
+          workspace={workspace}
+          standsForChats
+          menuItems={[
+            {
+              id: "later",
+              label: "Label as Later",
+              icon: "Tag",
+              onSelect: async () => {
+                await paseo.workspaces.ref(workspace).setLabel("Later", { assigned: true });
+              },
+            },
+          ]}
+        />
+      ))}
+    </ScrollView>
+  );
+}
+```
+
+| Component              | Props                                                                                                                 |
+| ---------------------- | --------------------------------------------------------------------------------------------------------------------- |
+| `SidebarWorkspaceRow`  | Required `workspace`; optional `depth`, `fold`, `showProject`, `standsForChats`, `meta`, `menuItems`, `dragHandlers`. |
+| `SidebarAgentRow`      | Required `workspace` and `agent`; optional `depth` and `fold`. A chat the workspace row does not stand for.           |
+| `SidebarProjectHeader` | Required `project`, `collapsed` and `onToggle`; optional `status`, `accessory` and `namePress`.                       |
+| `SidebarProjectList`   | Required `projects` and `renderProject`; optional `onReorder`. The user drags a project by its header.                |
+| `SidebarRowOrder`      | Required `workspaces`: the rows on the screen, top to bottom. Draws nothing.                                          |
+
+- Render them from a sidebar view. Anywhere else they throw.
+- They ignore the project, label and background filters of the Workspaces list, so you decide which
+  rows show. The **Hosts** filter still applies: a workspace of a filtered-out host draws nothing.
+- A ref that Paseo does not know draws nothing.
+- `depth` indents a row. `fold` puts an arrow on it with the count of the rows below; you keep the
+  folded state and leave the hidden rows out.
+- `standsForChats` marks the row while any chat of its workspace is open. Set it when your view draws no
+  `SidebarAgentRow` for the workspace, or hides one under a fold. Without it no row is marked while
+  such a chat is open.
+- `menuItems` stand above Paseo's own items. An `onSelect` that throws or rejects shows an error toast.
+- `dragHandlers` takes the `panHandlers` of a `PanResponder` for a drag of your own. They are off while
+  the title is edited or select mode is on. With them the row opens on release, so a drag opens no chat.
+  Claim the gesture on a move, not on the press: a handler that claims the press stops the row from
+  opening.
+- `project={null}` is the header of the workspaces that belong to no project.
+- `namePress` replaces the fold on a press of the name. The arrow still folds. A
+  [project header item](/docs/reference/plugins#project-header-items) that claims the press wins.
+- `SidebarProjectList` saves the order for the Workspaces list too. Projects you do not list keep
+  their place. Keep the order you get in `onReorder` and pass it back in `projects`; otherwise the drag
+  changes the Workspaces list but not your view.
+- Put `SidebarProjectList` in the `ScrollView` of `@getpaseo/plugin/client/ui`. Inside the one from
+  `react-native`, a project held at the edge does not scroll the list, and a scroll ends the drag on iOS
+  and Android.
+- During a drag the app shows only the header of the project under the pointer.
+- Render one `SidebarRowOrder` per view. Shortcut numbers, next and previous, and Shift+click follow it.
+  Without it the numbers, next and previous follow the Workspaces list, and Shift+click selects only the
+  clicked row.
+- A row that your own filter hides stays selected until the user ends select mode.
+
+An app older than these components exports none of them. Check `SidebarWorkspaceRow` before you use it
+and draw your own row otherwise.
+
 ## List terminals
 
 The terminals example selects a host, lists its terminals, focuses a terminal tab and closes a
@@ -175,10 +269,10 @@ to other devices. Use `scope: "host"` for data clients should share through the 
 
 ## Match the app's density
 
-Render with React Native primitives. The SDK exports no sidebar-view rows, sections, lists,
-badges or drag helpers. The existing header/footer item kit is a separate surface.
+[Paseo's own rows](#draw-paseos-own-rows) follow the app's density and theme. Render everything else
+with React Native primitives. The header/footer item kit is a separate surface.
 
-For a dense row use a minimum height of 28, horizontal padding of 12, a 12-point primary label
+For a dense row of your own use a minimum height of 28, horizontal padding of 12, a 12-point primary label
 with 16-point line height and an 11-point secondary label. Use these supplied tokens:
 
 | Row element                      | Theme token              |

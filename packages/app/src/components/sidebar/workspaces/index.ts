@@ -12,3 +12,4 @@ export {
 } from "./model";
 export { SidebarWorkspaceList, type SidebarWorkspaceListProps } from "./internal/sidebar-list";
 export { SidebarWorkspaceSwitchProvider } from "./internal/sidebar-workspace-switch-context";
+export { sidebarViewRows } from "./internal/view-rows";

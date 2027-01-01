@@ -1,6 +1,10 @@
 import { CompactSidebarTopChrome } from "./desktop/compact-sidebar-top-chrome";
 import { router } from "expo-router";
-import { SidebarViewSlot, useIsDefaultSidebarViewShown } from "@/plugins/sidebar-view";
+import {
+  SidebarViewSlot,
+  useIsDefaultSidebarViewShown,
+  useShownPluginSidebarViewId,
+} from "@/plugins/sidebar-view";
 import { useAddHost } from "@/hosts/add-host";
 import GitBranch from "lucide-react-native/icons/git-branch";
 import { useTranslation } from "react-i18next";
@@ -37,7 +41,11 @@ import {
 import { SidebarSeparator } from "@/components/sidebar/sidebar-separator";
 import { SidebarListTopScrimProvider } from "@/components/sidebar/sidebar-list-scroll";
 import { SidebarToastRegion, SidebarToastStage } from "@/components/sidebar/sidebar-toast-region";
-import { SidebarSelectionHost, useIsSidebarSelectionMode } from "@/sidebar-selection";
+import {
+  SidebarSelectionHost,
+  useIsSidebarSelectionMode,
+  useSidebarSelectionStore,
+} from "@/sidebar-selection";
 import {
   SidebarNavRows,
   useOpenNewWorkspace,
@@ -103,7 +111,6 @@ import {
   SidebarWorkspaceList,
   useSidebarEntriesMap,
   useSidebarListMeta,
-  type SidebarEntriesStore,
 } from "@/components/sidebar/workspaces";
 import { RetainedPanelActivity } from "@/components/retained-panel";
 import { useSidebarViewStore } from "@/stores/sidebar-view-store";
@@ -545,15 +552,23 @@ function DesktopSidebarNavRows({ onBeforeNavigate }: { onBeforeNavigate: () => v
   );
 }
 
-function SidebarSelectionHostConnector({
-  active,
-  entriesStore,
-}: {
-  active: boolean;
-  entriesStore: SidebarEntriesStore;
-}) {
+function SidebarSelectionHostConnector({ active }: { active: boolean }) {
   const selectionMode = useIsSidebarSelectionMode();
-  const workspaceEntriesByKey = useSidebarEntriesMap(entriesStore, selectionMode && active);
+  const pluginViewId = useShownPluginSidebarViewId();
+  const { entriesStore, viewEntriesStore } = useSidebarListMeta();
+  const workspaceEntriesByKey = useSidebarEntriesMap(
+    pluginViewId === null ? entriesStore : viewEntriesStore,
+    selectionMode && active,
+  );
+  const isArchiving = useSidebarSelectionStore((state) => state.isArchiving);
+  const lastPluginViewIdRef = useRef(pluginViewId);
+  useEffect(() => {
+    // A view change during an archive waits here until the archive ends.
+    if (isArchiving || lastPluginViewIdRef.current === pluginViewId) return;
+    lastPluginViewIdRef.current = pluginViewId;
+    // The selected rows can be missing from the new view.
+    useSidebarSelectionStore.getState().exit();
+  }, [isArchiving, pluginViewId]);
   return <SidebarSelectionHost active={active} workspaceEntriesByKey={workspaceEntriesByKey} />;
 }
 
@@ -570,13 +585,17 @@ function SidebarWorkspaceBody({
   leading: ReactNode;
 }) {
   const hasActiveHostFilter = useSidebarViewStore((state) => state.hostFilters.length > 0);
-  const { entriesStore, isInitialLoad } = useSidebarListMeta();
+  const { isInitialLoad } = useSidebarListMeta();
 
   const showSkeleton = isInitialLoad && !hasActiveHostFilter;
 
   return (
-    <SidebarViewSlot dismiss={closeSidebar} aboveReplacement={leading}>
-      <SidebarToastRegion active={active}>
+    <SidebarToastRegion active={active}>
+      <SidebarViewSlot
+        dismiss={closeSidebar}
+        parentGestureRef={parentGestureRef}
+        aboveReplacement={leading}
+      >
         {showSkeleton ? (
           <>
             {leading}
@@ -593,9 +612,9 @@ function SidebarWorkspaceBody({
             onBeforeCreateNavigate={closeSidebar}
           />
         )}
-        <SidebarSelectionHostConnector active={active} entriesStore={entriesStore} />
-      </SidebarToastRegion>
-    </SidebarViewSlot>
+      </SidebarViewSlot>
+      <SidebarSelectionHostConnector active={active} />
+    </SidebarToastRegion>
   );
 }
 

@@ -6,11 +6,14 @@ import type {
   FlatList as NativeFlatList,
 } from "react-native";
 import type * as Shared from "@/components/ui/scroll-view";
+import { useSidebarViewScroll } from "../sidebar-view/rows";
 
 // Plugin evaluation also runs before the native UI is ready. Load presentation
 // dependencies at render time, as Modal does, rather than evaluating them on import.
 export const ScrollView = forwardRef<NativeScrollView, ScrollViewProps>(
   function ScrollView(props, ref) {
+    const SidebarViewScroll = useSidebarViewScroll();
+    if (SidebarViewScroll) return <SidebarViewScroll {...props} ref={ref} />;
     const { ScrollView: HostScrollView } =
       require("../../components/ui/scroll-view") as typeof Shared;
     return <HostScrollView {...props} ref={ref} />;

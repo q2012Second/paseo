@@ -94,6 +94,83 @@ const selected = useWorkspace(ref, selector, equals);
 
 工作区快照包含 `project`（工作区不属于任何项目时为 null）、`pinnedAt`、`labels`、`metadata`、`background`、`branch`、`lastPromptAt`、`parentAgent` 和 `createdAt`（旧主机上为 null）。`parentWorkspace` 是同一主机上该工作区所属父工作区的引用。应用需要 Paseo 0.18。由 Agent 创建的工作区最初位于该 Agent 所在的工作区之下，之后可以用 `paseo workspace parent` 设置、更改或清除父工作区。主机未记录父工作区时（例如根工作区）为 null。父工作区可能已归档，因此 `useWorkspace` 对它可能返回 null。用 `useWorkspaces({ where: (item) => item.parentWorkspace?.key === reference.key })` 嵌套子工作区。使用 `indicator` 和本地化的 `indicatorLabel` 显示 Paseo 的状态。`status` 保持 daemon 原始状态。Agent 快照包含工作区和父 Agent 引用、`background` 和 `backgroundWork.count`。项目快照提供 `displayName`、`rootPath`、`kind` 和 `iconRevision`。
 
+## 使用 Paseo 自己的行 {#draw-paseos-own-rows}
+
+`@getpaseo/plugin/client/ui` 导出工作区列表使用的行。视图中的行与列表中的行具有相同的菜单、重命名输入框、可撤销的归档、选择模式和快捷键编号，并随 Paseo 的更新保持一致。
+
+```tsx
+import { useMemo, useState } from "react";
+import { usePaseo, useWorkspaces } from "@getpaseo/plugin/client";
+import {
+  ScrollView,
+  SidebarProjectHeader,
+  SidebarRowOrder,
+  SidebarWorkspaceRow,
+} from "@getpaseo/plugin/client/ui";
+
+function LooseWorkspaces() {
+  const paseo = usePaseo();
+  const [collapsed, setCollapsed] = useState(false);
+  const workspaces = useWorkspaces({
+    where: (item) => item.project === null,
+    orderBy: ["lastPromptAt", "desc"],
+  });
+  const rows = useMemo(() => (collapsed ? [] : workspaces), [collapsed, workspaces]);
+  return (
+    <ScrollView>
+      <SidebarRowOrder workspaces={rows} />
+      <SidebarProjectHeader
+        project={null}
+        collapsed={collapsed}
+        onToggle={() => setCollapsed((value) => !value)}
+      />
+      {rows.map((workspace) => (
+        <SidebarWorkspaceRow
+          key={workspace.key}
+          workspace={workspace}
+          standsForChats
+          menuItems={[
+            {
+              id: "later",
+              label: "Label as Later",
+              icon: "Tag",
+              onSelect: async () => {
+                await paseo.workspaces.ref(workspace).setLabel("Later", { assigned: true });
+              },
+            },
+          ]}
+        />
+      ))}
+    </ScrollView>
+  );
+}
+```
+
+| 组件                   | 属性                                                                                                           |
+| ---------------------- | -------------------------------------------------------------------------------------------------------------- |
+| `SidebarWorkspaceRow`  | 必填 `workspace`；可选 `depth`、`fold`、`showProject`、`standsForChats`、`meta`、`menuItems`、`dragHandlers`。 |
+| `SidebarAgentRow`      | 必填 `workspace` 和 `agent`；可选 `depth` 和 `fold`。显示工作区行未代表的聊天。                                |
+| `SidebarProjectHeader` | 必填 `project`、`collapsed` 和 `onToggle`；可选 `status`、`accessory` 和 `namePress`。                         |
+| `SidebarProjectList`   | 必填 `projects` 和 `renderProject`；可选 `onReorder`。用户拖动项目标题来调整顺序。                             |
+| `SidebarRowOrder`      | 必填 `workspaces`：屏幕上从上到下的行。不绘制任何内容。                                                        |
+
+- 只能在侧边栏视图中渲染它们，在其他位置会抛出异常。
+- 它们忽略工作区列表的项目、标签和后台筛选，由插件决定显示哪些行。主机筛选仍然有效：被筛除主机上的工作区不绘制任何内容。
+- Paseo 不认识的引用不绘制任何内容。
+- `depth` 设置行的缩进。`fold` 在行上显示箭头和下方行数；折叠状态由插件保存，隐藏的行由插件省略。
+- `standsForChats` 让行在其工作区的任一聊天打开时显示为选中。视图不为该工作区绘制 `SidebarAgentRow`，或将其折叠隐藏时，请设置它。否则打开这类聊天时，没有任何行显示为选中。
+- `menuItems` 位于 Paseo 自己的菜单项之上。`onSelect` 抛出异常或 Promise 被拒绝时，显示错误提示。
+- `dragHandlers` 接收 `PanResponder` 的 `panHandlers`，用于插件自己的拖拽。编辑标题或处于选择模式时停用。设置后，行在松开时打开，因此拖拽不会打开聊天。请在移动时接管手势，不要在按下时接管：在按下时接管手势的处理函数会使行无法打开。
+- `project={null}` 显示不属于任何项目的工作区的标题。
+- `namePress` 取代按下名称时的折叠操作，箭头仍可折叠。如果[项目标题项](/docs/reference/plugins#project-header-items)接管了名称按下操作，则以该项为准。
+- `SidebarProjectList` 保存的顺序也用于工作区列表。未列出的项目保持原位置。请保存 `onReorder` 返回的顺序，并通过 `projects` 传回；否则拖动只改变工作区列表，不改变插件的视图。
+- 将 `SidebarProjectList` 放在 `@getpaseo/plugin/client/ui` 的 `ScrollView` 中。放在 `react-native` 的 `ScrollView` 中时，把项目拖到边缘不会滚动列表，并且 iOS 和 Android 上的滚动会中断拖动。
+- 拖动时，指针下只显示项目标题。
+- 每个视图只渲染一个 `SidebarRowOrder`。快捷键编号、上一个和下一个、Shift+点击都遵循它。没有它时，编号、上一个和下一个遵循工作区列表，Shift+点击只选中被点击的行。
+- 被插件自己的筛选隐藏的行保持选中，直到用户退出选择模式。
+
+早于这些组件的应用不导出它们。使用前请检查 `SidebarWorkspaceRow` 是否存在，否则绘制自己的行。
+
 ## 列出终端 {#list-terminals}
 
 终端示例支持选择主机、列出终端、聚焦终端标签页，以及通过句柄关闭终端。`useTerminals({ hosts: [hostId] })` 要求主机声明 `terminalCollection` 能力。查询不支持该能力的主机时，终端读取会抛出要求更新主机的错误；其他实体钩子继续工作。将主机选择器放在错误边界之外，方便用户切换主机。省略 `hosts` 时，所有已连接主机都必须支持该能力。
@@ -126,9 +203,9 @@ await paseo.terminals.ref(terminalRef).kill();
 
 ## 匹配应用的信息密度 {#match-the-apps-density}
 
-使用 React Native 原语绘制界面。SDK 不导出侧边栏视图的行、分区、列表、徽标或拖拽辅助组件。现有页眉和页脚组件包属于独立界面。
+[Paseo 自己的行](#draw-paseos-own-rows)遵循应用的信息密度和主题。其他内容使用 React Native 原语绘制。页眉和页脚组件包属于独立界面。
 
-紧凑行的最小高度为 28，水平内边距为 12；主标签字号为 12、行高为 16，次标签字号为 11。使用以下主题令牌：
+自行绘制的紧凑行的最小高度为 28，水平内边距为 12；主标签字号为 12、行高为 16，次标签字号为 11。使用以下主题令牌：
 
 | 行元素           | 主题令牌                 |
 | ---------------- | ------------------------ |

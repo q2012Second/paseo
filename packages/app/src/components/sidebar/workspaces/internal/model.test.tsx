@@ -9,6 +9,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { createMemoryRouteLocationStore, RouteLocationProvider } from "@/navigation/route-location";
 import { resolveSidebarGroupVisibility } from "@/components/sidebar/sidebar-group-visibility";
 import { defaultHostAppearance } from "@/hosts/appearance";
+import { entityRefs } from "@/plugins/client-state/refs";
 import { pluginRegistry } from "@/plugins/registry";
 import type { InstalledPlugin } from "@/plugins/types";
 import { getHostRuntimeStore } from "@/runtime/host-runtime";
@@ -30,6 +31,7 @@ import {
 } from "./model-provider";
 import { collectVisibleKeys } from "./projection";
 import type { SidebarSection } from "./types";
+import { sidebarViewRows } from "./view-rows";
 
 const SERVER_ID = "srv-model-test";
 const SERVER_ID_B = "srv-model-test-b";
@@ -304,6 +306,109 @@ describe("sidebar model plugin row filters", () => {
 
     expect(collectVisibleKeys(result.current.sections, null)).toEqual([]);
     expect(emptyViewsOf(result.current.sections)).not.toContain("clearFilters");
+  });
+});
+
+describe("row order of a plugin sidebar view", () => {
+  const ref = (id: string) => entityRefs.workspace(SERVER_ID, id);
+  const target = (workspaceId: string) => ({ serverId: SERVER_ID, workspaceId });
+
+  function renderWithOrder(initial: { order: string[] | null; active: boolean }) {
+    const props = { ...initial };
+    const view = renderHook(() => useSidebarModel().shortcutModel, {
+      wrapper: ({ children }: { children: ReactNode }) => (
+        <SidebarModelProvider active={props.active} keyboardNavigationActive>
+          {props.order ? <sidebarViewRows.RowOrder workspaces={props.order.map(ref)} /> : null}
+          {children}
+        </SidebarModelProvider>
+      ),
+    });
+    return {
+      model: () => view.result.current,
+      update(next: Partial<typeof props>) {
+        Object.assign(props, next);
+        view.rerender();
+      },
+    };
+  }
+
+  afterEach(() => {
+    cleanup();
+    act(() => {
+      setHostProfiles([]);
+      useSessionStore.getState().clearSession(SERVER_ID);
+    });
+  });
+
+  it("numbers the rows in the view's order, with the sidebar open or closed", () => {
+    act(() => seedProjectWithThreeWorkspaces());
+    const { model, update } = renderWithOrder({
+      order: ["ws-3", "ws-unknown", "ws-1"],
+      active: true,
+    });
+
+    const expectViewOrder = () => {
+      expect(model().shortcutTargets).toEqual([target("ws-3"), target("ws-1")]);
+      expect([...model().shortcutIndexByWorkspaceKey]).toEqual([
+        [`${SERVER_ID}:ws-3`, 1],
+        [`${SERVER_ID}:ws-1`, 2],
+      ]);
+    };
+    expectViewOrder();
+
+    // The closed sidebar has a second producer, which publishes the list's model again.
+    update({ active: false });
+    const ids = ["ws-1", "ws-3", "ws-4"];
+    const changed = new Map(ids.map((id) => [id, makeWorkspace({ id, name: id })]));
+    act(() => seedSessionWorkspaces(SERVER_ID, changed));
+    expectViewOrder();
+
+    update({ order: ["ws-1", "ws-3"] });
+    expect(model().shortcutTargets).toEqual([target("ws-1"), target("ws-3")]);
+  });
+
+  it("gives a workspace that appears while the sidebar is closed its place in the order", () => {
+    act(() => seedProjectWithThreeWorkspaces());
+    const { model, update } = renderWithOrder({ order: ["ws-3", "ws-1"], active: true });
+
+    update({ active: false });
+    const ids = ["ws-1", "ws-3", "ws-4"];
+    const changed = new Map(ids.map((id) => [id, makeWorkspace({ id, name: id })]));
+    act(() => seedSessionWorkspaces(SERVER_ID, changed));
+    update({ order: ["ws-4", "ws-3", "ws-1"] });
+
+    expect(model().shortcutTargets).toEqual(["ws-4", "ws-3", "ws-1"].map(target));
+  });
+
+  it("numbers a workspace that the view shows twice at its first place", () => {
+    act(() => seedProjectWithThreeWorkspaces());
+    const { model } = renderWithOrder({ order: ["ws-1", "ws-2", "ws-1", "ws-3"], active: true });
+
+    expect(model().shortcutTargets).toEqual(["ws-1", "ws-2", "ws-3"].map(target));
+    expect([...model().shortcutIndexByWorkspaceKey.values()]).toEqual([1, 2, 3]);
+  });
+
+  it("keeps the model while the order stays the same", () => {
+    act(() => seedProjectWithThreeWorkspaces());
+    const { model, update } = renderWithOrder({ order: ["ws-3", "ws-1"], active: true });
+    const before = model();
+
+    update({ order: ["ws-3", "ws-1"] });
+
+    expect(model()).toBe(before);
+  });
+
+  it("gives the numbers back to the list when the view goes away", () => {
+    act(() => seedProjectWithThreeWorkspaces());
+    const { model, update } = renderWithOrder({ order: null, active: true });
+    const list = model();
+    expect(list.shortcutTargets).toHaveLength(3);
+
+    update({ order: ["ws-3"] });
+    expect(model().shortcutTargets).toEqual([target("ws-3")]);
+
+    update({ order: null });
+    expect(model()).toBe(list);
   });
 });
 

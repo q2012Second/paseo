@@ -2480,7 +2480,8 @@ The old registration methods are deprecated for removal after 2027-04-30. Existi
 `addSidebarView({ id, title, description?, Component })` registers an optional replacement for the
 sidebar content region. It returns cleanup. The user selects one view in Settings > Sidebar;
 registration does not activate it. See [Build a sidebar view](/docs/plugins/sidebar-views) for the props,
-ref-based queries and actions, device state and theme tokens.
+ref-based queries and actions, device state, theme tokens and the
+[rows of the Workspaces list](/docs/plugins/sidebar-views#draw-paseos-own-rows) that a view can draw.
 
 `client.sidebarView` (`PluginSidebarViewController`) lets a plugin inspect and switch among its
 own registered sidebar views plus `"default"`:

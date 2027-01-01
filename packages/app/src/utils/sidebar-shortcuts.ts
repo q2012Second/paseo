@@ -14,14 +14,17 @@ export interface SidebarShortcutModel {
   shortcutIndexByWorkspaceKey: Map<string, number>;
 }
 
+export type SidebarShortcutWorkspace = Pick<
+  SidebarWorkspacePlacement,
+  "serverId" | "workspaceId" | "workspaceKey"
+>;
+
 export interface SidebarShortcutSection {
-  workspaces: readonly SidebarWorkspacePlacement[];
+  workspaces: readonly SidebarShortcutWorkspace[];
   collapsed?: boolean;
 }
 
-function createShortcutTarget(
-  workspace: SidebarWorkspacePlacement,
-): SidebarShortcutWorkspaceTarget {
+function createShortcutTarget(workspace: SidebarShortcutWorkspace): SidebarShortcutWorkspaceTarget {
   return {
     serverId: workspace.serverId,
     workspaceId: workspace.workspaceId,

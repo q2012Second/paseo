@@ -40,6 +40,10 @@ import { resolveSidebarWorkspaceAccessibilityLabel } from "@/components/sidebar/
 import { bySizing } from "@/components/ui/control-geometry";
 import { trailingRailMargin } from "@/components/sidebar/sidebar-metrics";
 import {
+  useSidebarRowExtras,
+  type SidebarRowExtraMenuItem,
+} from "@/components/sidebar/sidebar-row-extras";
+import {
   workspaceServiceLabelKey,
   type WorkspaceServiceSummary,
 } from "@/components/sidebar/workspace-meta-row";
@@ -176,6 +180,7 @@ function WorkspaceMenuItem({
 
 function SidebarWorkspaceMenuItems({
   surface,
+  extraItems,
   workspaceKey,
   serverId,
   workspaceId,
@@ -193,7 +198,11 @@ function SidebarWorkspaceMenuItems({
   isPinned,
   onTogglePin,
   openInFileManagerPath,
-}: SidebarWorkspaceMenuItemsProps & { surface: MenuSurface }): ReactNode {
+}: SidebarWorkspaceMenuItemsProps & {
+  surface: MenuSurface;
+  /** Read outside the menu's surface: a sheet draws it where the row's contexts do not reach. */
+  extraItems: readonly SidebarRowExtraMenuItem[];
+}): ReactNode {
   const { t } = useTranslation();
   const archiveTrailing = useMemo(
     () => (archiveShortcutKeys ? <Shortcut chord={archiveShortcutKeys} /> : null),
@@ -206,6 +215,17 @@ function SidebarWorkspaceMenuItems({
 
   return (
     <>
+      {extraItems.map((item) => (
+        <WorkspaceMenuItem
+          key={item.id}
+          surface={surface}
+          testID={`sidebar-workspace-menu-item-${item.id}-${workspaceKey}`}
+          leading={item.leading}
+          onSelect={item.onSelect}
+        >
+          {item.label}
+        </WorkspaceMenuItem>
+      ))}
       {onCopyPath ? (
         <WorkspaceMenuItem
           surface={surface}
@@ -337,6 +357,7 @@ export function SidebarWorkspaceMenu({
     [serverId, workspaceId, workspaceLabels],
   );
   const pages = useWorkspaceLabelMenuPages(workspaceTarget);
+  const { menuItems } = useSidebarRowExtras();
   return (
     <DropdownMenu compactMode="sheet" open={open} onOpenChange={onOpenChange}>
       <DropdownMenuTrigger
@@ -356,6 +377,7 @@ export function SidebarWorkspaceMenu({
       >
         <SidebarWorkspaceMenuItems
           surface="dropdown"
+          extraItems={menuItems}
           workspaceKey={workspaceKey}
           serverId={serverId}
           workspaceId={workspaceId}
@@ -457,6 +479,7 @@ export function SidebarWorkspaceContextMenu({
     [finePointer, workspace],
   );
   const pages = useWorkspaceLabelMenuPages(workspaceTarget);
+  const { menuItems } = useSidebarRowExtras();
   const checkboxSpaceKeyProps = useMemo(() => {
     if (!isWeb || triggerProps.accessibilityRole !== "checkbox" || !triggerProps.onPress) {
       return {};
@@ -506,6 +529,7 @@ export function SidebarWorkspaceContextMenu({
         >
           <SidebarWorkspaceMenuItems
             surface="context"
+            extraItems={menuItems}
             workspaceKey={workspaceKey}
             serverId={workspace.serverId}
             workspaceId={workspace.workspaceId}

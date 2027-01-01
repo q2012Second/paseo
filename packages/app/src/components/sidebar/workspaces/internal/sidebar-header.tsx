@@ -150,7 +150,21 @@ function navigateToCreateTarget(
   router.navigate(buildNewWorkspaceRoute({ serverId, noProject: true }) as Href);
 }
 
-export interface SidebarHeaderProps {
+/** What a press on a group's name does in place of the fold. */
+export interface SidebarHeaderNamePress {
+  label: string;
+  onPress: () => void;
+}
+
+/** What a plugin sidebar view adds to a group header. The list sets none of it. */
+interface GroupHeaderAdditions {
+  /** Drawn before the header's own actions. */
+  accessory?: ReactNode;
+  /** Gives way to the claim of a project header item. */
+  namePress?: SidebarHeaderNamePress;
+}
+
+export interface SidebarHeaderProps extends GroupHeaderAdditions {
   header: Header;
   peek?: boolean;
   onToggleFold: (fold: Fold) => void;
@@ -173,6 +187,8 @@ export const SidebarHeader = memo(function SidebarHeader({
   onBeforeCreateNavigate,
   draggable = false,
   isDragging = false,
+  accessory,
+  namePress,
 }: SidebarHeaderProps) {
   if (header.level === "section") {
     return <SectionLevelHeader header={header} peek={peek} onToggleFold={onToggleFold} />;
@@ -185,6 +201,8 @@ export const SidebarHeader = memo(function SidebarHeader({
       onBeforeCreateNavigate={onBeforeCreateNavigate}
       draggable={draggable}
       isDragging={isDragging}
+      accessory={accessory}
+      namePress={namePress}
     />
   );
 });
@@ -225,7 +243,9 @@ function GroupLevelHeader({
   onBeforeCreateNavigate,
   draggable,
   isDragging,
-}: {
+  accessory,
+  namePress,
+}: GroupHeaderAdditions & {
   header: Header;
   onToggleFold: (fold: Fold) => void;
   onExpand?: () => void;
@@ -243,6 +263,8 @@ function GroupLevelHeader({
         onBeforeCreateNavigate={onBeforeCreateNavigate}
         draggable={draggable}
         isDragging={isDragging}
+        accessory={accessory}
+        namePress={namePress}
       />
     );
   }
@@ -254,6 +276,8 @@ function GroupLevelHeader({
       onBeforeCreateNavigate={onBeforeCreateNavigate}
       draggable={draggable}
       isDragging={isDragging}
+      accessory={accessory}
+      namePress={namePress}
     />
   );
 }
@@ -271,6 +295,52 @@ interface ProjectHeaderExtras {
   fold: SidebarFoldPress;
 }
 
+/** The press on a header's name: `press` when the header has one, else the fold. */
+function useHeaderNamePress({
+  press,
+  expanded,
+  foldLabel,
+  onFold,
+  onBeforeCreateNavigate,
+}: {
+  press: SidebarHeaderNamePress | null | undefined;
+  expanded: boolean;
+  foldLabel: string;
+  onFold: () => void;
+  onBeforeCreateNavigate?: () => void;
+}) {
+  const pressName = press?.onPress;
+  const onNamePress = useCallback(() => {
+    if (!pressName) {
+      onFold();
+      return;
+    }
+    // It opens something, like the "+" does, so a compact sidebar overlay closes first.
+    onBeforeCreateNavigate?.();
+    pressName();
+  }, [pressName, onBeforeCreateNavigate, onFold]);
+  // A screen reader on the row reaches only the row's actions, not the fold target inside it.
+  const accessibilityActions = useMemo(
+    () => (pressName ? [{ name: "activate" }, { name: "fold", label: foldLabel }] : undefined),
+    [pressName, foldLabel],
+  );
+  const onAccessibilityAction = useCallback(
+    (event: AccessibilityActionEvent) => {
+      if (event.nativeEvent.actionName === "activate") onNamePress();
+      if (event.nativeEvent.actionName === "fold") onFold();
+    },
+    [onFold, onNamePress],
+  );
+  return {
+    // The row's press is no longer the fold then, so it does not report it.
+    rowExpanded: press ? undefined : expanded,
+    rowLabel: press?.label,
+    accessibilityActions,
+    onAccessibilityAction: accessibilityActions ? onAccessibilityAction : undefined,
+    onNamePress,
+  };
+}
+
 /**
  * What plugin items add to a project header: their items, the name press one of them may have
  * taken over, and the chevron's own fold target that keeps folding either way.
@@ -280,11 +350,13 @@ function useProjectHeaderActions({
   expanded,
   onFold,
   onBeforeCreateNavigate,
+  namePress,
 }: {
   menu: ProjectHeaderMenu;
   expanded: boolean;
   onFold: () => void;
   onBeforeCreateNavigate?: () => void;
+  namePress?: SidebarHeaderNamePress;
 }) {
   const { t } = useTranslation();
   const { hosts, projectName: displayName, viewKey } = menu;
@@ -303,38 +375,14 @@ function useProjectHeaderActions({
       },
     };
   }, [claimItem, displayName, expanded, onFold, t, targets, viewKey]);
-  const claimOnPress = nameClaim?.onPress;
-  const onNamePress = useCallback(() => {
-    if (!claimOnPress) {
-      onFold();
-      return;
-    }
-    // A claim opens something, like the "+" does, so a compact sidebar overlay closes first.
-    onBeforeCreateNavigate?.();
-    claimOnPress();
-  }, [claimOnPress, onBeforeCreateNavigate, onFold]);
-  // A screen reader on the row reaches only the row's actions, not the fold target inside it.
-  const foldLabel = extras.fold.accessibilityLabel;
-  const accessibilityActions = useMemo(
-    () => (claimOnPress ? [{ name: "activate" }, { name: "fold", label: foldLabel }] : undefined),
-    [claimOnPress, foldLabel],
-  );
-  const onAccessibilityAction = useCallback(
-    (event: AccessibilityActionEvent) => {
-      if (event.nativeEvent.actionName === "activate") onNamePress();
-      if (event.nativeEvent.actionName === "fold") onFold();
-    },
-    [onFold, onNamePress],
-  );
-  return {
-    extras,
-    // With a claim the row's press is the plugin's, so it no longer reports the fold.
-    rowExpanded: nameClaim ? undefined : expanded,
-    rowLabel: nameClaim?.label,
-    accessibilityActions,
-    onAccessibilityAction: accessibilityActions ? onAccessibilityAction : undefined,
-    onNamePress,
-  };
+  const name = useHeaderNamePress({
+    press: nameClaim ?? namePress,
+    expanded,
+    foldLabel: extras.fold.accessibilityLabel,
+    onFold,
+    onBeforeCreateNavigate,
+  });
+  return { extras, ...name };
 }
 
 function GroupHeaderWithMenu({
@@ -345,7 +393,9 @@ function GroupHeaderWithMenu({
   onBeforeCreateNavigate,
   draggable,
   isDragging,
-}: {
+  accessory,
+  namePress,
+}: GroupHeaderAdditions & {
   header: Header;
   menu: ProjectHeaderMenu;
   onToggleFold: (fold: Fold) => void;
@@ -385,6 +435,7 @@ function GroupHeaderWithMenu({
     expanded: !header.collapsed,
     onFold: handleFold,
     onBeforeCreateNavigate,
+    namePress,
   });
   const handlePress = useCallback(() => {
     if (consumeDidDrag()) return;
@@ -455,6 +506,7 @@ function GroupHeaderWithMenu({
           isArchiving={isRemoving}
           onBeforeCreateNavigate={onBeforeCreateNavigate}
           extras={extras}
+          accessory={accessory}
         />
       </ContextMenuTrigger>
     </View>
@@ -491,7 +543,9 @@ function PlainGroupHeader({
   onBeforeCreateNavigate,
   draggable,
   isDragging,
-}: {
+  accessory,
+  namePress,
+}: GroupHeaderAdditions & {
   header: Header;
   onToggleFold: (fold: Fold) => void;
   onExpand?: () => void;
@@ -499,6 +553,7 @@ function PlainGroupHeader({
   draggable: boolean;
   isDragging: boolean;
 }) {
+  const { t } = useTranslation();
   const [isHovered, setIsHovered] = useState(false);
   const [isHighlighted, setIsHighlighted] = useState(false);
   const sidebarSurface = useSidebarSurface();
@@ -506,11 +561,40 @@ function PlainGroupHeader({
 
   const { onPressIn: handlePressIn, consumeDidDrag } = useSidebarDragPressGuard(isDragging);
 
-  const handlePress = useCallback(() => {
-    if (consumeDidDrag()) return;
+  const handleFold = useCallback(() => {
     if (header.collapsed) onExpand?.();
     onToggleFold(header.fold);
-  }, [consumeDidDrag, header.collapsed, header.fold, onExpand, onToggleFold]);
+  }, [header.collapsed, header.fold, onExpand, onToggleFold]);
+  const foldLabel = t(
+    header.collapsed ? "sidebar.project.actions.expand" : "sidebar.project.actions.collapse",
+    { projectName: header.title },
+  );
+  const { rowExpanded, rowLabel, accessibilityActions, onAccessibilityAction, onNamePress } =
+    useHeaderNamePress({
+      press: namePress,
+      expanded: !header.collapsed,
+      foldLabel,
+      onFold: handleFold,
+      onBeforeCreateNavigate,
+    });
+  const hasNamePress = namePress !== undefined;
+  // Without a name press the whole header folds, and the chevron only shows the state.
+  const fold = useMemo<SidebarFoldPress | undefined>(
+    () =>
+      hasNamePress
+        ? {
+            expanded: !header.collapsed,
+            accessibilityLabel: foldLabel,
+            onPress: handleFold,
+            testID: `${header.testID}-fold`,
+          }
+        : undefined,
+    [foldLabel, handleFold, hasNamePress, header.collapsed, header.testID],
+  );
+  const handlePress = useCallback(() => {
+    if (consumeDidDrag()) return;
+    onNamePress();
+  }, [consumeDidDrag, onNamePress]);
 
   const handlePointerEnter = useCallback((event: PointerEvent) => {
     if (isHoverPointer(event)) setIsHovered(true);
@@ -548,9 +632,11 @@ function PlainGroupHeader({
     <View onPointerEnter={handlePointerEnter} onPointerLeave={handlePointerLeave}>
       <PressHighlight
         accessibilityRole={hasExplicitLabel && platformIsWeb ? undefined : "button"}
-        accessibilityLabel={hasExplicitLabel ? header.label : undefined}
+        accessibilityLabel={rowLabel ?? (hasExplicitLabel ? header.label : undefined)}
         accessibilityState={accessibilityState}
-        aria-expanded={!header.collapsed}
+        accessibilityActions={accessibilityActions}
+        onAccessibilityAction={onAccessibilityAction}
+        aria-expanded={rowExpanded}
         style={rowStyle}
         highlightStyle={surfaceStyles.selected}
         onHighlightChange={setIsHighlighted}
@@ -564,6 +650,8 @@ function PlainGroupHeader({
           backdrop={backdrop}
           isArchiving={false}
           onBeforeCreateNavigate={onBeforeCreateNavigate}
+          fold={fold}
+          accessory={accessory}
         />
       </PressHighlight>
     </View>
@@ -579,6 +667,8 @@ function GroupHeaderBody({
   isArchiving,
   onBeforeCreateNavigate,
   extras,
+  fold = extras?.fold,
+  accessory,
 }: {
   header: Header;
   isHovered: boolean;
@@ -586,6 +676,8 @@ function GroupHeaderBody({
   isArchiving: boolean;
   onBeforeCreateNavigate?: () => void;
   extras?: ProjectHeaderExtras;
+  fold?: SidebarFoldPress;
+  accessory?: ReactNode;
 }) {
   const { t } = useTranslation();
   const revealsWithoutHover = useRevealsWithoutHover();
@@ -630,12 +722,18 @@ function GroupHeaderBody({
             <SidebarInlineChevron
               collapsed={header.collapsed}
               testID={header.inlineChevronTestID}
-              fold={extras?.fold}
+              fold={fold}
             />
           ) : null}
         </View>
       </View>
-      <GroupHeaderTrailingActions showChevron={showTrailingChevron} header={header} extras={extras}>
+      <GroupHeaderTrailingActions
+        showChevron={showTrailingChevron}
+        header={header}
+        extras={extras}
+        fold={fold}
+        accessory={accessory}
+      >
         {create ? (
           <SidebarGroupNewWorkspaceButton
             accessibilityLabel={createAccessibilityLabel}
@@ -649,24 +747,36 @@ function GroupHeaderBody({
   );
 }
 
+// The drag handle around the header lifts the project for the keys that press a button in it.
+// A plugin part that draws nothing must leave no gap, so the wrapper has no box.
+const pluginPartsWebProps = {
+  style: { display: "contents" },
+  dataSet: { dndIgnore: "true" },
+} as const;
+
 /** `children` is the create button of the header, or null. */
 function GroupHeaderTrailingActions({
   header,
   showChevron,
   extras,
+  fold,
+  accessory,
   children,
 }: {
   header: Header;
   showChevron: boolean;
   extras?: ProjectHeaderExtras;
+  fold?: SidebarFoldPress;
+  accessory?: ReactNode;
   children: ReactNode;
 }) {
   const hasHeaderItems = extras !== undefined && extras.headerItems.length > 0;
   const hasOwnActions = header.create !== null || showChevron;
-  if (!hasOwnActions && !hasHeaderItems) return null;
+  if (!hasOwnActions && !hasHeaderItems && !accessory) return null;
 
-  return (
-    <View style={[sidebarGroupStyles.trailingActions, !hasOwnActions && styles.itemOnRail]}>
+  const pluginParts = (
+    <>
+      {accessory}
       {extras ? (
         <PluginProjectHeaderItems
           targets={extras.headerItems}
@@ -674,10 +784,13 @@ function GroupHeaderTrailingActions({
           claimItem={extras.claimHeaderItem}
         />
       ) : null}
+    </>
+  );
+  return (
+    <View style={[sidebarGroupStyles.trailingActions, !hasOwnActions && styles.itemOnRail]}>
+      {platformIsWeb ? <View {...pluginPartsWebProps}>{pluginParts}</View> : pluginParts}
       {children}
-      {showChevron ? (
-        <SidebarGroupChevron collapsed={header.collapsed} fold={extras?.fold} />
-      ) : null}
+      {showChevron ? <SidebarGroupChevron collapsed={header.collapsed} fold={fold} /> : null}
     </View>
   );
 }

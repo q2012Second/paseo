@@ -20,6 +20,7 @@ import type { PrHint } from "@/git/pr-hint";
 import { getForgePresentation, normalizeForge } from "@/git/forge";
 import { openExternalUrl } from "@/utils/open-external-url";
 import { useSidebarMetaPreferences } from "@/components/sidebar/display-preferences/model";
+import { useSidebarRowExtras } from "@/components/sidebar/sidebar-row-extras";
 import type { Theme } from "@/styles/theme";
 import { PullRequestStateIcon } from "@/git/pull-request-state-icon";
 import {
@@ -116,7 +117,7 @@ export function WorkspaceMetaRow({
  * read first, and it stays the same height as the rest of the line.
  *
  * Plugin items follow everything the row knows itself. They are direct children of the line, so
- * one that renders nothing takes no space.
+ * one that renders nothing takes no space. What a plugin view adds to its own rows comes last.
  */
 export function WorkspaceMetaLine({
   items,
@@ -130,7 +131,9 @@ export function WorkspaceMetaLine({
 }) {
   const pluginItems = usePluginWorkspaceRowBadgeItems(workspace?.serverId ?? null);
 
-  if (items.length === 0 && (!workspace || pluginItems.length === 0)) return null;
+  const { meta } = useSidebarRowExtras();
+
+  if (items.length === 0 && (!workspace || pluginItems.length === 0) && !meta) return null;
 
   return (
     <View style={styles.row}>
@@ -140,6 +143,7 @@ export function WorkspaceMetaLine({
       {workspace ? (
         <PluginWorkspaceRowBadgeItems targets={pluginItems} workspaceId={workspace.workspaceId} />
       ) : null}
+      {meta}
     </View>
   );
 }

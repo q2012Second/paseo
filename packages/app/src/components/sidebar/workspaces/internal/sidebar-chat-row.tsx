@@ -46,7 +46,8 @@ export const SidebarChatRow = memo(function SidebarChatRow({
   return <SidebarChatRowBound {...rowProps} serverId={workspace.serverId} chat={chat} />;
 });
 
-const SidebarChatRowBound = memo(function SidebarChatRowBound({
+/** The row of a chat that its caller resolved. */
+export const SidebarChatRowBound = memo(function SidebarChatRowBound({
   rowKey,
   serverId,
   chat,

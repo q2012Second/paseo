@@ -2284,6 +2284,67 @@ describe("project icon SDK boundary", () => {
   });
 });
 
+describe("sidebar row SDK boundary", () => {
+  it("exposes the rows of the Workspaces list from client UI", () => {
+    expect(
+      typeErrors(`
+      import { PanResponder, Text } from "react-native";
+      import { useProjects, useWorkspaces, type AgentRef, type PluginSidebarViewProps } from "@getpaseo/plugin/client";
+      import {
+        SidebarAgentRow,
+        SidebarProjectHeader,
+        SidebarProjectList,
+        SidebarRowOrder,
+        SidebarWorkspaceRow,
+        type SidebarRowFold,
+        type SidebarRowMenuItem,
+      } from "@getpaseo/plugin/client/ui";
+
+      const pan = PanResponder.create({});
+      const fold: SidebarRowFold = { folded: true, count: 2, status: "running", onToggle() {} };
+      const items: SidebarRowMenuItem[] = [{ id: "tag", label: "Tag", async onSelect() {} }];
+
+      export function View({ agent }: PluginSidebarViewProps & { agent: AgentRef }) {
+        const [workspace] = useWorkspaces();
+        return (
+          <>
+            <SidebarRowOrder workspaces={[workspace]} />
+            <SidebarWorkspaceRow
+              workspace={workspace}
+              depth={1}
+              fold={fold}
+              showProject
+              standsForChats
+              meta={<Text>tag</Text>}
+              menuItems={items}
+              dragHandlers={pan.panHandlers}
+            />
+            <SidebarAgentRow workspace={workspace} agent={agent} />
+            <SidebarProjectList
+              projects={useProjects()}
+              onReorder={(projects) => projects.map((project) => project.key)}
+              renderProject={(project) => (
+                <SidebarProjectHeader
+                  project={project}
+                  collapsed
+                  onToggle={() => {}}
+                  namePress={{ label: "Open", onPress() {} }}
+                />
+              )}
+            />
+            <SidebarProjectHeader project={null} collapsed={false} onToggle={() => {}} />
+            {/* @ts-expect-error workspace must be a WorkspaceRef */}
+            <SidebarWorkspaceRow workspace="ws-1" />
+            {/* @ts-expect-error the header says which project it is for */}
+            <SidebarProjectHeader collapsed onToggle={() => {}} />
+          </>
+        );
+      }
+    `),
+    ).toEqual([]);
+  });
+});
+
 describe("usage source SDK boundary", () => {
   it("accepts UsageSourceRegistration with and without optional locatorEnvKeys", () => {
     expect(

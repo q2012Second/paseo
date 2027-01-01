@@ -204,7 +204,7 @@ function areHostBadgesEqual(a: HostBadgeModel | null, b: HostBadgeModel | null):
   );
 }
 
-function reuseHeader(prev: Header | null | undefined, next: Header | null): Header | null {
+export function reuseHeader(prev: Header | null | undefined, next: Header | null): Header | null {
   if (!prev || !next) return next;
   if (
     prev.level === next.level &&
@@ -451,6 +451,109 @@ export function resolveNoProjectCreateServerId(
     return activeServerId;
   }
   return target.fallbackServerId;
+}
+
+export function readHostCapabilities(capabilities: ProjectionInput["capabilities"]) {
+  const supportsMultiplicityByServerId = new Map<string, boolean>();
+  const supportsNoProjectByServerId = new Map<string, boolean>();
+  for (const [serverId, caps] of capabilities) {
+    supportsMultiplicityByServerId.set(serverId, caps.workspaceMultiplicity);
+    supportsNoProjectByServerId.set(serverId, caps.projectlessWorkspaces);
+  }
+  return { supportsMultiplicityByServerId, supportsNoProjectByServerId };
+}
+
+type HeaderInput = Pick<ProjectionInput, "connected"> & {
+  hosts: ReturnType<typeof readHostCapabilities>;
+  collapsed: boolean;
+};
+
+export function buildProjectHeader(
+  project: SidebarProjectEntry,
+  input: HeaderInput & Pick<ProjectionInput, "icons"> & { status: SidebarStateBucket | null },
+): Header & { create: Extract<CreateTarget, { kind: "inProject" }> | null } {
+  const capableHosts = resolveCapableProjectHosts(
+    project,
+    input.hosts.supportsMultiplicityByServerId,
+  );
+  const fallbackHost = capableHosts[0];
+  return {
+    level: "group",
+    title: project.projectName,
+    label: project.projectName,
+    mark: {
+      kind: "icon",
+      viewKey: project.viewKey,
+      uri: projectIconForViewKey(input.icons, project.viewKey),
+      status: input.status,
+    },
+    fold: { kind: "project", viewKey: project.viewKey },
+    collapsed: input.collapsed,
+    chevron: "adaptive",
+    displayMenu: false,
+    create: fallbackHost
+      ? {
+          kind: "inProject",
+          fallbackHost,
+          connectedHosts: capableHosts.filter((host) => input.connected.has(host.serverId)),
+          displayName: project.projectName,
+          testID: `sidebar-project-new-worktree-${project.viewKey}`,
+          ghostTestID: `sidebar-project-new-workspace-row-${project.viewKey}`,
+        }
+      : null,
+    menu: {
+      viewKey: project.viewKey,
+      hosts: project.hosts,
+      projectName: project.projectName,
+    },
+    testID: `sidebar-project-row-${project.viewKey}`,
+    inlineChevronTestID: `sidebar-project-chevron-${project.viewKey}`,
+  };
+}
+
+/** The header of the workspaces that belong to no project. */
+export function buildNoProjectHeader(
+  workspaces: readonly SidebarWorkspacePlacement[],
+  input: HeaderInput & Pick<ProjectionInput, "allServerIds" | "t">,
+): Header {
+  const { supportsNoProjectByServerId } = input.hosts;
+  const groupServerIds = [...new Set(workspaces.map((workspace) => workspace.serverId))];
+  const serverIds = [...new Set([...groupServerIds, ...(input.allServerIds ?? [])])];
+  const connectionStatusByServerId = new Map<string, HostRuntimeConnectionStatus>();
+  for (const serverId of serverIds) {
+    connectionStatusByServerId.set(serverId, input.connected.has(serverId) ? "online" : "offline");
+  }
+  const fallbackServerId = resolveNoProjectNewWorkspaceServerId({
+    activeServerId: null,
+    groupServerIds,
+    serverIds,
+    connectionStatusByServerId,
+    supportsNoProjectByServerId,
+  });
+  const connectedCapableServerIds = serverIds.filter(
+    (serverId) =>
+      input.connected.has(serverId) && supportsNoProjectByServerId.get(serverId) === true,
+  );
+  return {
+    level: "group",
+    title: input.t("sidebar.noProject.title"),
+    label: input.t("sidebar.noProject.title"),
+    mark: { kind: "folder" },
+    fold: { kind: "group", key: NO_PROJECT_GROUP_KEY },
+    collapsed: input.collapsed,
+    chevron: "adaptive",
+    displayMenu: false,
+    create: fallbackServerId
+      ? {
+          kind: "noProject",
+          fallbackServerId,
+          connectedCapableServerIds,
+          testID: "sidebar-no-project-new-workspace",
+        }
+      : null,
+    menu: null,
+    testID: "sidebar-no-project-group-header",
+  };
 }
 
 interface DynamicGroupingResult {
@@ -1157,13 +1260,7 @@ function buildProjectModeBody(args: {
   const { input, reuse, unpinnedProjects, unpinnedUnownedWorkspaces, rows } = args;
   const blocks: Block[] = [];
   const manualSort = input.workspaceSort === "manual";
-
-  const supportsMultiplicityByServerId = new Map<string, boolean>();
-  const supportsNoProjectByServerId = new Map<string, boolean>();
-  for (const [serverId, caps] of input.capabilities) {
-    supportsMultiplicityByServerId.set(serverId, caps.workspaceMultiplicity);
-    supportsNoProjectByServerId.set(serverId, caps.projectlessWorkspaces);
-  }
+  const hosts = readHostCapabilities(input.capabilities);
 
   // Optional fixed No project section above draggable projects.
   if (unpinnedUnownedWorkspaces.length > 0) {
@@ -1186,27 +1283,6 @@ function buildProjectModeBody(args: {
       leadingListTestID: "sidebar-workspace-list-no-project",
     });
 
-    const groupServerIds = [...new Set(unpinnedUnownedWorkspaces.map((w) => w.serverId))];
-    const serverIds = [...new Set([...groupServerIds, ...(input.allServerIds ?? [])])];
-    const connectionStatusByServerId = new Map<string, HostRuntimeConnectionStatus>();
-    for (const serverId of serverIds) {
-      connectionStatusByServerId.set(
-        serverId,
-        input.connected.has(serverId) ? "online" : "offline",
-      );
-    }
-    const fallbackServerId = resolveNoProjectNewWorkspaceServerId({
-      activeServerId: null,
-      groupServerIds,
-      serverIds,
-      connectionStatusByServerId,
-      supportsNoProjectByServerId,
-    });
-    const connectedCapableServerIds = serverIds.filter(
-      (serverId) =>
-        input.connected.has(serverId) && supportsNoProjectByServerId.get(serverId) === true,
-    );
-
     const noProjectSection = reuseSection(reuse, {
       key: noProjectKey,
       orderKey: null,
@@ -1214,26 +1290,11 @@ function buildProjectModeBody(args: {
       layout: "group",
       testID: "sidebar-no-project-group",
       accessibilityLabel: input.t("sidebar.noProject.title"),
-      header: {
-        level: "group",
-        title: input.t("sidebar.noProject.title"),
-        label: input.t("sidebar.noProject.title"),
-        mark: { kind: "folder" },
-        fold: { kind: "group", key: NO_PROJECT_GROUP_KEY },
+      header: buildNoProjectHeader(unpinnedUnownedWorkspaces, {
+        ...input,
+        hosts,
         collapsed: noProjectCollapsed,
-        chevron: "adaptive",
-        displayMenu: false,
-        create: fallbackServerId
-          ? {
-              kind: "noProject",
-              fallbackServerId,
-              connectedCapableServerIds,
-              testID: "sidebar-no-project-new-workspace",
-            }
-          : null,
-        menu: null,
-        testID: "sidebar-no-project-group-header",
-      },
+      }),
       rows: noProjectRows.kind === "all" && noProjectRows.items.length === 0 ? null : noProjectRows,
       body: EMPTY_BLOCKS,
     });
@@ -1245,18 +1306,14 @@ function buildProjectModeBody(args: {
     const projectKey = `project:${project.viewKey}`;
     const collapsed = input.collapsedProjectKeys.has(project.viewKey);
     const projectExpanded = input.expanded.has(project.viewKey);
-    const capableHosts = resolveCapableProjectHosts(project, supportsMultiplicityByServerId);
-    const fallbackHost = capableHosts[0];
-    const createTarget: Extract<CreateTarget, { kind: "inProject" }> | null = fallbackHost
-      ? {
-          kind: "inProject",
-          fallbackHost,
-          connectedHosts: capableHosts.filter((host) => input.connected.has(host.serverId)),
-          displayName: project.projectName,
-          testID: `sidebar-project-new-worktree-${project.viewKey}`,
-          ghostTestID: `sidebar-project-new-workspace-row-${project.viewKey}`,
-        }
-      : null;
+    const header = buildProjectHeader(project, {
+      ...input,
+      hosts,
+      collapsed,
+      status: collapsed
+        ? aggregateCollapsedProjectStatus(project.workspaces, input.workspaceEntriesByKey)
+        : null,
+    });
 
     let projectRows: SectionRowVisibility | null = null;
     let body: readonly Block[] = EMPTY_BLOCKS;
@@ -1276,13 +1333,9 @@ function buildProjectModeBody(args: {
         moreTestID: `sidebar-project-show-more-${project.viewKey}`,
         leadingListTestID: `sidebar-workspace-list-${project.viewKey}`,
       });
-    } else if (createTarget) {
-      body = [{ kind: "create", target: createTarget }];
+    } else if (header.create) {
+      body = [{ kind: "create", target: header.create }];
     }
-
-    const aggregateStatus = collapsed
-      ? aggregateCollapsedProjectStatus(project.workspaces, input.workspaceEntriesByKey)
-      : null;
 
     return reuseSection(reuse, {
       key: projectKey,
@@ -1290,29 +1343,7 @@ function buildProjectModeBody(args: {
       expandKey: project.viewKey,
       layout: "group",
       accessibilityLabel: project.projectName,
-      header: {
-        level: "group",
-        title: project.projectName,
-        label: project.projectName,
-        mark: {
-          kind: "icon",
-          viewKey: project.viewKey,
-          uri: projectIconForViewKey(input.icons, project.viewKey),
-          status: aggregateStatus,
-        },
-        fold: { kind: "project", viewKey: project.viewKey },
-        collapsed,
-        chevron: "adaptive",
-        displayMenu: false,
-        create: createTarget,
-        menu: {
-          viewKey: project.viewKey,
-          hosts: project.hosts,
-          projectName: project.projectName,
-        },
-        testID: `sidebar-project-row-${project.viewKey}`,
-        inlineChevronTestID: `sidebar-project-chevron-${project.viewKey}`,
-      },
+      header,
       rows: projectRows,
       body,
     });

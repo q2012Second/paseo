@@ -3,14 +3,26 @@ import { SidebarViewFrame } from "./frame";
 import type { PluginSidebarViewProps } from "@getpaseo/plugin/client";
 import type { PluginTheme } from "@getpaseo/plugin";
 import { router } from "expo-router";
-import { useMemo, useCallback, useSyncExternalStore, type ReactNode } from "react";
+import {
+  useMemo,
+  useCallback,
+  useSyncExternalStore,
+  type MutableRefObject,
+  type ReactNode,
+} from "react";
 import { Text, View } from "react-native";
+import type { GestureType } from "react-native-gesture-handler";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import { MarkdownOccurrenceContext } from "@/components/markdown/occurrence-context";
 import { useSidebarListBottomInsets } from "@/components/sidebar/sidebar-list-scroll";
+import {
+  SidebarToastClearance,
+  SidebarToastStage,
+  useSidebarAppToast,
+} from "@/components/sidebar/sidebar-toast-region";
+import { SidebarWorkspaceSwitchProvider, sidebarViewRows } from "@/components/sidebar/workspaces";
 import { Button } from "@/components/ui/button";
 import { useIsCompactFormFactor } from "@/constants/layout";
-import { useToast } from "@/contexts/toast-context";
 import { getHostRuntimeStore, useHostRegistryLoaded, useHosts } from "@/runtime/host-runtime";
 import {
   navigateToWorkspace,
@@ -28,6 +40,7 @@ import { pluginRegistry, useInstalledPlugins } from "../registry";
 import { SurfaceErrorBoundary } from "../surface-error-boundary";
 import { toPluginTheme } from "../theme";
 import { hasLoadingPluginCatalog, sidebarViews, type SidebarViewEntry } from "./catalog";
+import { SidebarViewKitProvider, type SidebarViewKit } from "./rows";
 import { useSidebarViewSelection } from "./selection";
 
 const source = createPluginClientStateSource();
@@ -93,13 +106,21 @@ export function useIsDefaultSidebarViewShown(): boolean {
   return useResolvedSidebarView().showingDefault;
 }
 
+/** The plugin view that the sidebar is rendering, or null while it renders none. */
+export function useShownPluginSidebarViewId(): string | null {
+  return useResolvedSidebarView().entry?.id ?? null;
+}
+
 export function SidebarViewSlot({
   children,
   dismiss,
+  parentGestureRef,
   aboveReplacement,
 }: {
   children: ReactNode;
   dismiss(): void;
+  /** The gesture that closes the sidebar, for a drag inside a plugin's view. */
+  parentGestureRef?: MutableRefObject<GestureType | undefined>;
   /** Drawn above whatever stands in for the default list: a plugin's view or its load states. */
   aboveReplacement?: ReactNode;
 }) {
@@ -125,17 +146,28 @@ export function SidebarViewSlot({
     ),
     [restoreDefault, pending, error, t],
   );
+  const kit = useMemo<SidebarViewKit>(
+    () => ({ rows: sidebarViewRows, dismiss, parentGestureRef }),
+    [dismiss, parentGestureRef],
+  );
   const view = entry ? (
     <View style={contentStyle} testID="plugin-sidebar-view">
-      <View style={styles.content}>
-        <SurfaceErrorBoundary
-          installation={entry.plugin}
-          Surface={entry.view.Component}
-          renderError={renderError}
-        >
-          <ThemedSidebarView entry={entry} dismiss={dismiss} uniProps={themeMapping} />
-        </SurfaceErrorBoundary>
-      </View>
+      <SidebarWorkspaceSwitchProvider>
+        <SidebarViewKitProvider value={kit}>
+          <SidebarToastStage>
+            <View style={styles.content}>
+              <SurfaceErrorBoundary
+                installation={entry.plugin}
+                Surface={entry.view.Component}
+                renderError={renderError}
+              >
+                <ThemedSidebarView entry={entry} dismiss={dismiss} uniProps={themeMapping} />
+              </SurfaceErrorBoundary>
+            </View>
+            <SidebarToastClearance />
+          </SidebarToastStage>
+        </SidebarViewKitProvider>
+      </SidebarWorkspaceSwitchProvider>
     </View>
   ) : null;
   return (
@@ -161,7 +193,7 @@ function SidebarView({
   theme: PluginTheme;
 }) {
   const { t } = useTranslation();
-  const toast = useToast();
+  const toast = useSidebarAppToast();
   const compact = useIsCompactFormFactor();
   const selection = useActiveWorkspaceSelection();
   const focusedAgentId = useSessionStore((state) =>

@@ -46,10 +46,13 @@ const SidebarPersistentToastContext = createContext<((toast: ToastState | null) 
   null,
 );
 const SidebarAppToastContext = createContext<ToastApi | null>(null);
+/** Survives a plugin environment, which gives its children the app's toasts. */
+const SidebarToastApiContext = createContext<ToastApi | null>(null);
 
 /**
- * Holds the toasts raised by the sidebar's list. A `SidebarToastStage` inside it paints them over
- * its own bottom edge, so what sits below the stage, such as the Archived group, stays in reach.
+ * Holds the toasts raised by the sidebar's rows, in the list and in a plugin's view. A
+ * `SidebarToastStage` inside it paints them over its own bottom edge, so what sits below the
+ * stage, such as the Archived group, stays in reach.
  *
  * A collapsed sidebar stays mounted and its rows still handle shortcuts, so while it is hidden
  * their toasts go to the app's host instead. The sidebar's API stays stable across open and close
@@ -109,13 +112,15 @@ export function SidebarToastRegion({ active, children }: { active: boolean; chil
     <View style={styles.region}>
       <ToastApiProvider api={api}>
         <SidebarAppToastContext.Provider value={appToast}>
-          <SidebarPersistentToastContext.Provider value={setPersistentToast}>
-            <SidebarToastCoverageContext.Provider value={coverage}>
-              <SidebarToastStageContext.Provider value={stage}>
-                {children}
-              </SidebarToastStageContext.Provider>
-            </SidebarToastCoverageContext.Provider>
-          </SidebarPersistentToastContext.Provider>
+          <SidebarToastApiContext.Provider value={api}>
+            <SidebarPersistentToastContext.Provider value={setPersistentToast}>
+              <SidebarToastCoverageContext.Provider value={coverage}>
+                <SidebarToastStageContext.Provider value={stage}>
+                  {children}
+                </SidebarToastStageContext.Provider>
+              </SidebarToastCoverageContext.Provider>
+            </SidebarPersistentToastContext.Provider>
+          </SidebarToastApiContext.Provider>
         </SidebarAppToastContext.Provider>
       </ToastApiProvider>
     </View>
@@ -151,6 +156,12 @@ export function useSidebarAppToast(): ToastApi {
   return useContext(SidebarAppToastContext) ?? fallbackToast;
 }
 
+/** The region's own toasts, from inside a plugin view, whose `useToast` is the app's. */
+export function useSidebarToast(): ToastApi {
+  const fallbackToast = useToast();
+  return useContext(SidebarToastApiContext) ?? fallbackToast;
+}
+
 /**
  * Displays a persistent toast in the enclosing `SidebarToastRegion`, stacked below any active
  * transient toast so controls stay reachable while a previous toast is up.
@@ -180,9 +191,12 @@ export function SidebarToastClearance() {
 
 function AnimatedClearance({ coverage }: { coverage: SidebarToastCoverage }) {
   const { toastVisible, height } = coverage;
-  const style = useAnimatedStyle(() => ({
-    height: withTiming(toastVisible ? height.value : 0, { duration: TOAST_FADE_MS }),
-  }));
+  const style = useAnimatedStyle(
+    () => ({
+      height: withTiming(toastVisible ? height.value : 0, { duration: TOAST_FADE_MS }),
+    }),
+    [height, toastVisible],
+  );
   return (
     <Animated.View
       style={style}

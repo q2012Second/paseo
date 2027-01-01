@@ -32,6 +32,20 @@ export function persistPinReorder(reorderedVisibleKeys: string[]): boolean {
   return true;
 }
 
+/**
+ * Saves the order of a plugin view's projects. The projects that the view does not list keep the
+ * places they have, so a view of a few projects does not send the others to the end.
+ */
+export function persistViewProjectReorder(reorderedKeys: readonly string[]): boolean {
+  const listed = new Set(reorderedKeys);
+  const next = [...reorderedKeys];
+  const order = useSidebarOrderStore
+    .getState()
+    .getProjectOrder()
+    .map((key) => (listed.has(key) ? (next.shift() ?? key) : key));
+  return persistSectionReorder({ kind: "projects" }, [...order, ...next]);
+}
+
 export function persistSectionReorder(
   order: SectionOrder,
   reorderedVisibleKeys: string[],

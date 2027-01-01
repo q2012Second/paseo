@@ -8,6 +8,7 @@ import type {
   Ref,
 } from "react";
 import type {
+  GestureResponderHandlers,
   StyleProp,
   ViewStyle,
   ScrollView as NativeScrollView,
@@ -19,7 +20,7 @@ import type {
   TextProps,
 } from "react-native";
 import type { PluginIconProps } from "../icons.js";
-import type { ProjectRef, WorkspaceRef } from "../refs.js";
+import type { AgentRef, ProjectRef, WorkspaceRef } from "../refs.js";
 import type { PluginIcon, PluginProviderIconProps } from "./contracts.js";
 
 export interface ModalProps {
@@ -253,6 +254,101 @@ export interface SidebarStatusIndicatorProps {
 }
 /** The status glyph that a session row shows in the sidebar. Render it from a project header item's `Component`. */
 export declare const SidebarStatusIndicator: ComponentType<SidebarStatusIndicatorProps>;
+
+/** The fold of a row with rows nested under it. */
+export interface SidebarRowFold {
+  folded: boolean;
+  /** How many rows are below, at every level. */
+  count: number;
+  /** A row below waits on the user. */
+  needsInput?: boolean;
+  /** What a folded row shows for the rows it hides, in place of its own status. */
+  status?: SidebarStatusIndicatorStatus;
+  onToggle(): void;
+}
+
+export interface SidebarRowMenuItem {
+  id: string;
+  label: string;
+  /** A Lucide icon name, inline SVG, or a component. */
+  icon?: PluginIcon;
+  onSelect(): void | Promise<void>;
+}
+
+export interface SidebarWorkspaceRowProps {
+  workspace: WorkspaceRef;
+  /** How many indents the row is drawn at. Default 0. */
+  depth?: number;
+  fold?: SidebarRowFold;
+  /** Show the icon and name of the project. For a row that stands outside its project, such as a pinned one. */
+  showProject?: boolean;
+  /**
+   * The row stands for further chats of its workspace that the view does not draw, so it is marked
+   * while one of them is open. Default false.
+   */
+  standsForChats?: boolean;
+  /** Drawn on the line under the title, after Paseo's own items. */
+  meta?: ReactNode;
+  /** Stand above Paseo's own items in the menu of the row. */
+  menuItems?: readonly SidebarRowMenuItem[];
+  /**
+   * Pan handlers for a drag of your own. Off while the title is edited or select mode is on. With
+   * them the row opens on release, so a drag opens no chat. Claim the gesture on a move, not on the
+   * press: a handler that claims the press stops the row from opening.
+   */
+  dragHandlers?: GestureResponderHandlers;
+}
+/** The row of a workspace, as the Workspaces list draws it. Render it from a sidebar view. */
+export declare const SidebarWorkspaceRow: ComponentType<SidebarWorkspaceRowProps>;
+
+export interface SidebarAgentRowProps {
+  workspace: WorkspaceRef;
+  agent: AgentRef;
+  /** How many indents the row is drawn at. Default 0. */
+  depth?: number;
+  fold?: SidebarRowFold;
+}
+/**
+ * The row of a chat that the row of its workspace does not stand for. It draws nothing for the
+ * workspace's main chat. Render it from a sidebar view.
+ */
+export declare const SidebarAgentRow: ComponentType<SidebarAgentRowProps>;
+
+export interface SidebarProjectHeaderProps {
+  /** null: the group of the workspaces that belong to no project. */
+  project: ProjectRef | null;
+  collapsed: boolean;
+  onToggle(): void;
+  /** Shown on the project icon. */
+  status?: SidebarStatusIndicatorStatus;
+  /** Drawn before the header's own actions. */
+  accessory?: ReactNode;
+  /** What a press on the name does when no project header item claims it. Without it the name folds. */
+  namePress?: { label: string; onPress(): void };
+}
+/** The header of a project, as the Workspaces list draws it. Render it from a sidebar view. */
+export declare const SidebarProjectHeader: ComponentType<SidebarProjectHeaderProps>;
+
+export interface SidebarProjectListProps {
+  /** Refs of one project on several hosts count as one entry; the first one is drawn. */
+  projects: readonly ProjectRef[];
+  renderProject(project: ProjectRef): ReactNode;
+  /** After a drag that changed the order, with the new order. Pass it back in `projects`. */
+  onReorder?(projects: readonly ProjectRef[]): void;
+}
+/**
+ * Projects that the user reorders by a drag of their `SidebarProjectHeader`. The order is saved for
+ * the Workspaces list too. Render it from a sidebar view, in this module's `ScrollView`: a scroll of
+ * the one from `react-native` ends the drag on iOS and Android.
+ */
+export declare const SidebarProjectList: ComponentType<SidebarProjectListProps>;
+
+export interface SidebarRowOrderProps {
+  /** The workspace rows on the screen, top to bottom. Shortcut numbers, next and previous, and shift-click follow it. */
+  workspaces: readonly WorkspaceRef[];
+}
+/** Tells Paseo the order of the rows in a sidebar view. It draws nothing. */
+export declare const SidebarRowOrder: ComponentType<SidebarRowOrderProps>;
 
 export interface ComposerPillProps {
   /** A Lucide icon name, inline SVG, or a component. */

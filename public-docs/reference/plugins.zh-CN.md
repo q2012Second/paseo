@@ -2037,7 +2037,7 @@ Creation request
 
 ## 侧边栏视图 {#sidebar-views}
 
-`addSidebarView({ id, title, description?, Component })` 注册可替换侧边栏内容区域的视图，并返回清理函数。用户在设置的侧边栏页面中选择视图；注册不会激活它。视图属性、基于引用的查询与操作、设备状态和主题令牌见[构建侧边栏视图](/docs/plugins/sidebar-views)。
+`addSidebarView({ id, title, description?, Component })` 注册可替换侧边栏内容区域的视图，并返回清理函数。用户在设置的侧边栏页面中选择视图；注册不会激活它。视图属性、基于引用的查询与操作、设备状态和主题令牌见[构建侧边栏视图](/docs/plugins/sidebar-views)。视图还可以绘制[工作区列表的行](/docs/plugins/sidebar-views#draw-paseos-own-rows)。
 
 `client.sidebarView`（`PluginSidebarViewController`）允许插件检查并切换自己已注册的侧边栏视图以及 `"default"`：
 

@@ -38,7 +38,8 @@ When an author-facing import changes, update the public reference, migration gui
 - Release a name press claim when the item unmounts and when its error boundary trips. The fallback replaces the item, and the item's own cleanup may not run.
 - While a claim holds the row, keep the chevron a fold target and offer a `fold` accessibility action. A screen reader on native reaches only the row's actions, not the chevron inside it.
 - Keep row-only imports out of `components/sidebar/status-glyph.tsx`. The plugin evaluation tests run in the node environment.
-- Filter workspace rows once, in the sidebar model provider. Consumers read the filtered lists and never filter again.
+- Filter workspace rows once, in the sidebar model provider. Consumers read the filtered lists and never filter again. The rows that a plugin's view draws read the lists from before the filters, because that plugin decides what to show.
+- Draw no part of a plugin's view in a drag preview. The app draws the preview outside that view: the plugin's own contexts do not reach it, and an error there takes down the app.
 
 ## Agent tab close rules
 
