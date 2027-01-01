@@ -2,7 +2,7 @@ import { router, useLocalSearchParams } from "expo-router";
 import { useIsFocused } from "expo-router/react-navigation";
 import type { PluginIcon, PluginScreenParams, PluginScreenProps } from "@getpaseo/plugin/client";
 import type { PluginTheme } from "@getpaseo/plugin";
-import { useCallback, useMemo, type ComponentType } from "react";
+import { useCallback, useMemo, useRef, type ComponentType } from "react";
 import { Text, View } from "react-native";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import { MarkdownOccurrenceContext } from "@/components/markdown/occurrence-context";
@@ -19,6 +19,7 @@ import { BottomSafeAreaInset } from "@/components/ui/bottom-safe-area-inset";
 import { Icon } from "@/components/ui/icon";
 import { LoadingSpinner } from "@/components/ui/loading-spinner";
 import { useIsCompactFormFactor } from "@/constants/layout";
+import { useBackSwipe } from "@/navigation/back-swipe";
 import { useHostRuntimeConnectionStatus, useHosts } from "@/runtime/host-runtime";
 import type { Theme } from "@/styles/theme";
 import type { ShortcutKey } from "@/utils/format-shortcut";
@@ -192,7 +193,7 @@ export function PluginSurfaceScreenView({
   focused,
   onClose,
 }: {
-  /** Whether this screen is the one the user is on; its shortcuts apply only then. */
+  /** Whether this screen is the one the user is on; its shortcuts and back swipe apply only then. */
   focused: boolean;
   serverId: string;
   pluginId: string;
@@ -200,6 +201,8 @@ export function PluginSurfaceScreenView({
   params: PluginScreenParams;
   onClose: () => void;
 }) {
+  const screenRef = useRef<View>(null);
+  useBackSwipe({ ref: screenRef, enabled: focused, onBack: onClose });
   const plugin = useInstalledPlugin(serverId, pluginId);
   const installations = usePluginInstallations(pluginId);
   const hosts = useHosts();
@@ -279,7 +282,7 @@ export function PluginSurfaceScreenView({
   );
 
   return (
-    <View style={styles.screen}>
+    <View ref={screenRef} style={styles.screen}>
       {compact ? (
         <CompactHeader
           navigation="back"

@@ -1,5 +1,5 @@
 import { ActionScope } from "@/actions";
-import { useOverlayRegistration, type KeyboardInputEvent } from "@/keyboard";
+import { useOverlayRegistration, type KeyboardInputEvent, type OverlayHandle } from "@/keyboard";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { ComponentProps, ReactNode, Ref } from "react";
 import { createPortal } from "react-dom";
@@ -15,6 +15,7 @@ import type {
 } from "react-native";
 import { StyleSheet, useUnistyles, withUnistyles } from "react-native-unistyles";
 import { useIsCompactFormFactor } from "@/constants/layout";
+import { useBackSwipe } from "@/navigation/back-swipe";
 import { getOverlayRoot, OverlayLayerProvider, useGlobalOverlayLayer } from "../lib/overlay-root";
 import {
   BottomSheetHandle,
@@ -675,6 +676,8 @@ interface AdaptiveModalSheetBaseProps {
   dismissible?: boolean;
   /** Disable swipe-down and auto backdrop/Back dismiss so `onClose` can confirm before dismissal. */
   preventAutoDismiss?: boolean;
+  /** Close the desktop card on a back swipe that starts over it. Default false. */
+  closesOnBackSwipe?: boolean;
   /**
    * Pass false for a sheet whose owner keeps it open while its retained panel is hidden, such as
    * a workspace's card. On web, once shown, it then stays mounted while hidden (the panel goes
@@ -1022,13 +1025,37 @@ function hasFloatingClose(header: SheetHeader | undefined, showCloseButton: bool
   return !header && showCloseButton;
 }
 
+/** The desktop card's ref, shared by the overlay and the back swipe. */
+function useDesktopCardRef({
+  overlayRef,
+  visible,
+  closesOnBackSwipe = false,
+  onClose,
+}: {
+  overlayRef: OverlayHandle["ref"];
+  visible: boolean;
+  closesOnBackSwipe?: boolean;
+  onClose: () => void;
+}) {
+  const cardRef = useRef<View>(null);
+  useBackSwipe({ ref: cardRef, enabled: visible && closesOnBackSwipe, onBack: onClose });
+  return useCallback(
+    (card: View | null) => {
+      cardRef.current = card;
+      overlayRef(card);
+    },
+    [overlayRef],
+  );
+}
+
 function AdaptiveModalSheetPresentation({
   header,
   showCloseButton: requestedShowCloseButton,
   visible,
   onClose: requestedClose,
   dismissible: requestedDismissible,
-  preventAutoDismiss = false,
+  preventAutoDismiss,
+  closesOnBackSwipe,
   layout,
   dialog,
   onSheetDismissed,
@@ -1049,7 +1076,7 @@ function AdaptiveModalSheetPresentation({
   keyboard,
   initialFocus,
   accessibilityLabel,
-  retained = false,
+  retained,
 }: AdaptiveModalSheetProps & {
   layout: DialogPresentation;
   dialog: DialogLifetime;
@@ -1158,6 +1185,12 @@ function AdaptiveModalSheetPresentation({
     layer: modalLayer,
     onKeyDown: handleOverlayKeyDown,
     initialFocus,
+  });
+  const desktopCardRef = useDesktopCardRef({
+    overlayRef: overlayHandle.ref,
+    visible,
+    closesOnBackSwipe,
+    onClose,
   });
   const desktopScrollRef = useRef<RNScrollView>(null);
   const desktopReveal = useSheetReveal(
@@ -1278,7 +1311,7 @@ function AdaptiveModalSheetPresentation({
       <DismissBackdrop label={t("common.actions.dismiss")} onPress={onClose} />
       <DesktopTopSpace anchor={desktopAnchor} />
       <View
-        ref={overlayHandle.ref}
+        ref={desktopCardRef}
         style={desktopCardStyle}
         role="dialog"
         aria-modal

@@ -13,6 +13,7 @@ import {
   encodeFilePathForPathSegment,
   encodeWorkspaceIdForPathSegment,
   buildClientHostSettingsRoute,
+  isPluginScreenPathname,
   isSettingsSectionSlug,
   normalizeHostSectionSlug,
   normalizeSettingsSectionSlug,
@@ -269,6 +270,17 @@ describe("global routes", () => {
     expect(buildNewWorkspaceRoute({ serverId: "local", noProject: false })).toBe(
       "/new?serverId=local",
     );
+  });
+
+  it.each([
+    ["/h/local/plugin/notes/surface/main", true],
+    ["/h/local/plugin/%40acme%2Fnotes/sidebar/main", true],
+    ["/h/local/workspace/plugin", false],
+    ["/h/local", false],
+    ["/plugins/hosts/local/notes", false],
+    ["/settings/hosts/local/plugins/notes", false],
+  ])("isPluginScreenPathname(%s) is %s", (pathname, expected) => {
+    expect(isPluginScreenPathname(pathname)).toBe(expected);
   });
 });
 

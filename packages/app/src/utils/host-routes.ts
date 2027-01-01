@@ -553,6 +553,11 @@ export function isPluginsPathname(pathname: string): boolean {
   return pathname === "/plugins" || pathname.startsWith("/plugins/");
 }
 
+/** A full screen that a plugin draws for a host. */
+export function isPluginScreenPathname(pathname: string): boolean {
+  return /^\/h\/[^/]+\/plugin\/./.test(pathname);
+}
+
 export function isSettingsPathname(pathname: string | null | undefined): boolean {
   return pathname === "/settings" || Boolean(pathname?.startsWith("/settings/"));
 }

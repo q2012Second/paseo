@@ -41,6 +41,7 @@ describe("deriveRouteLocationFromRootState", () => {
       isNewWorkspaceRoute: false,
       isSchedulesRoute: false,
       isPluginsRoute: false,
+      isPluginScreenRoute: false,
       atStartupIndex: true,
     });
 
@@ -142,6 +143,7 @@ describe("deriveRouteLocationFromRootState", () => {
       },
       isWorkspaceRoute: true,
       isSettingsRoute: false,
+      isPluginScreenRoute: false,
       atStartupIndex: false,
     });
     expect(location.focusedParams).toEqual({
@@ -326,6 +328,7 @@ describe("deriveRouteLocationFromRootState", () => {
       expect(location, name).toMatchObject({
         pathname,
         isPluginsRoute: true,
+        isPluginScreenRoute: false,
         isSettingsRoute: false,
         routeServerId: null,
         activeWorkspace: null,
@@ -363,6 +366,8 @@ describe("deriveRouteLocationFromRootState", () => {
 
     expect(location).toMatchObject({
       pathname: "/h/srv-1/plugin/%40paseo%2Fgit/surface/overview",
+      isPluginsRoute: false,
+      isPluginScreenRoute: true,
       routeServerId: "srv-1",
       activeWorkspace: null,
       isWorkspaceRoute: false,

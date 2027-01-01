@@ -72,6 +72,8 @@ describe("settings sidebar presentation", () => {
         presentation: "overlay",
         isSettingsRoute: false,
         isSettingsRoot: false,
+        isPluginScreenRoute: false,
+        isCompact: true,
       }),
     ).toBe(true);
     expect(
@@ -79,6 +81,8 @@ describe("settings sidebar presentation", () => {
         presentation: "overlay",
         isSettingsRoute: true,
         isSettingsRoot: true,
+        isPluginScreenRoute: false,
+        isCompact: true,
       }),
     ).toBe(true);
     expect(
@@ -86,6 +90,8 @@ describe("settings sidebar presentation", () => {
         presentation: "overlay",
         isSettingsRoute: true,
         isSettingsRoot: false,
+        isPluginScreenRoute: false,
+        isCompact: true,
       }),
     ).toBe(false);
     expect(
@@ -93,6 +99,8 @@ describe("settings sidebar presentation", () => {
         presentation: "hidden",
         isSettingsRoute: true,
         isSettingsRoot: true,
+        isPluginScreenRoute: false,
+        isCompact: true,
       }),
     ).toBe(false);
     expect(
@@ -100,7 +108,24 @@ describe("settings sidebar presentation", () => {
         presentation: "dock",
         isSettingsRoute: true,
         isSettingsRoot: true,
+        isPluginScreenRoute: false,
+        isCompact: true,
       }),
     ).toBe(false);
+  });
+
+  it.each([
+    ["leaves the swipe to the back gesture on a compact plugin screen", true, false],
+    ["keeps the sidebar swipe on a wide plugin screen", false, true],
+  ])("%s", (_case, isCompact, enabled) => {
+    expect(
+      resolveSettingsSidebarGesturesEnabled({
+        presentation: "overlay",
+        isSettingsRoute: false,
+        isSettingsRoot: false,
+        isPluginScreenRoute: true,
+        isCompact,
+      }),
+    ).toBe(enabled);
   });
 });

@@ -451,3 +451,47 @@ describe("AdaptiveModalSheet focus in a dialog with a field", () => {
     await vi.waitFor(() => expect(document.activeElement).toBe(behindTheDialog()));
   });
 });
+
+describe("AdaptiveModalSheet back swipe in the desktop app", () => {
+  beforeEach(() => {
+    const previousHost = window.paseoDesktop;
+    window.paseoDesktop = { platform: "darwin" };
+    onTestFinished(() => void (window.paseoDesktop = previousHost));
+  });
+
+  async function swipeRightOnTheCard() {
+    // A new gesture starts only after a pause.
+    await new Promise((resolve) => setTimeout(resolve, 250));
+    act(() => {
+      for (let index = 0; index < 20; index += 1) {
+        card()!.dispatchEvent(
+          new WheelEvent("wheel", { bubbles: true, cancelable: true, deltaX: -25 }),
+        );
+      }
+    });
+  }
+
+  it("closes the dialog only when it asks for the gesture", async () => {
+    await page.viewport(1024, 768);
+    const onClose = vi.fn();
+    const sheet = (closesOnBackSwipe?: boolean) => (
+      <AdaptiveModalSheet
+        visible
+        onClose={onClose}
+        header={BOUNDED_HEADER}
+        testID="fading-sheet"
+        closesOnBackSwipe={closesOnBackSwipe}
+      >
+        <Text>Body</Text>
+      </AdaptiveModalSheet>
+    );
+    mountSheet(sheet());
+    await settle();
+    await swipeRightOnTheCard();
+    expect(onClose).not.toHaveBeenCalled();
+
+    mountSheet(sheet(true));
+    await swipeRightOnTheCard();
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+});

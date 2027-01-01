@@ -105,6 +105,7 @@ import { registerWorkspaceRouteNavigationRef } from "@/navigation/workspace-rout
 import {
   RouteLocationProvider,
   useAppChromeRouteSlice,
+  useIsPluginScreenRoute,
   useIsSettingsRootRoute,
   useIsSettingsRoute,
   useIsWorkspaceRoute,
@@ -481,6 +482,7 @@ function AppContainer({ children, chromeEnabled: chromeEnabledOverride }: AppCon
   const isWorkspaceRoute = useIsWorkspaceRoute();
   const isSettingsRoute = useIsSettingsRoute();
   const isSettingsRootRoute = useIsSettingsRootRoute();
+  const isPluginScreenRoute = useIsPluginScreenRoute();
   const isWorkspaceFocusModeEnabled = isWorkspaceRoute && isFocusModeEnabled;
   const chromeEnabled = chromeEnabledOverride ?? daemons.length > 0;
   const hasMountedSidebar = useLatchedBoolean(chromeEnabled);
@@ -600,6 +602,8 @@ function AppContainer({ children, chromeEnabled: chromeEnabledOverride }: AppCon
     presentation: sidebarPresentation,
     isSettingsRoute,
     isSettingsRoot: isSettingsRootRoute,
+    isPluginScreenRoute,
+    isCompact: isCompactLayout,
   });
 
   return (

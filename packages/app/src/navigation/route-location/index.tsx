@@ -100,6 +100,10 @@ function selectIsPluginsRoute(location: RouteLocation): boolean {
   return location.isPluginsRoute;
 }
 
+function selectIsPluginScreenRoute(location: RouteLocation): boolean {
+  return location.isPluginScreenRoute;
+}
+
 function selectRouteServerId(location: RouteLocation): string | null {
   return location.routeServerId;
 }
@@ -271,6 +275,11 @@ export function useIsSchedulesRoute(): boolean {
 /** The Plugins screen or any plugin's page. */
 export function useIsPluginsRoute(): boolean {
   return useRouteLocationSelector(selectIsPluginsRoute);
+}
+
+/** A full screen that a plugin draws for a host. */
+export function useIsPluginScreenRoute(): boolean {
+  return useRouteLocationSelector(selectIsPluginScreenRoute);
 }
 
 export function useRouteHostId(): string | null {

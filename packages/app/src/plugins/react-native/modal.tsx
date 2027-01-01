@@ -90,6 +90,7 @@ function ModalContent({
     <AdaptiveModalSheet
       visible={modal.open}
       onClose={modal.dismiss}
+      closesOnBackSwipe
       header={modal.header}
       contextBridge={contextBridge}
       bodyStyle={style}

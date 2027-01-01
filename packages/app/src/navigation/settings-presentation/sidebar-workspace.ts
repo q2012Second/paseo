@@ -24,8 +24,14 @@ export function resolveSettingsSidebarGesturesEnabled(input: {
   presentation: LeftSidebarPresentation;
   isSettingsRoute: boolean;
   isSettingsRoot: boolean;
+  isPluginScreenRoute: boolean;
+  isCompact: boolean;
 }): boolean {
   if (input.presentation !== "overlay") {
+    return false;
+  }
+  // On a compact layout, the sidebar pan would take the swipe before the system back gesture.
+  if (input.isCompact && input.isPluginScreenRoute) {
     return false;
   }
   if (input.isSettingsRoute) {
