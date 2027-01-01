@@ -1,6 +1,5 @@
 import type { ReactNode } from "react";
 import type { StyleProp, ViewStyle } from "react-native";
-import type { ImageAttachment } from "@/composer/types";
 
 export interface FileDropZoneProps {
   children: ReactNode;
@@ -23,10 +22,8 @@ export type DroppedItem = DroppedFileItem | DroppedPathItem;
 
 /**
  * What a consumer (e.g. a composer) registers to receive files dropped onto the
- * surrounding FileDropZone. Every file arrives raw via `onGenericFiles`; a sink that
- * also provides `onFiles` gets its raster images persisted as attachments.
+ * surrounding FileDropZone. Every file, images too, arrives raw via `onGenericFiles`.
  */
 export interface FileDropSink {
-  onFiles?: (images: ImageAttachment[]) => void;
   onGenericFiles?: (items: DroppedItem[]) => void;
 }

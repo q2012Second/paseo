@@ -327,6 +327,7 @@ export const zhCN: TranslationResources = {
       fileTooLarge: "{{fileName}} 太大（最大 {{size}}）",
       relayFileTooLarge:
         "{{fileName}} 超过了中继的 {{size}} 上传限制。要上传更大的文件，请使用直接连接或 Tailscale。",
+      attachFailed: "无法添加附件 {{names}}：{{reason}}",
     },
     providerSwitch: {
       switchingNextMessage: "下一条消息将切换到 {{provider}}",

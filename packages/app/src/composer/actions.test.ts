@@ -30,14 +30,14 @@ import {
   type MessageSubmissionRecord,
 } from "@/composer/submission/model";
 import {
-  uploadFileAttachments,
+  uploadFileAttachment,
   cancelComposerAgent,
   dispatchComposerAgentMessage,
   enqueueComposerAgentMessage,
   findForgeItemByOption,
   isAttachmentSelectedForForgeItem,
   openComposerAttachment,
-  pickAndPersistImages,
+  persistPickedImage,
   removeComposerAttachmentAtIndex,
   toggleForgeAttachment,
   toggleForgeAttachmentFromPicker,
@@ -389,66 +389,47 @@ describe("cancelComposerAgent", () => {
   });
 });
 
-describe("pickAndPersistImages", () => {
-  it("returns [] when the picker yields nothing", async () => {
-    const persister = createFakePersister();
-    const result = await pickAndPersistImages({
-      pickImages: async () => null,
-      persister,
-    });
-    expect(result).toEqual([]);
-    expect(persister.blobCalls).toEqual([]);
-    expect(persister.fileUriCalls).toEqual([]);
-  });
-
+describe("persistPickedImage", () => {
   it("persists blob sources via persistFromBlob with the picked mime type and file name", async () => {
     const persister = createFakePersister();
     const blob = new Blob(["image"]);
-    const result = await pickAndPersistImages({
-      pickImages: async () => [
-        { source: { kind: "blob", blob }, mimeType: "image/png", fileName: "img-1.png" },
-      ],
+    const result = await persistPickedImage({
+      picked: { source: { kind: "blob", blob }, mimeType: "image/png", fileName: "img-1.png" },
       persister,
     });
     expect(persister.blobCalls).toEqual([{ blob, mimeType: "image/png", fileName: "img-1.png" }]);
-    expect(result.map((m) => m.id)).toEqual(["blob-1"]);
+    expect(result.id).toBe("blob-1");
   });
 
   it("persists file_uri sources via persistFromFileUri", async () => {
     const persister = createFakePersister();
-    const result = await pickAndPersistImages({
-      pickImages: async () => [
-        {
-          source: { kind: "file_uri", uri: "/tmp/x.jpg" },
-          mimeType: "image/jpeg",
-          fileName: null,
-        },
-      ],
+    await persistPickedImage({
+      picked: {
+        source: { kind: "file_uri", uri: "/tmp/x.jpg" },
+        mimeType: "image/jpeg",
+        fileName: null,
+      },
       persister,
     });
     expect(persister.fileUriCalls).toEqual([
       { uri: "/tmp/x.jpg", mimeType: "image/jpeg", fileName: null },
     ]);
-    expect(result).toHaveLength(1);
   });
 
   it("persists data_url sources via persistFromDataUrl", async () => {
     const persister = createFakePersister();
     const dataUrl = "data:image/png;base64,AAEC";
-    const result = await pickAndPersistImages({
-      pickImages: async () => [
-        {
-          source: { kind: "data_url", dataUrl },
-          mimeType: "image/png",
-          fileName: "clipboard.png",
-        },
-      ],
+    await persistPickedImage({
+      picked: {
+        source: { kind: "data_url", dataUrl },
+        mimeType: "image/png",
+        fileName: "clipboard.png",
+      },
       persister,
     });
     expect(persister.dataUrlCalls).toEqual([
       { dataUrl, mimeType: "image/png", fileName: "clipboard.png" },
     ]);
-    expect(result).toHaveLength(1);
   });
 });
 
@@ -1428,7 +1409,7 @@ describe("file upload preparation", () => {
       },
     );
     const sent: string[] = [];
-    const upload = uploadFileAttachments({
+    const upload = uploadFileAttachment({
       client: {
         isRelayed: false,
         uploadFile: async (file) => {
@@ -1437,9 +1418,7 @@ describe("file upload preparation", () => {
           return response;
         },
       },
-      files: [
-        { fileName: "sample.bin", mimeType: "application/octet-stream", readBytes: () => read },
-      ],
+      file: { fileName: "sample.bin", mimeType: "application/octet-stream", readBytes: () => read },
     });
     let completed = false;
     void upload.then(() => {
@@ -1460,68 +1439,56 @@ describe("file upload preparation", () => {
       path: "/uploads/sample.bin",
     };
     acknowledge({ requestId: "req-1", file, error: null });
-    await expect(upload).resolves.toEqual([{ kind: "file", attachment: file }]);
+    await expect(upload).resolves.toEqual({ kind: "file", attachment: file });
   });
 
-  it.each(["unreadable", "oversized"])(
-    "does not upload a batch containing a later %s file",
-    async (failure) => {
-      let sends = 0;
-      await expect(
-        uploadFileAttachments({
-          client: {
-            isRelayed: true,
-            uploadFile: async () => {
-              sends++;
-              throw new Error("unexpected send");
-            },
-          },
-          files: [
-            {
-              fileName: "valid.bin",
-              mimeType: "application/octet-stream",
-              readBytes: async () => new Uint8Array([1]),
-            },
-            {
-              fileName: "missing.bin",
-              mimeType: "application/octet-stream",
-              readBytes: async () => {
-                if (failure === "oversized") return new Uint8Array(RELAY_UPLOAD_MAX_BYTES + 1);
-                throw new Error("read failed");
-              },
-            },
-          ],
-        }),
-      ).rejects.toThrow(failure === "unreadable" ? "read failed" : FileUploadTooLargeError);
-      expect(sends).toBe(0);
+  it.each([
+    {
+      failure: "unreadable",
+      readBytes: async () => {
+        throw new Error("read failed");
+      },
+      message: "read failed",
     },
-  );
+    {
+      failure: "oversized",
+      readBytes: async () => new Uint8Array(RELAY_UPLOAD_MAX_BYTES + 1),
+      message: FileUploadTooLargeError,
+    },
+  ])("does not upload an $failure file", async ({ readBytes, message }) => {
+    const sent: string[] = [];
+    await expect(
+      uploadFileAttachment({
+        client: {
+          isRelayed: true,
+          uploadFile: async (file) => {
+            sent.push(file.fileName);
+            throw new Error("unexpected send");
+          },
+        },
+        file: { fileName: "missing.bin", mimeType: "application/octet-stream", readBytes },
+      }),
+    ).rejects.toThrow(message);
+    expect(sent).toEqual([]);
+  });
 
   it("uploads a file over the relay limit when the client is not relayed", async () => {
     const client = createFakeSendClient();
+    const size = RELAY_UPLOAD_MAX_BYTES + 1;
 
-    const uploaded = await uploadFileAttachments({
+    const uploaded = await uploadFileAttachment({
       client,
-      files: [
-        {
-          fileName: "large.bin",
-          mimeType: "application/octet-stream",
-          readBytes: async () => new Uint8Array(RELAY_UPLOAD_MAX_BYTES + 1),
-        },
-      ],
+      file: {
+        fileName: "large.bin",
+        mimeType: "application/octet-stream",
+        readBytes: async () => new Uint8Array(size),
+      },
     });
 
-    expect(uploaded).toEqual([
-      {
-        kind: "file",
-        attachment: expect.objectContaining({
-          fileName: "large.bin",
-          size: RELAY_UPLOAD_MAX_BYTES + 1,
-        }),
-      },
-    ]);
-    expect(client.uploadCalls.map((call) => call.bytes.byteLength)).toEqual([
-      RELAY_UPLOAD_MAX_BYTES + 1,
-    ]);
+    expect(uploaded).toEqual({
+      kind: "file",
+      attachment: expect.objectContaining({ fileName: "large.bin", size }),
+    });
+    expect(client.uploadCalls.map((call) => call.bytes.byteLength)).toEqual([size]);
   });
 });

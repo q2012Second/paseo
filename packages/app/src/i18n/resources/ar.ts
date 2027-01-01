@@ -335,6 +335,7 @@ export const ar: TranslationResources = {
       fileTooLarge: "{{fileName}} is too large (max {{size}})",
       relayFileTooLarge:
         "يتجاوز {{fileName}} حد الرفع عبر الترحيل البالغ {{size}}. استخدم اتصالاً مباشرًا أو Tailscale لرفع ملفات أكبر.",
+      attachFailed: "تعذر إرفاق {{names}}: {{reason}}",
     },
     providerSwitch: {
       switchingNextMessage: "التبديل إلى {{provider}} في الرسالة التالية",

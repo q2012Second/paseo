@@ -108,7 +108,7 @@ export function createGpuiFileDropZone(Surface: GpuiDropSurfaceComponent) {
           return;
         }
 
-        void deliverDroppedPaths({ items, sink });
+        deliverDroppedPaths({ items, sink });
       },
       [getEligibleSink, isDragging],
     );

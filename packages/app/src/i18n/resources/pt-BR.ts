@@ -328,6 +328,7 @@ export const ptBR: TranslationResources = {
       fileTooLarge: "{{fileName}} é grande demais (máximo {{size}})",
       relayFileTooLarge:
         "{{fileName}} excede o limite de envio de {{size}} do relay. Use uma conexão direta ou Tailscale para enviar arquivos maiores.",
+      attachFailed: "Não foi possível anexar {{names}}: {{reason}}",
     },
     providerSwitch: {
       switchingNextMessage: "Trocando para {{provider}} na próxima mensagem",

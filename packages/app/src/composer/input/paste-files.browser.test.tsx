@@ -3,15 +3,13 @@ import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
 import { act, cleanup, render } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cdp, page, userEvent } from "vitest/browser";
-import { __setAttachmentStoreForTests } from "@/attachments/store";
-import { createIndexedDbAttachmentStore } from "@/attachments/web/indexeddb-attachment-store";
 import { ComposerKeyboardScopeProvider } from "@/composer/keyboard-scope";
-import type { ImageAttachment, TextReplacement } from "@/composer/types";
+import type { TextReplacement } from "@/composer/types";
 import { ToastProvider } from "@/contexts/toast-context";
 import { CoreRegistriesProvider } from "@/core-actions/testing";
 import { ViewportProvider } from "@/shell-layout/viewport-provider";
 import { createConnectedHostClient, createHostConnection } from "@/test/connected-host";
-import { MessageInput } from "./input";
+import { MessageInput, type PastedFiles } from "./input";
 
 // Desktop cases only: getIsElectron() latches true once window.paseoDesktop is seen.
 
@@ -44,12 +42,9 @@ function diskFile(name: string, type: string, content: BlobPart = name): File {
 const pastedFiles: string[] = [];
 const addedImages: string[] = [];
 
-function recordPastedFiles(files: File[]) {
+function recordPaste({ images, files }: PastedFiles) {
   pastedFiles.push(...files.map((file) => file.name));
-}
-
-function recordAddedImages(images: ImageAttachment[]) {
-  addedImages.push(...images.map((image) => image.fileName ?? ""));
+  addedImages.push(...images.map(({ file }) => file.name));
 }
 
 function ignoreSubmit() {}
@@ -88,8 +83,7 @@ function Harness({ client, isSubmitLoading, onDraft }: HarnessProps) {
               muteAudioWhileDictating={false}
               textReplacement={EMPTY_REPLACEMENT}
               isSubmitLoading={isSubmitLoading}
-              onPasteFiles={recordPastedFiles}
-              onAddImages={recordAddedImages}
+              onPasteFiles={recordPaste}
             />
           </ComposerKeyboardScopeProvider>
         </ToastProvider>
@@ -111,32 +105,16 @@ function renderComposer(options: ComposerOptions = {}) {
   const onDraft = (text: string) => {
     draft = text;
   };
-  const view = render(
-    <Harness
-      client={client}
-      isSubmitLoading={options.isSubmitLoading ?? false}
-      onDraft={onDraft}
-    />,
-  );
+  const props: HarnessProps = {
+    client,
+    isSubmitLoading: options.isSubmitLoading ?? false,
+    onDraft,
+  };
+  const view = render(<Harness {...props} />);
   const textbox = page.getByRole("textbox", { name: "Message agent..." });
-  const startUpload = () =>
-    view.rerender(<Harness client={client} isSubmitLoading onDraft={onDraft} />);
-  const finishUpload = () =>
-    view.rerender(<Harness client={client} isSubmitLoading={false} onDraft={onDraft} />);
-  const reconnect = () => {
-    connection.reconnect();
-    finishUpload();
-  };
+  const finishSend = () => view.rerender(<Harness {...props} isSubmitLoading={false} />);
 
-  return {
-    textbox,
-    draft: () => draft,
-    pastedFiles,
-    addedImages,
-    startUpload,
-    finishUpload,
-    reconnect,
-  };
+  return { textbox, draft: () => draft, pastedFiles, addedImages, finishSend };
 }
 
 /**
@@ -178,7 +156,6 @@ describe("MessageInput paste in the desktop app", () => {
         getPathForFile: (file) => (namesOnDisk.has(file.name) ? `/files/${file.name}` : ""),
       },
     };
-    __setAttachmentStoreForTests(createIndexedDbAttachmentStore());
   });
 
   afterEach(() => {
@@ -186,7 +163,6 @@ describe("MessageInput paste in the desktop app", () => {
     namesOnDisk.clear();
     pastedFiles.length = 0;
     addedImages.length = 0;
-    __setAttachmentStoreForTests(null);
     delete window.paseoDesktop;
   });
 
@@ -232,8 +208,6 @@ describe("MessageInput paste in the desktop app", () => {
       diskFile("photo.png", "image/png", PNG_BYTES),
       diskFile("notes.txt", "text/plain"),
     ]);
-    // The text file's upload locks the composer while the image is still being saved.
-    composer.startUpload();
 
     expect(composer.draft()).toBe("");
     await expect.poll(() => composer.addedImages).toEqual(["photo.png"]);
@@ -268,17 +242,7 @@ describe("MessageInput paste in the desktop app", () => {
     expect(composer.pastedFiles).toEqual(["notes.txt"]);
   });
 
-  it("keeps a copied image when the host comes back while the image is still being saved", async () => {
-    const composer = renderComposer({ isConnected: false });
-    await composer.textbox.click();
-
-    pasteCopiedFiles(composer.textbox.element(), [diskFile("photo.png", "image/png", PNG_BYTES)]);
-    composer.reconnect();
-
-    await expect.poll(() => composer.addedImages).toEqual(["photo.png"]);
-  });
-
-  it("adds nothing and no text while an upload runs", async () => {
+  it("adds nothing and no text while a message is being sent", async () => {
     const composer = renderComposer({ isSubmitLoading: true });
     await composer.textbox.click();
 
@@ -289,7 +253,7 @@ describe("MessageInput paste in the desktop app", () => {
     expect(composer.draft()).toBe("");
 
     // A later image arriving alone shows that the refused one was never queued.
-    composer.finishUpload();
+    composer.finishSend();
     pasteCopiedFiles(composer.textbox.element(), [diskFile("later.png", "image/png", PNG_BYTES)]);
     await expect.poll(() => composer.addedImages).toEqual(["later.png"]);
     expect(composer.pastedFiles).toEqual([]);
@@ -321,6 +285,16 @@ describe("MessageInput paste in the desktop app", () => {
 
   it("attaches a screenshot and leaves the input empty", async () => {
     const composer = renderComposer();
+    await composer.textbox.click();
+
+    await pasteFromClipboard({ "image/png": new Blob([PNG_BYTES], { type: "image/png" }) });
+
+    await expect.poll(() => composer.addedImages).toEqual(["image.png"]);
+    expect(composer.draft()).toBe("");
+  });
+
+  it("attaches a screenshot while the host is away", async () => {
+    const composer = renderComposer({ isConnected: false });
     await composer.textbox.click();
 
     await pasteFromClipboard({ "image/png": new Blob([PNG_BYTES], { type: "image/png" }) });

@@ -330,6 +330,7 @@ export const es: TranslationResources = {
       fileTooLarge: "{{fileName}} is too large (max {{size}})",
       relayFileTooLarge:
         "{{fileName}} supera el límite de subida de {{size}} del relay. Usa una conexión directa o Tailscale para subir archivos más grandes.",
+      attachFailed: "No se pudo adjuntar {{names}}: {{reason}}",
     },
     providerSwitch: {
       switchingNextMessage: "Cambiando a {{provider}} en el próximo mensaje",

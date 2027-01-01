@@ -327,6 +327,7 @@ export const ko: TranslationResources = {
       fileTooLarge: "{{fileName}}이(가) 너무 큽니다 (최대 {{size}})",
       relayFileTooLarge:
         "{{fileName}}이(가) 릴레이 업로드 제한({{size}})을 초과합니다. 더 큰 파일을 업로드하려면 직접 연결 또는 Tailscale을 사용하세요.",
+      attachFailed: "{{names}}을(를) 첨부하지 못했습니다: {{reason}}",
     },
     providerSwitch: {
       switchingNextMessage: "다음 메시지에서 {{provider}}(으)로 전환합니다",

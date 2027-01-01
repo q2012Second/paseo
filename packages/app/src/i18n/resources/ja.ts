@@ -329,6 +329,7 @@ export const ja: TranslationResources = {
       fileTooLarge: "{{fileName}}が大きすぎます（最大{{size}}）",
       relayFileTooLarge:
         "{{fileName}}はリレーのアップロード上限（{{size}}）を超えています。大きいファイルをアップロードするには、直接接続またはTailscaleを使用してください。",
+      attachFailed: "{{names}}を添付できませんでした: {{reason}}",
     },
     providerSwitch: {
       switchingNextMessage: "次のメッセージで {{provider}} に切り替えます",

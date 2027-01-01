@@ -331,6 +331,7 @@ export const fr: TranslationResources = {
       fileTooLarge: "{{fileName}} est trop volumineux (maximum {{size}})",
       relayFileTooLarge:
         "{{fileName}} dépasse la limite d’envoi de {{size}} du relais. Utilisez une connexion directe ou Tailscale pour envoyer des fichiers plus volumineux.",
+      attachFailed: "Impossible de joindre {{names}} : {{reason}}",
     },
     providerSwitch: {
       switchingNextMessage: "Passage à {{provider}} au prochain message",

@@ -1,6 +1,7 @@
 import { appendTranscript } from "@/utils/append-transcript";
 import type { SendShortcut } from "@/hooks/use-settings";
 import type { ActiveTurnBehavior } from "@getpaseo/protocol/messages";
+import type { SendPress } from "@/composer/attachments/pending";
 import type { MessagePayload, TextReplacement } from "@/composer/types";
 
 export type SendBehavior = ActiveTurnBehavior | "queue";
@@ -64,6 +65,8 @@ interface DictationTranscriptContext {
   value: string;
   defaultSendBehavior: SendBehavior;
   isAgentRunning: boolean;
+  /** True when the send now waits for an attachment. */
+  holdSend?: (press: SendPress) => boolean;
   onQueue: ((payload: MessagePayload) => void) | undefined;
   onSubmit: (payload: MessagePayload) => void;
   replaceText: (text: string) => void;
@@ -78,6 +81,7 @@ export function applyDictationTranscript(text: string, ctx: DictationTranscriptC
 
   ctx.replaceText(nextValue);
   if (!ctx.autoSend || ctx.isSubmitDisabled) return;
+  if (ctx.holdSend?.("default")) return;
 
   if (ctx.defaultSendBehavior === "queue" && ctx.isAgentRunning && ctx.onQueue) {
     ctx.onQueue({ text: nextValue, attachments: ctx.attachments, cwd: ctx.cwd });

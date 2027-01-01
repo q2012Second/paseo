@@ -107,11 +107,12 @@ import {
   type AttachmentMenuItem,
   type ComposerKeyPressEvent,
   type MessageInputRef,
+  type PastedFiles,
 } from "./input/input";
-import type { ImageAttachment, MessagePayload, TextReplacement } from "./types";
+import type { MessagePayload, TextReplacement } from "./types";
 import { ICON_SIZE, type Theme } from "@/styles/theme";
 import type { DraftCommandTarget } from "@/agent-commands";
-import { normalizePickedImageAssets } from "@/hooks/image-attachment-picker";
+import type { PickedImage } from "@/hooks/picked-image";
 import { supportsPhotoCapture } from "@/photo-capture";
 import {
   focusComposerInput,
@@ -123,11 +124,8 @@ import {
   dispatchComposerAgentMessage,
   enqueueComposerAgentMessage,
   openComposerAttachment,
-  pickAndPersistImages,
   removeComposerAttachmentAtIndex,
   toggleForgeAttachmentFromPicker,
-  uploadFileAttachments,
-  type AttachmentPersister,
 } from "@/composer/actions";
 import { useVoiceOptional } from "@/contexts/voice-context";
 import { useToast } from "@/contexts/toast-context";
@@ -147,12 +145,7 @@ import {
   resolvePluginClientSlashCommand,
 } from "@/plugins/client-slash-commands/model";
 import { useHostRuntimeClient, useHostRuntimeIsConnected } from "@/runtime/host-runtime";
-import {
-  deleteAttachments,
-  persistAttachmentFromBlob,
-  persistAttachmentFromDataUrl,
-  persistAttachmentFromFileUri,
-} from "@/attachments/service";
+import { deleteAttachments } from "@/attachments/service";
 import { resolveAgentControlsMode } from "@/composer/agent-controls/mode";
 import { resolveComposerInputMode, type ComposerInputMode } from "@/composer/input-mode";
 import { useIsInputLive } from "./input/use-input-live";
@@ -183,7 +176,7 @@ import type {
   UserComposerAttachment,
   WorkspaceComposerAttachment,
 } from "@/attachments/types";
-import { selectedFileFromWebFile, type SelectedFile } from "@/attachments/selected-file";
+import { selectedFileFromWebFile } from "@/attachments/selected-file";
 import { resolveComposerAttachmentSubmitFormat } from "@/composer/attachments/submit";
 import { ComposerInputProvider, type ComposerInput } from "@/composer/session";
 import type { ComposerFocusOptions } from "@/composer/model";
@@ -198,7 +191,14 @@ import { ComposerInputCap } from "@/composer/dock";
 import { UnsentRecordings } from "@/dictation/recordings/unsent-recordings";
 import { useHostFeature } from "@/runtime/host-features";
 import { useWorkspaceAttachmentsForScopes } from "@/attachments/workspace-attachments-store";
-import { droppedItemsToSelectedFiles } from "@/composer/attachments/drop";
+import {
+  droppedItemsToImages,
+  droppedItemsToSelectedFiles,
+  pickedImageFromFile,
+} from "@/composer/attachments/drop";
+import type { PendingAttachment, SendPress } from "@/composer/attachments/pending";
+import { clipboardImageTask, fileTask, imageTask } from "@/composer/attachments/tasks";
+import { useAttaching, useHeldSend } from "@/composer/attachments/use-attaching";
 import { ComposerGithubPicker } from "./github-picker";
 import { AttachmentLightbox, type ImageLightboxSource } from "@/components/attachment-lightbox";
 import { openExternalUrl } from "@/utils/open-external-url";
@@ -210,8 +210,7 @@ import { getCachedCheckoutForge, useCheckoutPrStatusQuery } from "@/git/use-pr-s
 import { getForgePresentation } from "@/git/forge";
 import { ForgeBrandIcon } from "@/git/forge-icon";
 import { useComposerForgeAutoAttach } from "./forge-auto-attach";
-import { readClipboardImage } from "./clipboard-image";
-import { normalizeNativePastedImages, type NativePastedFile } from "./native-pasted-image";
+import { pickedImageFromNativePaste, type NativePastedFile } from "./native-pasted-image";
 import { usePluginAttachmentPicker } from "@/plugins";
 import { useKeyedObject, useKeyedState } from "@/hooks/use-keyed-state";
 import { useStableEvent } from "@/hooks/use-stable-event";
@@ -221,21 +220,18 @@ import type { WorkspaceFileComposerAttachment } from "@/attachments/types";
 import { appendWorkspaceFileAttachment } from "@/attachments/workspace-file";
 import { useWorkspaceFileDrop } from "@/attachments/workspace-file-dnd";
 
-const composerImageAttachmentPersister: Pick<
-  AttachmentPersister,
-  "persistFromBlob" | "persistFromDataUrl" | "persistFromFileUri"
-> = {
-  persistFromBlob: persistAttachmentFromBlob,
-  persistFromDataUrl: persistAttachmentFromDataUrl,
-  persistFromFileUri: persistAttachmentFromFileUri,
-};
-
 type AttachmentListUpdater =
   | UserComposerAttachment[]
   | ((prev: UserComposerAttachment[]) => UserComposerAttachment[]);
 
 const EMPTY_ATTACHMENT_SCOPE_KEYS: readonly string[] = [];
+const NO_PENDING_ATTACHMENTS: readonly PendingAttachment[] = [];
 const NO_PLUGIN_CLIENT_SLASH_COMMANDS: PluginClientSlashCommand[] = [];
+
+function withoutOne(items: readonly string[], item: string): string[] {
+  const index = items.indexOf(item);
+  return items.filter((_, position) => position !== index);
+}
 
 function resolveIsComposerLocked(
   submitBehavior: "clear" | "preserve-and-lock",
@@ -396,23 +392,10 @@ function renderLeftContent(args: RenderLeftContentArgs): ReactElement | null {
 const createCursorStore = () => createStore<number>(() => 0);
 const createRecall = () => new ComposerRecall();
 
-/** `items` without the first occurrence of `item`. */
-function withoutOne(items: readonly string[], item: string): string[] {
-  const index = items.indexOf(item);
-  return items.filter((_, position) => position !== index);
-}
-
-interface PendingFileAttachment {
-  id: number;
-  file: SelectedFile;
-  /** The composer target that started the upload; only its tray shows it. */
-  targetKey: string;
-}
-
 interface RenderAttachmentTrayArgs {
   serverId: string;
   selectedAttachments: ComposerAttachment[];
-  pendingFiles: PendingFileAttachment[];
+  pendingAttachments: readonly PendingAttachment[];
   isComposerLocked: boolean;
   handleOpenAttachment: (attachment: ComposerAttachment) => void;
   handleRemoveAttachment: (index: number) => void;
@@ -429,18 +412,18 @@ function renderAttachmentTray(args: RenderAttachmentTrayArgs): ReactElement | nu
   const {
     serverId,
     selectedAttachments,
-    pendingFiles,
+    pendingAttachments,
     isComposerLocked,
     handleOpenAttachment,
     handleRemoveAttachment,
     labels,
   } = args;
-  if (selectedAttachments.length === 0 && pendingFiles.length === 0) return null;
+  if (selectedAttachments.length === 0 && pendingAttachments.length === 0) return null;
   return (
     <ComposerCompactAttachments
       serverId={serverId}
       attachments={selectedAttachments}
-      pendingFiles={pendingFiles.map(({ id, file }) => ({ id, fileName: file.fileName }))}
+      pendingAttachments={pendingAttachments}
       pendingIcon={pendingFilePillIcon}
       isComposerLocked={isComposerLocked}
       onOpen={handleOpenAttachment}
@@ -1180,7 +1163,6 @@ function ComposerContentImpl({
   const { finePointer: hasFinePointer } = usePointerCapabilities();
   const isDesktopLayout = resolveIsDesktopWebBreakpoint(isCompactLayout);
   const messagePlaceholder = resolveMessagePlaceholder(inputMode, isDesktopLayout, t, placeholder);
-  const setUserInput = onChangeText;
   const workspaceAttachments = useWorkspaceAttachmentsForScopes(attachmentScopeKeys);
   const {
     selectedAttachments,
@@ -1198,6 +1180,14 @@ function ComposerContentImpl({
     onOpenWorkspaceAttachment,
   });
   const setSelectedAttachments = onChangeAttachments;
+  // Not the server id: a new workspace keeps its draft when the user picks another host.
+  const attaching = useAttaching({
+    draftKey: agentId,
+    onChangeAttachments: setSelectedAttachments,
+  });
+  const { attach, dropSend, holdSend: holdDraftSend } = attaching;
+  // A mode without attachments shares its draft id with one that has them, and must not wait.
+  const pendingAttachments = mode.showAttachments ? attaching.entries : NO_PENDING_ATTACHMENTS;
   const queryClient = useQueryClient();
   const supportsForgeSearch = useSessionStore(
     (state) => state.sessions[serverId]?.serverInfo?.features?.forgeSearch === true,
@@ -1245,7 +1235,7 @@ function ComposerContentImpl({
   useEffect(() => () => cursorPublication.cancel(), [cursorPublication]);
   const autocompleteRef = useRef<ComposerAutocompleteHandle>(null);
   const recall = useKeyedObject(targetKey, createRecall);
-  // Sends, uploads and pastes outlive a switch, so each is tracked under the target that began it.
+  // Sends outlive a switch, so each is tracked under the target that began it.
   const [processingTargets, setProcessingTargets] = useState<ReadonlySet<string>>(() => new Set());
   const isProcessing = processingTargets.has(targetKey);
   const setIsProcessing = useCallback(
@@ -1259,18 +1249,9 @@ function ComposerContentImpl({
     },
     [targetKey],
   );
-  const [uploads, setUploads] = useState<PendingFileAttachment[]>([]);
-  const pendingFiles = useMemo(
-    () => uploads.filter((upload) => upload.targetKey === targetKey),
-    [targetKey, uploads],
-  );
-  const nextPendingFileId = useRef(0);
-  const isUploadingFile = pendingFiles.length > 0;
-  const [attachingImageTargets, setAttachingImageTargets] = useState<readonly string[]>([]);
-  const isAttachingImages = attachingImageTargets.includes(targetKey);
   const editingSession = useComposerEditingSession(inputMode, providedEditingSession);
   const isFullscreen = useComposerFullscreen(editingSession);
-  const trayOccupied = selectedAttachments.length > 0 || isUploadingFile || isAttachingImages;
+  const trayOccupied = selectedAttachments.length > 0 || pendingAttachments.length > 0;
   useLayoutEffect(() => {
     editingSession.setAttachmentTrayOccupied(trayOccupied);
     return () => editingSession.setAttachmentTrayOccupied(false);
@@ -1318,6 +1299,17 @@ function ComposerContentImpl({
   // Pills are part of the same affordance as the menu: a prompt sent as written shows none.
   const prompt = mode.showAutocomplete ? promptLanguage : undefined;
 
+  const setUserInput = useCallback(
+    (text: string) => {
+      dropSend();
+      onChangeText(text);
+    },
+    [dropSend, onChangeText],
+  );
+  useEffect(() => {
+    if (textReplacement.kind === "replace") dropSend();
+  }, [dropSend, textReplacement]);
+
   // The input shows whichever target is current. Work asked for an earlier one finds no input, so
   // a failed send putting its text back reaches that target's draft alone.
   const boundInput = useCallback(
@@ -1331,26 +1323,26 @@ function ComposerContentImpl({
         input.replaceText(text, selection, options);
         return;
       }
-      onChangeText(text);
+      setUserInput(text);
     },
-    [boundInput, onChangeText],
+    [boundInput, setUserInput],
   );
 
   const insertUserInput = useCallback(
     (text: string) => {
       const input = boundInput();
       if (!input) {
-        onChangeText(textSource.getSnapshot() + text);
+        setUserInput(textSource.getSnapshot() + text);
         return;
       }
       const inserted = insertAtSelection(input.getInputSnapshot(), text);
       input.replaceText(inserted.text, inserted.selection);
     },
-    [boundInput, onChangeText, textSource],
+    [boundInput, setUserInput, textSource],
   );
   const isInputLive = useIsInputLive(messageInputRef);
   const isPanelActive = useRetainedPanelActive();
-  const { isActiveComposer, reportInputFocus } = useComposerKeyboardScope();
+  const { isActiveComposer, isPaneFocused, reportInputFocus } = useComposerKeyboardScope();
   const inputRevealed = isPanelActive && isActiveComposer;
   const isActiveComposerRef = useRef(isActiveComposer);
   isActiveComposerRef.current = isActiveComposer;
@@ -1531,35 +1523,9 @@ function ComposerContentImpl({
   >(null);
   const onSubmitMessageRef = useRef(onSubmitMessage);
 
-  const addImages = useCallback(
-    (images: ImageAttachment[]) => {
-      setSelectedAttachments((prev) => [
-        ...prev,
-        ...images.map((metadata) => ({ kind: "image" as const, metadata })),
-      ]);
-    },
-    [setSelectedAttachments],
-  );
-
-  const addFiles = useCallback(
-    (files: UserComposerAttachment[]) => {
-      setSelectedAttachments((prev) => [...prev, ...files]);
-    },
-    [setSelectedAttachments],
-  );
-
   const focusInput = useCallback(() => {
     focusComposerInput(messageInputRef);
   }, []);
-
-  const handleImagesDropped = useCallback(
-    (images: ImageAttachment[]) => {
-      if (images.length === 0) return;
-      addImages(images);
-      focusInput();
-    },
-    [addImages, focusInput],
-  );
 
   const handleWorkspaceFileDropped = useCallback(
     (attachment: WorkspaceFileComposerAttachment) => {
@@ -1816,112 +1782,51 @@ function ComposerContentImpl({
     ],
   );
 
-  /** Holds this chat's Send until the images are attached, so none miss the message or land in the next draft. */
-  const attachImages = useCallback(
-    async (
-      pickSource: Parameters<typeof pickAndPersistImages>[0]["pickImages"],
-      failureMessage: string,
-    ) => {
-      setAttachingImageTargets((targets) => [...targets, targetKey]);
+  // Nothing is pending until the picker closes, so Send would go out without the image.
+  const [pickingTargets, setPickingTargets] = useState<readonly string[]>([]);
+  const attachPicked = useCallback(
+    async (pick: () => Promise<PickedImage[] | null>, failureMessage: string) => {
+      setPickingTargets((targets) => [...targets, targetKey]);
       try {
-        const newImages = await pickAndPersistImages({
-          pickImages: pickSource,
-          persister: composerImageAttachmentPersister,
-        });
-        if (newImages.length > 0) {
-          addImages(newImages);
-        }
+        const images = await pick();
+        if (images) attach(images.map(imageTask));
       } catch (error) {
-        console.error("[Composer] Failed to attach images:", error);
+        console.error("[Composer] Failed to pick images:", error);
         toastErrorRef.current(failureMessage);
       } finally {
-        setAttachingImageTargets((targets) => withoutOne(targets, targetKey));
+        setPickingTargets((targets) => withoutOne(targets, targetKey));
       }
     },
-    [addImages, targetKey],
+    [attach, targetKey],
   );
 
   const handlePickImage = useCallback(() => {
-    void attachImages(pickImages, t("imageAttachmentPicker.failedToSelect"));
-  }, [attachImages, pickImages, t]);
+    void attachPicked(pickImages, t("imageAttachmentPicker.failedToSelect"));
+  }, [attachPicked, pickImages, t]);
 
   const handleTakePhoto = useCallback(() => {
-    void attachImages(takePhoto, t("imageAttachmentPicker.failedToCapture"));
-  }, [attachImages, t, takePhoto]);
+    void attachPicked(takePhoto, t("imageAttachmentPicker.failedToCapture"));
+  }, [attachPicked, t, takePhoto]);
 
-  const handlePasteImage = useCallback(() => {
-    void attachImages(async () => {
-      const image = await readClipboardImage(Clipboard);
-      if (!image) {
-        toastErrorRef.current(t("composer.errors.noClipboardImage"));
-        return null;
-      }
-      return [image];
-    }, t("composer.errors.pasteImageFailed"));
-  }, [attachImages, t]);
+  const handlePasteImage = useCallback(() => attach([clipboardImageTask(Clipboard)]), [attach]);
 
   const handleNativePasteImages = useCallback(
-    (files: readonly NativePastedFile[]) => {
-      void attachImages(async () => {
-        const pasted = normalizeNativePastedImages(files);
-        const result = [];
-        for (const item of pasted) {
-          if (
-            item.source.kind === "file_uri" &&
-            (item.mimeType === "image/heic" || item.mimeType === "image/heif")
-          ) {
-            const converted = await normalizePickedImageAssets([
-              { uri: item.source.uri, mimeType: item.mimeType, fileName: item.fileName },
-            ]);
-            result.push(...converted);
-          } else {
-            result.push(item);
-          }
-        }
-        return result;
-      }, t("composer.errors.pasteImageFailed"));
-    },
-    [attachImages, t],
+    (files: readonly NativePastedFile[]) =>
+      attach(files.map((file) => imageTask(pickedImageFromNativePaste(file)))),
+    [attach],
   );
 
-  const uploadSelectedFiles = useCallback(
-    async (files: SelectedFile[]) => {
-      if (files.length === 0) return;
-      if (!client) {
-        toastErrorRef.current(t("common.errors.daemonClientDisconnected"));
-        return;
-      }
-
-      const placeholders = files.map((file) => ({
-        id: nextPendingFileId.current++,
-        file,
-        targetKey,
-      }));
-      setUploads((pending) => [...pending, ...placeholders]);
-      try {
-        const uploaded = await uploadFileAttachments({ client, files });
-        addFiles(uploaded);
-      } catch (error) {
-        console.error("[Composer] Failed to upload file:", error);
-        toastErrorRef.current(
-          error instanceof Error ? error.message : t("composer.errors.uploadFailed"),
-        );
-      } finally {
-        setUploads((pending) => pending.filter((entry) => !placeholders.includes(entry)));
-      }
-    },
-    [addFiles, client, t, targetKey],
-  );
-
+  // An image is saved in the app, so only the other files need the host.
+  const uploadClient = isConnected ? client : null;
   const handlePasteFiles = useCallback(
-    (files: File[]) => {
-      if (!isConnected) {
-        toastErrorRef.current(t("common.errors.daemonClientDisconnected"));
-        return;
-      }
-      void uploadSelectedFiles(files.map(selectedFileFromWebFile));
-    },
-    [isConnected, t, uploadSelectedFiles],
+    ({ images, files }: PastedFiles) =>
+      attach([
+        ...images.map(({ file, mimeType }) => imageTask(pickedImageFromFile(file, mimeType))),
+        ...files.map((file) =>
+          fileTask({ client: uploadClient, file: selectedFileFromWebFile(file) }),
+        ),
+      ]),
+    [attach, uploadClient],
   );
 
   const handlePickFile = useCallback(async () => {
@@ -1931,35 +1836,26 @@ function ComposerContentImpl({
     }
     try {
       const files = await pickFiles();
-      if (!files) return;
-      await uploadSelectedFiles(files);
+      if (files) attach(files.map((file) => fileTask({ client, file })));
     } catch (error) {
-      console.error("[Composer] Failed to upload file:", error);
+      console.error("[Composer] Failed to pick files:", error);
       toastErrorRef.current(
         error instanceof Error ? error.message : t("composer.errors.uploadFailed"),
       );
     }
-  }, [client, pickFiles, t, uploadSelectedFiles]);
+  }, [attach, client, pickFiles, t]);
 
-  const handleGenericFilesDropped = useCallback(
-    async (items: DroppedItem[]) => {
-      try {
-        const files = droppedItemsToSelectedFiles(items);
-        if (files.length === 0) return;
-        if (!client || !isConnected) {
-          toastErrorRef.current(t("common.errors.daemonClientDisconnected"));
-          return;
-        }
-        focusInput();
-        await uploadSelectedFiles(files);
-      } catch (error) {
-        console.error("[Composer] Failed to upload dropped files:", error);
-        toastErrorRef.current(
-          error instanceof Error ? error.message : t("composer.errors.uploadFailed"),
-        );
-      }
+  const handleFilesDropped = useCallback(
+    (items: DroppedItem[]) => {
+      focusInput();
+      attach([
+        ...droppedItemsToImages(items).map(imageTask),
+        ...droppedItemsToSelectedFiles(items).map((file) =>
+          fileTask({ client: uploadClient, file }),
+        ),
+      ]);
     },
-    [client, focusInput, isConnected, t, uploadSelectedFiles],
+    [attach, focusInput, uploadClient],
   );
 
   const handleRemoveAttachment = useCallback(
@@ -2098,7 +1994,6 @@ function ComposerContentImpl({
   const stableHandleSubmit = useStableEvent(handleSubmit);
   const stableHandleQueue = useStableEvent(handleQueue);
   const stableHandleCommandKeyPress = useStableEvent(handleCommandKeyPress);
-  const stableAddImages = useStableEvent(addImages);
   const stableHandlePasteFiles = useStableEvent(handlePasteFiles);
   const stableHandleNativePasteImages = useStableEvent(handleNativePasteImages);
 
@@ -2347,7 +2242,7 @@ function ComposerContentImpl({
       renderAttachmentTray({
         serverId,
         selectedAttachments,
-        pendingFiles,
+        pendingAttachments,
         isComposerLocked,
         handleOpenAttachment,
         handleRemoveAttachment,
@@ -2367,7 +2262,7 @@ function ComposerContentImpl({
       isComposerLocked,
       serverId,
       selectedAttachments,
-      pendingFiles,
+      pendingAttachments,
       t,
     ],
   );
@@ -2380,7 +2275,8 @@ function ComposerContentImpl({
       serverId,
       agentId,
       draft: commandDraft,
-      canExecuteClientSlashCommand: buildOutgoingAttachments(attachments).length === 0,
+      canExecuteClientSlashCommand:
+        pendingAttachments.length === 0 && buildOutgoingAttachments(attachments).length === 0,
       onClientSlashCommand: runClientSlashCommand,
       pluginClientSlashCommands,
     }),
@@ -2391,30 +2287,39 @@ function ComposerContentImpl({
       commandDraft,
       buildOutgoingAttachments,
       attachments,
+      pendingAttachments,
       runClientSlashCommand,
       pluginClientSlashCommands,
     ],
   );
 
   const isSubmitting = isProcessing || isSubmitLoading;
-  const isSubmitLoadingVisible = isSubmitting || isUploadingFile || isAttachingImages;
   const isSubmitDisabled =
     isSubmitBlocked ||
-    isSubmitLoadingVisible ||
+    isSubmitting ||
+    pickingTargets.includes(targetKey) ||
     (waitForForgeAutoAttachOnSubmit && isForgeResolving);
 
-  // Disable drops while submitting/uploading: the submit path clears and restores attachments,
+  const holdSend = useCallback(
+    (press: SendPress) => mode.showAttachments && holdDraftSend(press),
+    [holdDraftSend, mode.showAttachments],
+  );
+  const sendHeld = useCallback((press: SendPress) => messageInputRef.current?.send(press), []);
+  // The new-workspace screen has no retained panel, and stays mounted below the next screen.
+  const isScreenLeft = submitBehavior === "preserve-and-lock" && !isPaneFocused;
+  useHeldSend({
+    attaching,
+    isShown: isPanelActive && !isScreenLeft,
+    canSend: !isSubmitDisabled,
+    send: sendHeld,
+  });
+
+  // Disable drops while submitting: the submit path clears and restores attachments,
   // so a drop in that window would be lost or land on a locked draft. `disabled` hides the
   // backdrop and rejects the drop atomically, instead of accepting a drop with no feedback.
   // A mode without attachments refuses files by any route, not only the button.
-  const isDropDisabled = isSubmitLoadingVisible || !mode.showAttachments;
-  useFileDrop(
-    {
-      onFiles: handleImagesDropped,
-      onGenericFiles: handleGenericFilesDropped,
-    },
-    { disabled: isDropDisabled },
-  );
+  const isDropDisabled = isSubmitting || !mode.showAttachments;
+  useFileDrop({ onGenericFiles: handleFilesDropped }, { disabled: isDropDisabled });
   useWorkspaceFileDrop({
     serverId,
     workspaceId,
@@ -2424,9 +2329,7 @@ function ComposerContentImpl({
 
   // Focusing the composer on a touch screen raises the on-screen keyboard over the conversation.
   const messageInputAutoFocus = autoFocus && isDesktopWebBreakpoint && hasFinePointer;
-  // Send also shows loading while a file or image is being added. A tap then must not stop the agent.
-  const submitLoadingPressHandler =
-    isAgentRunning && isSubmitting ? stableHandleCancelAgent : undefined;
+  const submitLoadingPressHandler = isAgentRunning ? stableHandleCancelAgent : undefined;
   // The message and its buttons come from one source. A command error is shown first; dismissing
   // it reveals any failed startup settings with their Retry and Dismiss.
   const commandError = useMemo<ComposerError | null>(() => {
@@ -2523,13 +2426,15 @@ function ComposerContentImpl({
         submitButtonTestID={submitButtonTestID}
         submitIcon={submitIcon}
         isSubmitDisabled={isSubmitDisabled}
-        isSubmitLoading={isSubmitLoadingVisible}
+        isSubmitLoading={isSubmitting}
+        hasPendingAttachments={pendingAttachments.length > 0}
+        holdSend={holdSend}
+        isSendHeld={mode.showAttachments && attaching.isSendHeld}
         preserveTextOnSubmit={submitBehavior === "preserve-and-lock"}
         attachments={selectedAttachments}
         cwd={cwd}
         getAttachmentMenuItems={getAttachmentMenuItems}
         onAttachButtonRef={handleAttachButtonRef}
-        onAddImages={mode.showAttachments ? stableAddImages : undefined}
         onPasteFiles={mode.showAttachments ? stableHandlePasteFiles : undefined}
         onPasteImages={mode.showAttachments ? stableHandleNativePasteImages : undefined}
         client={client}

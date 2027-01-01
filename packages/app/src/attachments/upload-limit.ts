@@ -1,4 +1,5 @@
 import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
+import { AttachmentRefusedError } from "@/attachments/refused-error";
 import { i18n } from "@/i18n/i18next";
 
 const RELAY_UPLOAD_MAX_MEGABYTES = 50;
@@ -18,7 +19,7 @@ export function formatFileTooLargeMessage(fileName: string): string {
   });
 }
 
-export class FileUploadTooLargeError extends Error {
+export class FileUploadTooLargeError extends AttachmentRefusedError {
   constructor(readonly fileName: string) {
     super(formatFileTooLargeMessage(fileName));
     this.name = "FileUploadTooLargeError";

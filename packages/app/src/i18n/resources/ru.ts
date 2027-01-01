@@ -334,6 +334,7 @@ export const ru: TranslationResources = {
       fileTooLarge: "Файл {{fileName}} слишком большой (максимальный размер: {{size}})",
       relayFileTooLarge:
         "Файл {{fileName}} превышает лимит загрузки через relay ({{size}}). Для загрузки файлов большего размера используйте прямое подключение или Tailscale.",
+      attachFailed: "Не удалось прикрепить {{names}}: {{reason}}",
     },
     providerSwitch: {
       switchingNextMessage: "Переключение на {{provider}} в следующем сообщении",

@@ -4,10 +4,10 @@ import * as ImagePicker from "expo-image-picker";
 import { useTranslation } from "react-i18next";
 import { getDesktopHost, isElectronRuntime } from "@/desktop/host";
 import {
-  normalizePickedImageAssets,
   pickImagesWithDesktopDialog,
   type PickedImageAttachmentInput,
 } from "@/hooks/image-attachment-picker";
+import { pickedImageFromAsset, type PickedImage } from "@/hooks/picked-image";
 import { isWeb } from "@/constants/platform";
 import { takePhotoOrOfferSettings } from "@/hooks/take-photo";
 import { capturePhoto } from "@/photo-capture";
@@ -15,8 +15,12 @@ import { confirmDialog } from "@/utils/confirm-dialog";
 
 /** Both resolve to null when the user backs out, and reject when an image could not be read. */
 interface UseImageAttachmentPickerResult {
-  pickImages: () => Promise<PickedImageAttachmentInput[] | null>;
-  takePhoto: () => Promise<PickedImageAttachmentInput[] | null>;
+  pickImages: () => Promise<PickedImage[] | null>;
+  takePhoto: () => Promise<PickedImage[] | null>;
+}
+
+function pickedImageFromInput(image: PickedImageAttachmentInput): PickedImage {
+  return { fileName: image.fileName ?? null, read: async () => image };
 }
 
 export function useImageAttachmentPicker(): UseImageAttachmentPickerResult {
@@ -49,9 +53,7 @@ export function useImageAttachmentPicker(): UseImageAttachmentPickerResult {
 
   /** The system shows one picker or camera at a time, so a second request is ignored. */
   const pickOneAtATime = useCallback(
-    async (
-      pick: () => Promise<PickedImageAttachmentInput[] | null>,
-    ): Promise<PickedImageAttachmentInput[] | null> => {
+    async (pick: () => Promise<PickedImage[] | null>): Promise<PickedImage[] | null> => {
       if (isPickingRef.current) {
         return null;
       }
@@ -74,7 +76,7 @@ export function useImageAttachmentPicker(): UseImageAttachmentPickerResult {
           if (selectedImages.length === 0) {
             return null;
           }
-          return selectedImages;
+          return selectedImages.map(pickedImageFromInput);
         }
 
         const hasPermission = await ensurePermission();
@@ -84,7 +86,7 @@ export function useImageAttachmentPicker(): UseImageAttachmentPickerResult {
 
         const pendingResult = await ImagePicker.getPendingResultAsync();
         if (pendingResult && "canceled" in pendingResult && !pendingResult.canceled) {
-          return await normalizePickedImageAssets(pendingResult.assets);
+          return pendingResult.assets.map(pickedImageFromAsset);
         }
 
         const result = await ImagePicker.launchImageLibraryAsync({
@@ -97,15 +99,15 @@ export function useImageAttachmentPicker(): UseImageAttachmentPickerResult {
           return null;
         }
 
-        return await normalizePickedImageAssets(result.assets);
+        return result.assets.map(pickedImageFromAsset);
       }),
     [ensurePermission, pickOneAtATime],
   );
 
   const takePhoto = useCallback(
     () =>
-      pickOneAtATime(() =>
-        takePhotoOrOfferSettings({
+      pickOneAtATime(async () => {
+        const photos = await takePhotoOrOfferSettings({
           capturePhoto,
           confirmOpenSettings: () =>
             confirmDialog({
@@ -115,8 +117,9 @@ export function useImageAttachmentPicker(): UseImageAttachmentPickerResult {
               cancelLabel: t("common.actions.cancel"),
             }),
           openSettings: () => Linking.openSettings(),
-        }),
-      ),
+        });
+        return photos && photos.map(pickedImageFromInput);
+      }),
     [pickOneAtATime, t],
   );
 

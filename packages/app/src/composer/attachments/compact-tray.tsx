@@ -20,6 +20,7 @@ import {
   imageEntry,
   type AttachmentEntryActions,
 } from "@/components/compact-attachments/entries";
+import type { PendingAttachment } from "@/composer/attachments/pending";
 import { composerWorkspaceAttachment } from "@/composer/attachments/workspace";
 import { getWorkspaceFileAttachmentKey } from "@/attachments/workspace-file";
 import { getAttachmentKey } from "@/composer/attachments/workspace-cleanup";
@@ -27,11 +28,6 @@ import { getPluginResourcePillContent } from "@/plugins/attachments/pill";
 import { useInstalledPlugins } from "@/plugins/registry";
 import type { InstalledPlugin } from "@/plugins/types";
 import { useHostRuntimeClient } from "@/runtime/host-runtime";
-
-export interface ComposerPendingFile {
-  id: number;
-  fileName: string;
-}
 
 export interface ComposerAttachmentLabels {
   openImage: string;
@@ -44,8 +40,8 @@ export interface ComposerAttachmentLabels {
 interface ComposerCompactAttachmentsProps {
   serverId: string;
   attachments: readonly ComposerAttachment[];
-  pendingFiles: readonly ComposerPendingFile[];
-  /** The glyph a file shows while it uploads. */
+  pendingAttachments: readonly PendingAttachment[];
+  /** The glyph an attachment shows until it is saved or uploaded. */
   pendingIcon: ReactElement;
   isComposerLocked: boolean;
   onOpen: (attachment: ComposerAttachment) => void;
@@ -79,7 +75,7 @@ function restoredUploadedImage(attachment: ComposerAttachment): UploadedImageWir
 function useComposerAttachmentEntries({
   serverId,
   attachments,
-  pendingFiles,
+  pendingAttachments,
   pendingIcon,
   onOpen,
   onRemove,
@@ -124,29 +120,29 @@ function useComposerAttachmentEntries({
         remove: () => onRemove(index),
       });
     });
-    const uploading = pendingFiles.map(
-      (file): AttachmentEntry => ({
-        key: `pending:${file.id}`,
+    const pending = pendingAttachments.map(
+      ({ id, kind, fileName, remove }): AttachmentEntry => ({
+        key: `pending:${id}`,
         lead: { type: "icon", icon: pendingIcon },
-        title: file.fileName,
+        title: fileName,
         type: "",
-        kind: fileKind(file.fileName),
+        kind: kind === "image" ? { type: "image" } : fileKind(fileName),
         open: null,
-        openLabel: file.fileName,
-        onRemove: null,
-        removeLabel: "",
+        openLabel: fileName,
+        onRemove: remove,
+        removeLabel: kind === "image" ? labels.removeImage : labels.removeFile,
         testID: "composer-pending-file-attachment",
       }),
     );
     // A sent message lists its images before its other attachments, so a draft does too.
     const isImage = (entry: AttachmentEntry) => entry.kind.type === "image";
-    return [...drafts.filter(isImage), ...drafts.filter((entry) => !isImage(entry)), ...uploading];
+    return [...drafts.filter(isImage), ...drafts.filter((entry) => !isImage(entry)), ...pending];
   }, [
     attachments,
     labels,
     onOpen,
     onRemove,
-    pendingFiles,
+    pendingAttachments,
     pendingIcon,
     plugins,
     restoredMetadata,

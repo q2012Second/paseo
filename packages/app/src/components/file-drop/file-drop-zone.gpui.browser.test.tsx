@@ -2,10 +2,6 @@ import React, { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { Text, View } from "react-native";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { createLocalFileAttachmentStore } from "@/attachments/local-file-attachment-store";
-import { __setAttachmentStoreForTests } from "@/attachments/store";
-import { createTestAttachmentFileSystem } from "@/attachments/test-attachment-file-system";
-import type { ImageAttachment } from "@/composer/types";
 import { i18n } from "@/i18n/i18next";
 import {
   createGpuiFileDropZone,
@@ -72,7 +68,6 @@ afterEach(() => {
   root = null;
   container = null;
   latestDropProps = null;
-  __setAttachmentStoreForTests(null);
   vi.unstubAllGlobals();
 });
 
@@ -114,7 +109,7 @@ describe("FileDropZone (GPUI)", () => {
     }
 
     function DropSink() {
-      useFileDrop({ onFiles: () => {}, onGenericFiles: () => {} });
+      useFileDrop({ onGenericFiles: () => {} });
       return <Text>Agent pane</Text>;
     }
 
@@ -155,7 +150,6 @@ describe("FileDropZone (GPUI)", () => {
   });
 
   it("ignores sinkless zones, suppressed sinks, and bubbling in-app view drags", () => {
-    const onFiles = vi.fn();
     const onGenericFiles = vi.fn();
 
     // True sinkless zone (e.g. archived agent with no useFileDrop consumer mounted).
@@ -189,7 +183,7 @@ describe("FileDropZone (GPUI)", () => {
     }
 
     function Sink({ suppressed }: { suppressed: boolean }) {
-      useFileDrop({ onFiles, onGenericFiles }, { disabled: suppressed });
+      useFileDrop({ onGenericFiles }, { disabled: suppressed });
       return <Text>Composer</Text>;
     }
 
@@ -207,7 +201,6 @@ describe("FileDropZone (GPUI)", () => {
       dropTarget().onDrop(makeDropEvent([{ path: "/Users/mo/Desktop/a.txt" }]));
     });
     expect(onGenericFiles).not.toHaveBeenCalled();
-    expect(onFiles).not.toHaveBeenCalled();
 
     // Active sink ignores bubbling in-app view drags (empty files + source tag) without stopping propagation.
     act(() => {
@@ -235,61 +228,24 @@ describe("FileDropZone (GPUI)", () => {
     expect(onGenericFiles).not.toHaveBeenCalled();
   });
 
-  it("persists dropped raster images to the captured sink even if the active sink switches mid-persist", async () => {
-    const fs = createTestAttachmentFileSystem();
-    const pngBytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
-    const txtBytes = new Uint8Array([104, 101, 108, 108, 111]);
-    fs.setFile("file:///Users/mo/Desktop/screenshot.png", pngBytes);
-    fs.setFile("file:///Users/mo/Desktop/spec.md", txtBytes);
-    fs.setDirectory("file:///Users/mo/Desktop/ignored-folder");
+  it("hands every dropped path, images too, to the sink that is mounted at the drop", async () => {
+    const received: Record<"a" | "b", DroppedItem[][]> = { a: [], b: [] };
 
-    let releaseCopy!: () => void;
-    const copyGate = new Promise<void>((resolve) => {
-      releaseCopy = resolve;
-    });
-    const gatedFs = {
-      ...fs,
-      async copy(input: { from: string; to: string }) {
-        await copyGate;
-        await fs.copy(input);
-      },
-    };
-
-    const store = createLocalFileAttachmentStore({
-      storageType: "native-file",
-      baseDirectoryName: "paseo-native-attachments",
-      fileSystem: gatedFs,
-      resolvePreviewUrl: async (attachment) => `file://${attachment.storageKey}`,
-    });
-    __setAttachmentStoreForTests(store);
-
-    const sinkAGeneric: DroppedItem[][] = [];
-    const sinkAImages: ImageAttachment[][] = [];
-    const sinkBImages: ImageAttachment[][] = [];
-
-    function SinkA() {
+    function Sink({ name }: { name: "a" | "b" }) {
       useFileDrop({
-        onFiles: (images) => {
-          sinkAImages.push(images);
-        },
         onGenericFiles: (items) => {
-          sinkAGeneric.push(items);
+          received[name].push(items);
         },
       });
-      return <Text>Agent A</Text>;
-    }
-
-    function SinkB() {
-      useFileDrop({
-        onFiles: (images) => {
-          sinkBImages.push(images);
-        },
-      });
-      return <Text>Agent B</Text>;
+      return <Text>{`Agent ${name}`}</Text>;
     }
 
     function SwitchableHarness({ active }: { active: "a" | "b" }) {
-      return <TestFileDropZone>{active === "a" ? <SinkA /> : <SinkB />}</TestFileDropZone>;
+      return (
+        <TestFileDropZone>
+          <Sink key={active} name={active} />
+        </TestFileDropZone>
+      );
     }
 
     act(() => {
@@ -316,20 +272,16 @@ describe("FileDropZone (GPUI)", () => {
     // Drop clears the backdrop with no separate dragLeave needed.
     await vi.waitFor(() => expect(backdropOpacity()).toBeLessThan(0.05));
 
-    // Switch active sink while image persistence is still pending.
+    const notes = [{ path: "/Users/mo/Desktop/notes.txt", type: "text/plain" }];
     act(() => {
       root?.render(<SwitchableHarness active="b" />);
     });
+    act(() => {
+      dropTarget().onDrop(makeDropEvent(notes));
+    });
 
-    releaseCopy();
-
-    await vi.waitFor(() => expect(sinkAImages).toHaveLength(1));
-    expect(sinkAImages[0]?.[0]?.mimeType).toBe("image/png");
-    expect(sinkAImages[0]?.[0]?.fileName).toBe("screenshot.png");
-    expect(sinkAImages[0]?.[0]?.byteSize).toBe(pngBytes.byteLength);
-    expect(sinkBImages).toEqual([]);
-
-    expect(sinkAGeneric).toEqual([
+    expect(received.b).toEqual([[{ kind: "desktop-path", path: "/Users/mo/Desktop/notes.txt" }]]);
+    expect(received.a).toEqual([
       [
         { kind: "desktop-path", path: "/Users/mo/Desktop/screenshot.png" },
         { kind: "desktop-path", path: "/Users/mo/Desktop/spec.md" },

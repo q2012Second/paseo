@@ -69,12 +69,13 @@ import { useSessionStore } from "@/stores/session-store";
 import { useVoiceOptional } from "@/contexts/voice-context";
 import { useToast } from "@/contexts/toast-context";
 import { resolveVoiceUnavailableMessage } from "@/utils/server-info-capabilities";
-import { collectImageFiles, filesToImageAttachments } from "@/utils/image-attachments-from-files";
+import { collectImageFiles, type ClipboardImageFile } from "@/utils/image-attachments-from-files";
 import { getClientFilePath } from "@/attachments/client-file-path";
 import { isRasterImageFile } from "@/attachments/file-types";
 import type { ComposerAttachment } from "@/attachments/types";
 import { getDesktopHost } from "@/desktop/host";
-import type { ImageAttachment, MessagePayload, TextReplacement } from "@/composer/types";
+import type { SendPress } from "@/composer/attachments/pending";
+import type { MessagePayload, TextReplacement } from "@/composer/types";
 import { MessageInputAutoFocus } from "./auto-focus";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { Shortcut } from "@/components/ui/shortcut";
@@ -162,6 +163,12 @@ export interface ComposerKeyPressEvent {
   input: ComposerInputSnapshot;
 }
 
+/** The raw files of one paste. The owner attaches them. */
+export interface PastedFiles {
+  images: ClipboardImageFile[];
+  files: File[];
+}
+
 export interface MessageInputProps {
   editingSession?: ComposerEditingSession;
   submissionError?: React.ReactNode;
@@ -179,6 +186,12 @@ export interface MessageInputProps {
   submitIcon?: "arrow" | "return";
   isSubmitDisabled?: boolean;
   isSubmitLoading?: boolean;
+  /** An attachment is still on its way. It counts as content to send. */
+  hasPendingAttachments?: boolean;
+  /** Offered every send first. True when it keeps the send for later: nothing goes out now. */
+  holdSend?: (press: SendPress) => boolean;
+  /** A send waits for its attachments. The button shows it and stays pressable. */
+  isSendHeld?: boolean;
   /** When true, the host keeps the text after submit instead of clearing it. */
   preserveTextOnSubmit?: boolean;
   attachments: ComposerAttachment[];
@@ -186,8 +199,7 @@ export interface MessageInputProps {
   /** Builds attachment menu items lazily when the menu opens. */
   getAttachmentMenuItems: () => AttachmentMenuItem[];
   onAttachButtonRef?: (node: View | null) => void;
-  onAddImages?: (images: ImageAttachment[]) => void;
-  onPasteFiles?: (files: File[]) => void;
+  onPasteFiles?: (pasted: PastedFiles) => void;
   onPasteImages?: (files: readonly NativePastedFile[]) => void;
   client: DaemonClient | null;
   /** Whether dictation is allowed by host config (false only when explicitly disabled). */
@@ -251,6 +263,8 @@ export interface MessageInputRef {
   /** Clamped to the text the input holds. */
   setSelection: (selection: PromptSelection) => void;
   runKeyboardAction: (action: MessageInputKeyboardActionKind) => boolean;
+  /** Sends what the input holds now, past `holdSend`. */
+  send: (press: SendPress) => void;
 }
 
 const DEFAULT_MAX_INPUT_HEIGHT = 160;
@@ -410,17 +424,17 @@ function SendTooltipBody({
 }
 
 function SendButtonContent({
-  isSubmitLoading,
+  showSpinner,
   submitIcon,
   submitLabel,
   glyph,
 }: {
-  isSubmitLoading: boolean;
+  showSpinner: boolean;
   submitIcon: "arrow" | "return";
   submitLabel: string | undefined;
   glyph: ToolbarGlyph;
 }) {
-  if (isSubmitLoading) {
+  if (showSpinner) {
     return <ThemedLoadingSpinner size="small" uniProps={iconAccentForegroundMapping} />;
   }
   if (submitLabel) {
@@ -493,14 +507,11 @@ function handleDesktopKeyPressImpl(event: PromptKeyEvent, ctx: DesktopKeyPressCo
 }
 
 interface ComposerPasteArgs {
-  documentKey: string;
-  isConnected: boolean;
   isSubmitLoading: boolean;
   disabled: boolean;
   isDictating: boolean;
   isRealtimeVoiceForCurrentAgent: boolean;
-  onAddImages: ((images: ImageAttachment[]) => void) | undefined;
-  onPasteFiles: ((files: File[]) => void) | undefined;
+  onPasteFiles: ((pasted: PastedFiles) => void) | undefined;
   onPasteImages: ((files: readonly NativePastedFile[]) => void) | undefined;
 }
 
@@ -523,27 +534,13 @@ function splitPastedFiles(files: PromptPaste["files"]): {
  */
 function useComposerPaste(args: ComposerPasteArgs): (paste: PromptPaste) => string | null {
   const {
-    documentKey,
-    isConnected,
     isSubmitLoading,
     disabled,
     isDictating,
     isRealtimeVoiceForCurrentAgent,
-    onAddImages,
     onPasteFiles,
     onPasteImages,
   } = args;
-  // Images are read asynchronously. A change to the composer's state or draft owner while they are
-  // read, or unmounting, starts a new generation and drops the pending result. A lost or restored
-  // host connection does not.
-  const pasteGenerationRef = useRef(0);
-  useEffect(
-    () => () => {
-      pasteGenerationRef.current += 1;
-    },
-    [disabled, documentKey, isDictating, isRealtimeVoiceForCurrentAgent, onAddImages],
-  );
-
   return useCallback(
     (paste: PromptPaste): string | null => {
       const { blobs, localFiles } = splitPastedFiles(paste.files);
@@ -552,44 +549,29 @@ function useComposerPaste(args: ComposerPasteArgs): (paste: PromptPaste) => stri
 
       if (disabled || isDictating || isRealtimeVoiceForCurrentAgent) return paste.text;
 
-      const imageFiles = collectImageFiles(blobs);
-      const otherFiles = blobs.filter((file) => !isRasterImageFile(file));
-      const didPasteFiles = onPasteFiles !== undefined && otherFiles.length > 0;
-      // A drop is refused during a submit or upload; the file names still stay out of the input.
-      if (didPasteFiles && !isSubmitLoading) onPasteFiles(otherFiles);
-
-      if (imageFiles.length === 0) {
-        if (didPasteFiles) return null;
+      const images = collectImageFiles(blobs);
+      const files = onPasteFiles ? blobs.filter((file) => !isRasterImageFile(file)) : [];
+      if (images.length === 0 && files.length === 0) {
         return convertLinkedPasteToMarkdown(paste.html, paste.text) ?? paste.text;
       }
-      if (!onAddImages) return didPasteFiles ? null : paste.text;
-      const bridge = getDesktopHost();
-      // The text of a copied file is its name. It attaches like a drop, also with the host away.
-      const isCopiedFile = imageFiles.some(({ file }) => getClientFilePath(file, bridge) !== null);
-      if (isCopiedFile && isSubmitLoading) return null;
-      if (!isCopiedFile && !isConnected) return didPasteFiles ? null : paste.text;
+      if (!onPasteFiles) return paste.text;
 
-      const generation = pasteGenerationRef.current;
-      void filesToImageAttachments(imageFiles)
-        .then((pastedAttachments) => {
-          if (generation !== pasteGenerationRef.current || pastedAttachments.length === 0) return;
-          onAddImages(pastedAttachments);
-          return;
-        })
-        .catch((error) => {
-          console.error("[MessageInput] Failed to process pasted images:", error);
-        });
-      // Content copied with both text and an image keeps both. Other files handed to the
-      // composer consume the paste, so their text stays out of the draft.
-      return didPasteFiles || isCopiedFile ? null : paste.text || null;
+      const bridge = getDesktopHost();
+      if (files.length > 0 || images.some(({ file }) => getClientFilePath(file, bridge) !== null)) {
+        // The text of a copied file is its name. It attaches like a drop, also with the host away.
+        if (!isSubmitLoading) onPasteFiles({ images, files });
+        return null;
+      }
+
+      onPasteFiles({ images, files });
+      // Content copied with both text and an image keeps both.
+      return paste.text || null;
     },
     [
       disabled,
-      isConnected,
       isDictating,
       isRealtimeVoiceForCurrentAgent,
       isSubmitLoading,
-      onAddImages,
       onPasteFiles,
       onPasteImages,
     ],
@@ -852,7 +834,7 @@ function SendButtonTooltip({
   submitAccessibilityLabel,
   submitAccessibilityHint,
   sendButtonCombinedStyle,
-  isSubmitLoading,
+  showSpinner,
   submitIcon,
   submitLabel,
   submitButtonTestID,
@@ -869,7 +851,7 @@ function SendButtonTooltip({
   submitAccessibilityLabel: string;
   submitAccessibilityHint: string | undefined;
   sendButtonCombinedStyle: React.ComponentProps<typeof TooltipTrigger>["style"];
-  isSubmitLoading: boolean;
+  showSpinner: boolean;
   submitIcon: "arrow" | "return";
   submitLabel: string | undefined;
   submitButtonTestID: string | undefined;
@@ -892,7 +874,7 @@ function SendButtonTooltip({
       >
         <View style={submitLabel ? styles.sendButtonDiscLabeled : styles.sendButtonDisc}>
           <SendButtonContent
-            isSubmitLoading={isSubmitLoading}
+            showSpinner={showSpinner}
             submitIcon={submitIcon}
             submitLabel={submitLabel}
             glyph={glyph}
@@ -911,9 +893,15 @@ type PrimaryActionKind = "send" | "active" | "voiceMode" | "none";
 function hasSendableComposerContent(input: {
   hasText: boolean;
   attachments: readonly ComposerAttachment[];
+  hasPendingAttachments: boolean;
   hasExternalContent: boolean;
 }): boolean {
-  return input.hasText || input.attachments.length > 0 || input.hasExternalContent;
+  return (
+    input.hasText ||
+    input.attachments.length > 0 ||
+    input.hasPendingAttachments ||
+    input.hasExternalContent
+  );
 }
 
 function resolvePrimaryActionKind(input: {
@@ -1142,13 +1130,15 @@ interface ResolvedMessageInputProps {
   submitIcon: "arrow" | "return";
   isSubmitDisabled: boolean;
   isSubmitLoading: boolean;
+  hasPendingAttachments: boolean;
+  holdSend: ((press: SendPress) => boolean) | undefined;
+  isSendHeld: boolean;
   preserveTextOnSubmit: boolean;
   attachments: ComposerAttachment[];
   cwd: string;
   getAttachmentMenuItems: () => AttachmentMenuItem[];
   onAttachButtonRef: ((node: View | null) => void) | undefined;
-  onAddImages: ((images: ImageAttachment[]) => void) | undefined;
-  onPasteFiles: ((files: File[]) => void) | undefined;
+  onPasteFiles: ((pasted: PastedFiles) => void) | undefined;
   onPasteImages: ((files: readonly NativePastedFile[]) => void) | undefined;
   client: DaemonClient | null;
   isReadyForDictation: boolean | undefined;
@@ -1194,12 +1184,14 @@ function resolveMessageInputProps(props: MessageInputProps): ResolvedMessageInpu
     submitIcon: props.submitIcon ?? "arrow",
     isSubmitDisabled: props.isSubmitDisabled ?? false,
     isSubmitLoading: props.isSubmitLoading ?? false,
+    hasPendingAttachments: props.hasPendingAttachments ?? false,
+    holdSend: props.holdSend,
+    isSendHeld: props.isSendHeld ?? false,
     preserveTextOnSubmit: props.preserveTextOnSubmit ?? false,
     attachments: props.attachments,
     cwd: props.cwd,
     getAttachmentMenuItems: props.getAttachmentMenuItems,
     onAttachButtonRef: props.onAttachButtonRef,
-    onAddImages: props.onAddImages,
     onPasteFiles: props.onPasteFiles,
     onPasteImages: props.onPasteImages,
     client: props.client,
@@ -1251,6 +1243,7 @@ function resolvePresentationSendDisabled(input: {
   disabled: boolean;
   hasText: boolean;
   attachments: ComposerAttachment[];
+  hasPendingAttachments: boolean;
   hasExternalContent: boolean;
   allowEmpty: boolean;
 }): boolean {
@@ -1281,12 +1274,14 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
       submitIcon,
       isSubmitDisabled,
       isSubmitLoading,
+      hasPendingAttachments,
+      holdSend,
+      isSendHeld,
       preserveTextOnSubmit,
       attachments,
       cwd,
       getAttachmentMenuItems,
       onAttachButtonRef,
-      onAddImages,
       onPasteFiles,
       onPasteImages,
       client,
@@ -1516,6 +1511,7 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
           isRealtimeVoiceActive: isRealtimeVoiceForCurrentAgent,
           toggleRealtimeVoiceMute: () => voice?.toggleMute(),
         }),
+      send,
     }));
     const serverInfo = useSessionStore(
       useCallback(
@@ -1574,6 +1570,7 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
           value: valueRef.current,
           defaultSendBehavior,
           isAgentRunning,
+          holdSend,
           onQueue,
           onSubmit,
           replaceText,
@@ -1584,6 +1581,7 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
       },
       [
         replaceText,
+        holdSend,
         onSubmit,
         onQueue,
         attachments,
@@ -1789,28 +1787,30 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
       [attachments, cwd, onQueue, replaceText, exitFullscreen],
     );
 
+    const send = useCallback(
+      (press: SendPress) => {
+        const runSendAction = press === "alternate" ? runAlternateSendAction : runDefaultSendAction;
+        runSendAction({
+          defaultSendBehavior,
+          isAgentRunning,
+          onQueue,
+          handleSendMessage,
+          handleQueueMessage,
+        });
+      },
+      [defaultSendBehavior, isAgentRunning, onQueue, handleQueueMessage, handleSendMessage],
+    );
+
     const handleDefaultSendAction = useStableEvent(() => {
-      runDefaultSendAction({
-        defaultSendBehavior,
-        isAgentRunning,
-        onQueue,
-        handleSendMessage,
-        handleQueueMessage,
-      });
+      if (!holdSend?.("default")) send("default");
       if (hasFinePointer()) {
         textInputRef.current?.focus();
       }
     });
 
     const handleAlternateSendAction = useCallback(() => {
-      runAlternateSendAction({
-        defaultSendBehavior,
-        isAgentRunning,
-        onQueue,
-        handleSendMessage,
-        handleQueueMessage,
-      });
-    }, [defaultSendBehavior, isAgentRunning, handleSendMessage, handleQueueMessage, onQueue]);
+      if (!holdSend?.("alternate")) send("alternate");
+    }, [holdSend, send]);
 
     const alternateSendAction = resolveAlternateSendAction({
       defaultSendBehavior,
@@ -1826,13 +1826,10 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
     });
 
     const handlePaste = useComposerPaste({
-      documentKey: textReplacement.documentKey,
-      isConnected,
       isSubmitLoading,
       disabled,
       isDictating,
       isRealtimeVoiceForCurrentAgent,
-      onAddImages,
       onPasteFiles,
       onPasteImages,
     });
@@ -1891,6 +1888,7 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
       hasSendableContent: hasSendableComposerContent({
         hasText: hasLiveText,
         attachments,
+        hasPendingAttachments,
         hasExternalContent,
       }),
       allowEmptySubmit,
@@ -2031,6 +2029,7 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
       disabled: isSendButtonDisabled,
       hasText: hasLiveText,
       attachments,
+      hasPendingAttachments,
       hasExternalContent,
       allowEmpty: allowEmptySubmit,
     });
@@ -2091,7 +2090,7 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
           submitAccessibilityLabel={submitAccessibilityLabel}
           submitAccessibilityHint={submitAccessibilityHint}
           sendButtonCombinedStyle={sendButtonCombinedStyle}
-          isSubmitLoading={isSubmitLoading}
+          showSpinner={isSubmitLoading || isSendHeld}
           submitIcon={submitIcon}
           submitLabel={submitLabel}
           submitButtonTestID={submitButtonTestID}
@@ -2112,6 +2111,7 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
         submitAccessibilityHint,
         sendButtonCombinedStyle,
         isSubmitLoading,
+        isSendHeld,
         submitIcon,
         submitLabel,
         submitButtonTestID,

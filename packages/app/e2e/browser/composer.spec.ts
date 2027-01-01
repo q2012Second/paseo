@@ -1413,7 +1413,9 @@ test.describe("Composer attachments", () => {
 
     await attachImageFromMenu(page, TEST_IMAGE);
 
-    await expect(page.getByText("Failed to select image", { exact: true })).toBeVisible();
+    await expect(
+      page.getByText(`Could not attach ${TEST_IMAGE.name}: No space left`, { exact: true }),
+    ).toBeVisible();
     await expect(page.getByTestId("composer-image-attachment-pill")).toHaveCount(0);
     await expectComposerText(page, "What is in this photo?");
     await expect(page.getByRole("button", { name: "Send message", exact: true })).toBeEnabled();

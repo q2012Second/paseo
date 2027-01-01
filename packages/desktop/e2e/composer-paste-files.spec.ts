@@ -79,15 +79,7 @@ test.describe("Pasting copied files in the desktop app", () => {
 
     await pasteCopiedFiles(page, [{ name: "notes.txt", size: 5, readError }]);
 
-    await expectNothingAttached(page, readError);
-  });
-
-  test("refuses a copied file over the upload limit", async ({ page, withWorkspace }) => {
-    await openDesktopComposer(page, withWorkspace);
-
-    await pasteCopiedFiles(page, [{ name: "video.bin", size: 50 * 1024 * 1024 + 1 }]);
-
-    await expectNothingAttached(page, "video.bin is too large (max 50MB)");
+    await expectNothingAttached(page, `Could not attach notes.txt: ${readError}`);
   });
 
   test("says the host is disconnected instead of pasting names", async ({

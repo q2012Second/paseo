@@ -105,74 +105,42 @@ export interface MessageSubmissionWriter {
   reject: (agentId: string, clientMessageId: string) => MessageSubmissionRejectionOutcome;
 }
 
-export async function pickAndPersistImages(input: {
-  pickImages: () => Promise<PickedImageAttachmentInput[] | null>;
+export async function persistPickedImage(input: {
+  picked: PickedImageAttachmentInput;
   persister: Pick<
     AttachmentPersister,
     "persistFromBlob" | "persistFromFileUri" | "persistFromDataUrl"
   >;
-}): Promise<AttachmentMetadata[]> {
-  const result = await input.pickImages();
-  if (!result?.length) return [];
-  return await Promise.all(
-    result.map(async (picked) => {
-      const fileName = picked.fileName ?? null;
-      const mimeType = picked.mimeType;
-      if (picked.source.kind === "blob") {
-        return await input.persister.persistFromBlob({
-          blob: picked.source.blob,
-          mimeType,
-          fileName,
-        });
-      }
-      if (picked.source.kind === "data_url") {
-        return await input.persister.persistFromDataUrl({
-          dataUrl: picked.source.dataUrl,
-          mimeType,
-          fileName,
-        });
-      }
-      return await input.persister.persistFromFileUri({
-        uri: picked.source.uri,
-        mimeType,
-        fileName,
-      });
-    }),
-  );
+}): Promise<AttachmentMetadata> {
+  const { picked, persister } = input;
+  const fileName = picked.fileName ?? null;
+  const mimeType = picked.mimeType;
+  if (picked.source.kind === "blob") {
+    return await persister.persistFromBlob({ blob: picked.source.blob, mimeType, fileName });
+  }
+  if (picked.source.kind === "data_url") {
+    return await persister.persistFromDataUrl({
+      dataUrl: picked.source.dataUrl,
+      mimeType,
+      fileName,
+    });
+  }
+  return await persister.persistFromFileUri({ uri: picked.source.uri, mimeType, fileName });
 }
 
-export async function uploadFileAttachments(input: {
+export async function uploadFileAttachment(input: {
   client: ImageUploadClient;
-  files: SelectedFile[];
-}): Promise<Extract<ComposerAttachment, { kind: "file" }>[]> {
-  const result: Extract<ComposerAttachment, { kind: "file" }>[] = [];
-  const prepared: Array<{ fileName: string; mimeType: string; bytes: Uint8Array }> = [];
-
+  file: SelectedFile;
+}): Promise<Extract<ComposerAttachment, { kind: "file" }>> {
+  const { fileName, mimeType, readBytes } = input.file;
   const maxBytes = getUploadMaxBytes(input.client);
-
-  for (const file of input.files) {
-    const bytes = await file.readBytes(maxBytes);
-    assertUploadSize({
-      fileName: file.fileName,
-      size: bytes.byteLength,
-      maxBytes,
-    });
-    prepared.push({
-      fileName: file.fileName,
-      mimeType: file.mimeType,
-      bytes,
-    });
+  const bytes = await readBytes(maxBytes);
+  assertUploadSize({ fileName, size: bytes.byteLength, maxBytes });
+  const response = await input.client.uploadFile({ fileName, mimeType, bytes });
+  if (response.error || !response.file) {
+    throw new Error(response.error ?? "Upload failed.");
   }
-
-  for (const file of prepared) {
-    const response = await input.client.uploadFile(file);
-    if (response.error || !response.file) {
-      throw new Error(response.error ?? "Upload failed.");
-    }
-    result.push({ kind: "file", attachment: response.file });
-  }
-
-  return result;
+  return { kind: "file", attachment: response.file };
 }
 
 export function removeComposerAttachmentAtIndex<T extends ComposerAttachment>(input: {

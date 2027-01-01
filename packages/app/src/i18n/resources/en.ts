@@ -325,6 +325,7 @@ export const en = {
       fileTooLarge: "{{fileName}} is too large (max {{size}})",
       relayFileTooLarge:
         "{{fileName}} is over the {{size}} relay upload limit. Use a direct or Tailscale connection for larger uploads.",
+      attachFailed: "Could not attach {{names}}: {{reason}}",
     },
     providerSwitch: {
       switchingNextMessage: "Switching to {{provider}} on next message",

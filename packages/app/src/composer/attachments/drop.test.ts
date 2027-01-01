@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { droppedItemsToSelectedFiles } from "./drop";
+import { droppedItemsToImages, droppedItemsToSelectedFiles } from "./drop";
 
 describe("composer dropped attachments", () => {
   it("turns non-image browser files into selected files and leaves raster images for image handling", async () => {
@@ -65,5 +65,28 @@ describe("composer dropped attachments", () => {
     ]);
 
     expect(files.map(({ fileName }) => fileName)).toEqual(["notes.txt"]);
+  });
+
+  it("takes the raster images of a drop and leaves every other file", async () => {
+    const imageFile = new File([new Uint8Array([0])], "screen.png", { type: "image/png" });
+    const windowsPath = "C:\\Users\\alice\\photo.jpg";
+
+    const images = droppedItemsToImages([
+      { kind: "web-file", file: new File(["<svg />"], "logo.svg", { type: "image/svg+xml" }) },
+      { kind: "web-file", file: imageFile },
+      { kind: "desktop-path", path: "/Users/alice/notes/readme.txt" },
+      { kind: "desktop-path", path: "/Users/alice/album.png", isDirectory: true },
+      { kind: "desktop-path", path: windowsPath },
+    ]);
+
+    expect(images.map(({ fileName }) => fileName)).toEqual(["screen.png", "photo.jpg"]);
+    expect(await Promise.all(images.map((image) => image.read()))).toEqual([
+      { source: { kind: "blob", blob: imageFile }, mimeType: "image/png", fileName: "screen.png" },
+      {
+        source: { kind: "file_uri", uri: windowsPath },
+        mimeType: "image/jpeg",
+        fileName: "photo.jpg",
+      },
+    ]);
   });
 });

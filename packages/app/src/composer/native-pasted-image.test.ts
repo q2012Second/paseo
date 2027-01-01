@@ -1,47 +1,30 @@
 import { describe, expect, it } from "vitest";
-import { normalizeNativePastedImages, UnsupportedPastedImageError } from "./native-pasted-image";
+import { pickedImageFromNativePaste, UnsupportedPastedImageError } from "./native-pasted-image";
 
-describe("normalizeNativePastedImages", () => {
-  it("turns pasted native image files into the existing picked-image input", () => {
-    expect(
-      normalizeNativePastedImages([
-        {
-          fileName: "clipboard.jpg",
-          fileSize: 128,
-          type: "image/jpg",
-          uri: "file:///cache/clipboard.jpg",
-        },
-        {
-          fileName: "animation.gif",
-          fileSize: 256,
-          type: "image/gif",
-          uri: "file:///cache/animation.gif",
-        },
-      ]),
-    ).toEqual([
-      {
-        source: { kind: "file_uri", uri: "file:///cache/clipboard.jpg" },
-        mimeType: "image/jpeg",
-        fileName: "clipboard.jpg",
-      },
-      {
-        source: { kind: "file_uri", uri: "file:///cache/animation.gif" },
-        mimeType: "image/gif",
-        fileName: "animation.gif",
-      },
-    ]);
+describe("pickedImageFromNativePaste", () => {
+  it.each([
+    { fileName: "clipboard.jpg", type: "image/jpg", mimeType: "image/jpeg" },
+    { fileName: "animation.gif", type: "image/gif", mimeType: "image/gif" },
+  ])("keeps the pasted file of $fileName", async ({ fileName, type, mimeType }) => {
+    const uri = `file:///cache/${fileName}`;
+    const image = pickedImageFromNativePaste({ fileName, fileSize: 128, type, uri });
+
+    expect(image.fileName).toBe(fileName);
+    await expect(image.read()).resolves.toEqual({
+      source: { kind: "file_uri", uri },
+      mimeType,
+      fileName,
+    });
   });
 
-  it("rejects non-image content instead of swallowing it as an attachment", () => {
-    expect(() =>
-      normalizeNativePastedImages([
-        {
-          fileName: "notes.txt",
-          fileSize: 12,
-          type: "text/plain",
-          uri: "file:///cache/notes.txt",
-        },
-      ]),
-    ).toThrow(UnsupportedPastedImageError);
+  it("rejects non-image content instead of swallowing it as an attachment", async () => {
+    const image = pickedImageFromNativePaste({
+      fileName: "notes.txt",
+      fileSize: 12,
+      type: "text/plain",
+      uri: "file:///cache/notes.txt",
+    });
+
+    await expect(image.read()).rejects.toThrow(UnsupportedPastedImageError);
   });
 });

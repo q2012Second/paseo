@@ -1,10 +1,7 @@
 import { useEffect, useRef } from "react";
 import type { RefObject } from "react";
 import type { SharedValue } from "react-native-reanimated";
-import type { ImageAttachment } from "@/composer/types";
 import { getDesktopHost } from "@/desktop/host";
-import { persistAttachmentFromBlob } from "@/attachments/service";
-import { isRasterImageFile, resolveRasterImageMimeType } from "@/attachments/file-types";
 import { isWeb } from "@/constants/platform";
 import { deliverDroppedPaths, normalizeDroppedPaths } from "./deliver-dropped-paths";
 import type { DroppedItem, FileDropSink } from "./types";
@@ -17,18 +14,6 @@ type DesktopDragDropPayload =
 
 interface DesktopDragDropEvent {
   payload: DesktopDragDropPayload;
-}
-
-async function fileToImageAttachment(file: File): Promise<ImageAttachment> {
-  const mimeType = resolveRasterImageMimeType({ mimeType: file.type, path: file.name });
-  if (!mimeType) {
-    throw new Error(`Unsupported image type for '${file.name}'.`);
-  }
-  return await persistAttachmentFromBlob({
-    blob: file,
-    mimeType,
-    fileName: file.name,
-  });
 }
 
 function acceptsDomTransfer(types: ReadonlySet<string>): boolean {
@@ -119,7 +104,7 @@ export function useDropListeners({
           if (!sink) return;
 
           const items = normalizeDroppedPaths(payload.paths.map((path) => ({ path })));
-          void deliverDroppedPaths({ items, sink });
+          deliverDroppedPaths({ items, sink });
         });
 
         if (disposed) {
@@ -180,7 +165,7 @@ export function useDropListeners({
         }
       }
 
-      async function handleDrop(e: DragEvent) {
+      function handleDrop(e: DragEvent) {
         e.preventDefault();
         e.stopPropagation();
 
@@ -198,21 +183,6 @@ export function useDropListeners({
 
         if (sink.onGenericFiles && genericItems.length > 0) {
           sink.onGenericFiles(genericItems);
-        }
-
-        const onFiles = sink.onFiles;
-        const imageFiles = onFiles ? files.filter(isRasterImageFile) : [];
-
-        if (!onFiles || imageFiles.length === 0) return;
-
-        try {
-          const attachments = await Promise.all(imageFiles.map(fileToImageAttachment));
-          // No post-persist busy re-check: a mixed drop's own generic upload flips the busy flag,
-          // and re-checking would discard the image from the same drop. The guard at drop start
-          // already rejects drops that begin while busy.
-          onFiles(attachments);
-        } catch (error) {
-          console.error("[useDropListeners] Failed to process dropped files:", error);
         }
       }
 

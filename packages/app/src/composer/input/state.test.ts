@@ -225,6 +225,33 @@ describe("dictation transcript behavior", () => {
       "submit:typed context spoken prompt",
     ]);
   });
+
+  it.each(["queue", "steer"] as const)(
+    "holds an auto-sent transcript while an attachment is on its way (%s)",
+    (defaultSendBehavior) => {
+      const actions: string[] = [];
+
+      applyDictationTranscript("spoken prompt", {
+        value: "typed context",
+        defaultSendBehavior,
+        isAgentRunning: true,
+        holdSend: (press) => {
+          actions.push(`hold:${press}`);
+          return true;
+        },
+        onQueue: (payload) => actions.push(`queue:${payload.text}`),
+        replaceText: (text) => actions.push(`replace:${text}`),
+        onSubmit: (payload) => actions.push(`submit:${payload.text}`),
+        attachments: [],
+        cwd: "/repo",
+        autoSend: true,
+        isSubmitDisabled: false,
+      });
+
+      // The text goes in first: an edit drops a held send.
+      expect(actions).toEqual(["replace:typed context spoken prompt", "hold:default"]);
+    },
+  );
 });
 
 describe("composer send behavior", () => {
