@@ -112,6 +112,7 @@ Kind: **generic** = useful to all Paseo users, a pull request candidate. **custo
 | `feat(app): link file names in chat only when they name one file`            | generic | not opened yet; no branch yet, see below   | A file name in an answer is a link when exactly one file in the chat's folder has it, whatever its type.            | Upstream asks the host which names are files.            |
 | `feat(app): open files attached to sent messages`                            | generic | not opened yet; no branch yet, see below   | A press on a file attached to a sent message opens it in a file tab.                                                | Upstream opens sent files.                               |
 | `feat(files): save files up to 8 MiB`                                        | generic | not opened yet; no branch yet, see below   | The host saves files up to 8 MiB. Before, a file over 1 MiB was view only.                                          | Upstream raises the limit, or saves in pieces.           |
+| `feat(plugins): let a sidebar view draw Paseo's own rows`                    | generic | not opened yet; no branch yet, see below   | A plugin's sidebar view can show the chat rows and project headers of the normal list, with their menus.            | Upstream lets a plugin view draw its rows.               |
 
 - Stock Paseo since [#3585](https://github.com/getpaseo/paseo/pull/3585): a message sent at an open permission request denies that request.
   The custom fix keeps the request open instead. Upstream chose the stock behavior, so this fix waits for an opt-in setting.
@@ -193,6 +194,11 @@ Kind: **generic** = useful to all Paseo users, a pull request candidate. **custo
   The daemon still decides which files the app may read. A file on a network share does not open. The store phone app does not have this patch.
 - The larger saves: only on `local` so far. A plugin reads the limit as `file.maxWriteBytes`; our `office-viewer` plugin uses it.
   The Source panel still opens files over 1 MiB view only, because it sends the whole file on each autosave. A larger limit needs a save in pieces.
+- The rows for plugin views: only on `local` so far. `SidebarWorkspaceRow`, `SidebarAgentRow`, `SidebarProjectHeader`, `SidebarProjectList` and
+  `SidebarRowOrder` in the UI kit. They are the rows of the normal list, so menu, rename, archive with undo, select mode and shortcut numbers come along.
+  They draw what the list's project, label and background filters hide. A host that the host filter leaves out has no rows.
+  Second commit, in the SDK: `feat(client): undo the archive of a workspace`. It adds `undoArchive` to a workspace
+  handle. The base tag has that request and the calls to mark a workspace as read or unread.
 
 ## Check
 
