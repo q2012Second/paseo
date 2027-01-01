@@ -1,4 +1,4 @@
-import type { JsonValue } from "@getpaseo/protocol/agent-types";
+import type { JsonValue, SentFiles } from "@getpaseo/protocol/agent-types";
 import { z } from "zod";
 import {
   AgentBackgroundWorkSummarySchema,
@@ -11,9 +11,15 @@ import {
   ProviderOptionsSchema,
   ToolCallTimelineItemPayloadSchema,
   UserMessageAuthorSchema,
+  UploadedFileAttachmentSchema,
+  WorkspaceFileReferenceSchema,
   WorkspaceGitHubRuntimePayloadSchema,
+  type AgentAttachment,
+  type UploadedFileAttachment,
+  type WorkspaceFileReference,
 } from "@getpaseo/protocol/messages";
 import { AccessAccountSummarySchema, type AccessAccountSummary } from "@getpaseo/protocol/access";
+import { readWorkspaceFileAttachment } from "@getpaseo/protocol/workspace-file-attachment";
 import { AgentProviderSchema } from "@getpaseo/protocol/provider-manifest";
 import type { PluginTimelineData } from "@getpaseo/plugin";
 import {
@@ -26,6 +32,7 @@ import {
 } from "@/stores/session-store";
 import {
   isUnreconciledLocalUserMessage,
+  sentFilesToAttachments,
   type AgentToolCallData,
   type StreamItem,
   type TimelinePosition,
@@ -168,6 +175,8 @@ const StoredTimelineItemSchema = z.discriminatedUnion("kind", [
     messageId: z.string().optional(),
     text: z.string(),
     author: UserMessageAuthorSchema.optional(),
+    files: z.array(UploadedFileAttachmentSchema).optional(),
+    workspaceFiles: z.array(WorkspaceFileReferenceSchema).optional(),
   }),
   z.strictObject({
     ...TimelineItemBaseShape,
@@ -434,9 +443,10 @@ const StoredProjectSchema = z.strictObject({
 
 // A saved chat is trusted only when this version wrote it. Builds before #15002 could save a chat
 // with rows missing, repeated or stuck in an old state, under a range the daemon answers as
-// current, so it would never be corrected. Their copies have no version. A rejected chat is read
-// from the daemon when it is next opened; no other row kind is touched.
-const TIMELINE_VERSION = 1 as const;
+// current, so it would never be corrected. Their copies have no version. Version 1 dropped the
+// files of a message. A rejected chat is read from the daemon when it is next opened; no other row
+// kind is touched.
+const TIMELINE_VERSION = 2 as const;
 
 const StoredTimelineSchema = z.strictObject({
   version: z.literal(TIMELINE_VERSION),
@@ -598,6 +608,25 @@ function serializeProviderSwitchItem(
   };
 }
 
+/** The files among a message's attachments. Null when it has any attachment that is no file. */
+function attachmentsToSentFiles(attachments: readonly AgentAttachment[] = []): SentFiles | null {
+  const files: UploadedFileAttachment[] = [];
+  const workspaceFiles: WorkspaceFileReference[] = [];
+  for (const attachment of attachments) {
+    if (attachment.type === "uploaded_file") {
+      files.push(attachment);
+      continue;
+    }
+    const file = attachment.type === "text" ? readWorkspaceFileAttachment(attachment) : null;
+    if (!file) return null;
+    workspaceFiles.push(file);
+  }
+  return {
+    ...(files.length > 0 ? { files } : {}),
+    ...(workspaceFiles.length > 0 ? { workspaceFiles } : {}),
+  };
+}
+
 function serializeTimelineItem(item: StreamItem): StoredTimelineItem | null {
   const base = timelineBase(item);
   switch (item.kind) {
@@ -609,6 +638,7 @@ function serializeTimelineItem(item: StreamItem): StoredTimelineItem | null {
         ...(item.messageId ? { messageId: item.messageId } : {}),
         text: item.text,
         ...(item.author ? { author: item.author } : {}),
+        ...attachmentsToSentFiles(item.attachments),
       };
     case "assistant_message":
       return {
@@ -733,7 +763,8 @@ function deserializeBuiltinTimelineItem(
     timestamp: new Date(item.timestamp),
   };
   switch (item.kind) {
-    case "user_message":
+    case "user_message": {
+      const attachments = sentFilesToAttachments(item);
       return {
         ...base,
         id: storedUserMessageRowId(item),
@@ -742,7 +773,9 @@ function deserializeBuiltinTimelineItem(
         ...(item.messageId ? { messageId: item.messageId } : {}),
         text: item.text,
         ...(item.author ? { author: item.author } : {}),
+        ...(attachments ? { attachments } : {}),
       };
+    }
     case "assistant_message":
       return {
         ...base,
@@ -985,7 +1018,7 @@ function serializeProject(project: ProjectDescriptor): StoredProject {
 function isTimelineItemStoredLosslessly(item: StreamItem): boolean {
   switch (item.kind) {
     case "user_message":
-      return (item.images?.length ?? 0) === 0 && (item.attachments?.length ?? 0) === 0;
+      return (item.images?.length ?? 0) === 0 && attachmentsToSentFiles(item.attachments) !== null;
     case "tool_call":
       return item.payload.source === "agent";
     default:

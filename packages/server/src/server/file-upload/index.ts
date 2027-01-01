@@ -75,6 +75,24 @@ export async function readUploadedImageFile(input: {
   }
 }
 
+const UPLOAD_ID_PATTERN = /^upload_[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
+
+/**
+ * Whether `file` is exactly where this daemon stores an upload of that id and name. A client can
+ * write any path, so this compares names only and never touches the disk.
+ */
+export function isStoredUpload(input: {
+  paseoHome: string;
+  file: Pick<UploadedFileAttachment, "id" | "fileName" | "path">;
+}): boolean {
+  const { id, fileName, path } = input.file;
+  if (!UPLOAD_ID_PATTERN.test(id) || !fileName || fileName === "." || fileName === "..")
+    return false;
+  // Both separators on every host: a client on Windows may read the row.
+  if (/[\\/]/.test(fileName)) return false;
+  return path === join(input.paseoHome, "uploads", id, fileName);
+}
+
 /** Saves an image a client sent inline, so records can name the file instead of its bytes. */
 export async function writeUploadedImage(input: {
   paseoHome: string;

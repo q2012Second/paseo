@@ -31,7 +31,8 @@ History is stored in `paseo.db` ([data-model.md](data-model.md#daemon-database))
 
 ## Prompt identity and agent-message markup
 
-- **Single send path:** Every human send must go through `dispatchComposerAgentMessage`. Calling `client.sendAgentMessage` directly skips the submitted row and pending footer and permanently drops attachments.
+- **Single send path:** Every human send must go through `dispatchComposerAgentMessage`. Calling `client.sendAgentMessage` directly skips the submitted row and pending footer and drops the attachments that the daemon does not echo.
+- **Echoed files:** The daemon echoes images, workspace files, and uploads that this daemon stored itself. Everything else (issues, reviews, browser elements, chat history) stays on the local row only. A queued batch renders every attachment into the row's text, and the text keeps it: a provider switch and apps that do not know the row's files read it from there. The app removes only the files that the row names.
 - **Canonical identity:** Accepted human prompts carrying `clientMessageId` record that exact ID as the immutable wire `messageId`. The daemon stamps `author` from the session account, never the request.
 - **Liveness carry-over:** `nextTurnPending: true` keeps turn liveness active across queued follow-up drain until the claim releases.
 - **Trailing message markers:** Delivered text starts at character 0 (preserving slash commands), unescaped, with a trailing `<paseo-message ... length="N"/>` marker bounded from the end. Legacy leading `<paseo-system>` envelopes remain behind `COMPAT(leadingPaseoSystemEnvelope)`.

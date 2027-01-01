@@ -11236,13 +11236,14 @@ export class Session {
     msg: AgentProviderSwitchRequest & { text: string },
   ): Promise<{ deliveryStatus: "queued"; messageId: string } | undefined> {
     const messageId = msg.messageId ?? uuidv4();
-    const { prompt, uploadedImages, clientUploadedImages, attachments } = await resolveAgentPrompt({
-      paseoHome: this.paseoHome,
-      text: msg.text,
-      images: msg.images,
-      attachments: msg.attachments,
-      logger: this.sessionLogger,
-    });
+    const { prompt, uploadedImages, clientUploadedImages, sentFiles, attachments } =
+      await resolveAgentPrompt({
+        paseoHome: this.paseoHome,
+        text: msg.text,
+        images: msg.images,
+        attachments: msg.attachments,
+        logger: this.sessionLogger,
+      });
     const providerSwitch: QueuedProviderSwitch = {
       provider: msg.provider,
       model: msg.model,
@@ -11311,6 +11312,7 @@ export class Session {
               prompt: joined.prompt,
               uploadedImages: joined.uploadedImages,
               authorsByMessageId: joined.authorsByMessageId,
+              sentFiles,
               caller: identity?.caller,
               messageId,
               idleOnly: true,
@@ -11442,7 +11444,7 @@ export class Session {
       // An empty id names nothing, the same as no id.
       const messageId = msg.messageId || undefined;
 
-      const { prompt, uploadedImages, clientUploadedImages, attachments } =
+      const { prompt, uploadedImages, clientUploadedImages, sentFiles, attachments } =
         await resolveAgentPrompt({
           paseoHome: this.paseoHome,
           text: msg.text,
@@ -11501,6 +11503,7 @@ export class Session {
           agentId,
           prompt,
           ...(uploadedImages.length > 0 ? { uploadedImages } : {}),
+          sentFiles,
           ...(source ? { source } : {}),
           identity,
           messageId,

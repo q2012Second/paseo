@@ -10,6 +10,7 @@ import {
   finalizeActiveThoughts,
   mergeToolCallDetail,
   reduceStreamUpdate,
+  replaceWithCanonicalStream,
   streamTimelineItemIdentity,
   type AgentToolCallItem,
   type StreamItem,
@@ -17,8 +18,18 @@ import {
   upsertUserMessage,
   upsertUserMessageAcrossStream,
 } from "./stream";
-import type { AgentMetric, AgentProvider, ToolCallDetail } from "@getpaseo/protocol/agent-types";
+import {
+  createWorkspaceFileAttachment,
+  workspaceFileAttachmentToAgentAttachment,
+} from "@/attachments/workspace-file";
+import type {
+  AgentMetric,
+  AgentProvider,
+  SentFiles,
+  ToolCallDetail,
+} from "@getpaseo/protocol/agent-types";
 import type { AgentStreamEventPayload } from "@getpaseo/protocol/messages";
+import { renderPromptAttachmentAsText } from "@getpaseo/protocol/prompt-attachment-text";
 import { buildToolCallDisplayModel } from "@getpaseo/protocol/tool-call-display";
 import { timelineItemIdentity } from "@getpaseo/protocol/timeline-identity";
 
@@ -2782,6 +2793,213 @@ it("preserves daemon-uploaded images on canonical user_message events including 
     kind: "user_message",
     messageId: "provider-1",
     images: [localMeta],
+  });
+});
+
+describe("the files a message was sent with", () => {
+  const report = {
+    type: "uploaded_file" as const,
+    id: "upload_2",
+    fileName: "report.pdf",
+    mimeType: "application/pdf",
+    size: 12,
+    path: "/home/user/.paseo/uploads/upload_2/report.pdf",
+  };
+  const workspaceFiles = [
+    createWorkspaceFileAttachment({ path: "src/app.ts" }),
+    createWorkspaceFileAttachment({
+      path: "src/app.ts",
+      selection: { kind: "line_range", startLine: 3, endLine: 9 },
+    }),
+  ];
+  // What the composer sent, which is what the chips of the local row are drawn from.
+  const sent = [report, ...workspaceFiles.map(workspaceFileAttachmentToAgentAttachment)];
+  const userMessage = (text: string, withFiles = true): AgentStreamEventPayload => ({
+    type: "timeline",
+    provider: "claude",
+    item: {
+      type: "user_message",
+      text,
+      messageId: "message-1",
+      clientMessageId: "client-1",
+      ...(withFiles
+        ? {
+            files: [report],
+            workspaceFiles: [
+              { path: "src/app.ts" },
+              { path: "src/app.ts", startLine: 3, endLine: 9 },
+            ],
+          }
+        : {}),
+    },
+  });
+  const attachmentsOf = (items: StreamItem[]) =>
+    items.map((item) => (item.kind === "user_message" ? item.attachments : item.kind));
+
+  it.each(["Read these", ""])("are read back from the row of a message with text %j", (text) => {
+    const event = userMessage(text);
+    const timestamp = new Date("2026-12-31T00:00:00.000Z");
+    const live = applyStreamEvent({ tail: [], head: [], event, timestamp });
+    const midTurn = applyStreamEvent({
+      tail: [],
+      head: [{ kind: "thought", id: "thought", text: "Hm", timestamp, status: "loading" }],
+      event,
+      timestamp,
+    });
+    const fetched = hydrateStreamState([{ event, timestamp }], { source: "canonical" });
+    const reloaded = replaceWithCanonicalStream({
+      canonical: fetched,
+      previousTail: [],
+      previousHead: [],
+      sendingClientMessageIds: [],
+      preserveContinuity: false,
+      canonicalCoverage: { epoch: "epoch-1", endSeq: 1 },
+    });
+
+    expect(attachmentsOf(live.tail)).toEqual([sent]);
+    expect(attachmentsOf(midTurn.tail)).toEqual(["thought", sent]);
+    expect(attachmentsOf(fetched)).toEqual([sent]);
+    expect(attachmentsOf(reloaded.tail)).toEqual([sent]);
+  });
+
+  it("fill a local row that has none, and never replace or drop the ones it has", () => {
+    const timestamp = new Date("2026-12-31T00:00:00.000Z");
+    const row = (attachments?: typeof sent) =>
+      createUserMessage({
+        clientMessageId: "client-1",
+        text: "Read these",
+        timestamp,
+        attachments,
+      });
+    const issue = [{ type: "text" as const, mimeType: "text/plain" as const, text: "Issue 1" }];
+    const receive = (tail: StreamItem[], event: AgentStreamEventPayload) =>
+      attachmentsOf(applyStreamEvent({ tail, head: [], event, timestamp }).tail);
+
+    expect(receive([row()], userMessage("Read these"))).toEqual([sent]);
+    expect(receive([row(issue)], userMessage("Read these"))).toEqual([issue]);
+    expect(receive([row(sent)], userMessage("Read these", false))).toEqual([sent]);
+  });
+
+  describe("when the row's text also holds its attachments", () => {
+    const timestamp = new Date("2026-12-31T00:00:00.000Z");
+    const workspaceFile = workspaceFileAttachmentToAgentAttachment(
+      createWorkspaceFileAttachment({ path: "src/app.ts" }),
+    );
+    const reportText = renderPromptAttachmentAsText(report);
+    const issueText = renderPromptAttachmentAsText({
+      type: "forge_issue",
+      forge: "github",
+      mimeType: "application/paseo-forge-issue",
+      number: 7,
+      title: "Broken",
+      url: "https://example.com/issues/7",
+      body: "First paragraph\n\nSecond paragraph",
+    });
+    const otherReportText = renderPromptAttachmentAsText({
+      ...report,
+      path: "/home/user/.paseo/uploads/upload_3/report.pdf",
+    });
+    const rowEvent = (text: string, files: SentFiles): AgentStreamEventPayload => ({
+      type: "timeline",
+      provider: "claude",
+      item: {
+        type: "user_message",
+        text,
+        messageId: "message-1",
+        clientMessageId: "client-1",
+        ...files,
+      },
+    });
+    const messageOf = (items: StreamItem[]) =>
+      items.map((item) =>
+        item.kind === "user_message"
+          ? { text: item.text, attachments: item.attachments }
+          : item.kind,
+      );
+
+    it.each<{ name: string; row: string[]; files: SentFiles; text: string; chips: unknown }>([
+      {
+        name: "typed text and a file",
+        row: ["Read this", reportText],
+        files: { files: [report] },
+        text: "Read this",
+        chips: [report],
+      },
+      {
+        name: "only a file",
+        row: [reportText],
+        files: { files: [report] },
+        text: "",
+        chips: [report],
+      },
+      {
+        name: "typed text that equals the file's",
+        row: [workspaceFile.text, workspaceFile.text],
+        files: { workspaceFiles: [{ path: "src/app.ts" }] },
+        text: workspaceFile.text,
+        chips: [workspaceFile],
+      },
+      {
+        name: "an issue between two files",
+        row: ["Read these", reportText, issueText, workspaceFile.text],
+        files: { files: [report], workspaceFiles: [{ path: "src/app.ts" }] },
+        text: `Read these\n\n${issueText}`,
+        chips: [report, workspaceFile],
+      },
+      {
+        name: "a file the row does not name",
+        row: ["Read both", reportText, otherReportText],
+        files: { files: [report] },
+        text: `Read both\n\n${otherReportText}`,
+        chips: [report],
+      },
+      {
+        name: "the file's text inside a typed line",
+        row: [`See ${workspaceFile.text} first`],
+        files: { workspaceFiles: [{ path: "src/app.ts" }] },
+        text: `See ${workspaceFile.text} first`,
+        chips: [workspaceFile],
+      },
+      {
+        name: "a file on a row that names none",
+        row: ["Read this", reportText],
+        files: {},
+        text: `Read this\n\n${reportText}`,
+        chips: undefined,
+      },
+    ])("shows $name the same live and fetched", ({ row, files, text, chips }) => {
+      const event = rowEvent(row.join("\n\n"), files);
+      const live = applyStreamEvent({ tail: [], head: [], event, timestamp });
+      const fetched = hydrateStreamState([{ event, timestamp }], { source: "canonical" });
+
+      expect(messageOf(live.tail)).toEqual([{ text, attachments: chips }]);
+      expect(messageOf(fetched)).toEqual([{ text, attachments: chips }]);
+    });
+
+    it("drops the file's text from a cached row that did not know its files", () => {
+      const text = `Read this\n\n${reportText}`;
+      const cached = createUserMessage({
+        clientMessageId: "client-1",
+        messageId: "message-1",
+        text,
+        timestamp,
+      });
+      const canonical = hydrateStreamState(
+        [{ event: rowEvent(text, { files: [report] }), timestamp }],
+        { source: "canonical" },
+      );
+
+      const replaced = replaceWithCanonicalStream({
+        canonical,
+        previousTail: [cached],
+        previousHead: [],
+        sendingClientMessageIds: [],
+        preserveContinuity: true,
+        canonicalCoverage: { epoch: "epoch-1", endSeq: 1 },
+      });
+
+      expect(messageOf(replaced.tail)).toEqual([{ text: "Read this", attachments: [report] }]);
+    });
   });
 });
 

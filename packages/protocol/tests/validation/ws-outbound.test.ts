@@ -314,6 +314,48 @@ const SourceSchema = z.object({
     });
   });
 
+  it("keeps the files of a user message", () => {
+    const envelope = {
+      type: "session",
+      message: {
+        type: "agent_stream",
+        payload: {
+          agentId: "agent-1",
+          event: {
+            type: "timeline",
+            provider: "codex",
+            item: {
+              type: "user_message",
+              text: "Look",
+              files: [
+                {
+                  type: "uploaded_file",
+                  id: "upload_def",
+                  fileName: "report.pdf",
+                  mimeType: "application/pdf",
+                  size: 12,
+                  path: "/home/user/.paseo/uploads/upload_def/report.pdf",
+                },
+              ],
+              workspaceFiles: [
+                { path: "src/app.ts" },
+                { path: "src/app.ts", startLine: 3, endLine: 9 },
+              ],
+            },
+          },
+          timestamp: "2026-11-22T00:00:00.000Z",
+        },
+      },
+    };
+
+    expect(validateWSOutboundMessage(envelope)).toEqual({
+      success: true,
+      data: envelope,
+      skipped: [],
+    });
+    expect(WSOutboundMessageSchema.parse(envelope)).toEqual(envelope);
+  });
+
   it("emits runtime imports with .js extensions", async () => {
     const generated = await readFile(generatedWSOutboundPath, "utf8");
     expect(generated).toContain('from "./ws-outbound-schema-metadata.js"');

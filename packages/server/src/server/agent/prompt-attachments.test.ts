@@ -1,8 +1,10 @@
+import { randomUUID } from "node:crypto";
 import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import photon from "@silvia-odwyer/photon-node";
-import { afterEach, describe, expect, it } from "vitest";
+import pino from "pino";
+import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { readImageDimensions } from "./image-dimensions.js";
 import { MAX_IMAGE_DIMENSION } from "./preprocess-image.js";
 
@@ -395,5 +397,178 @@ describe("resolveAgentPrompt uploaded images", () => {
     if (!imageBlock || imageBlock.type !== "image") throw new Error("Expected an image block");
     expect(imageBlock.mimeType).toBe("image/jpeg");
     expect(resolved.uploadedImages[0]?.mimeType).toBe("image/png");
+  });
+});
+
+describe("resolveAgentPrompt sent files", () => {
+  const home = join(tmpdir(), `paseo-sent-files-${randomUUID()}`);
+  const uploads = join(home, "uploads");
+  const reportId = "upload_11111111-1111-4111-8111-111111111111";
+  const otherId = "upload_22222222-2222-4222-8222-222222222222";
+  const report = {
+    type: "uploaded_file" as const,
+    id: reportId,
+    fileName: "report.pdf",
+    mimeType: "application/pdf",
+    size: 512,
+    path: join(uploads, reportId, "report.pdf"),
+  };
+  const workspaceFile = (path: string, lines = "") => ({
+    type: "text" as const,
+    mimeType: "text/plain" as const,
+    title: path.split("/").pop(),
+    text: `Workspace file: ${path}${lines}`,
+  });
+
+  beforeAll(async () => {
+    const folder = join(uploads, reportId);
+    await mkdir(folder, { recursive: true });
+    for (const name of ["report.pdf", "other.pdf", "..\\secret"]) {
+      await writeFile(join(folder, name), "");
+    }
+  });
+
+  afterAll(() => rm(home, { recursive: true, force: true }));
+
+  it("names uploads and workspace files, and no other text attachment", async () => {
+    const attachments = [
+      workspaceFile("src/app.ts"),
+      report,
+      workspaceFile("src/app.ts", "\nLines: 12-24"),
+      { ...workspaceFile("src/app.ts"), title: "Browser element" },
+      { type: "text" as const, mimeType: "text/plain" as const, text: "notes" },
+    ];
+    const resolved = await resolveAgentPrompt({ paseoHome: home, text: "Read these", attachments });
+
+    expect(resolved.sentFiles).toEqual({
+      files: [report],
+      workspaceFiles: [{ path: "src/app.ts" }, { path: "src/app.ts", startLine: 12, endLine: 24 }],
+    });
+    expect(resolved.prompt).toEqual([{ type: "text", text: "Read these" }, ...attachments]);
+  });
+
+  it("names nothing for a message without files", async () => {
+    const resolved = await resolveAgentPrompt({ paseoHome: home, text: "Hello" });
+    expect(resolved.sentFiles).toBeUndefined();
+    expect(resolved.prompt).toBe("Hello");
+  });
+
+  it.each([
+    ["a path outside the uploads", { path: join(home, "local-credential") }],
+    ["a path that climbs out", { path: `${uploads}/${reportId}/../../report.pdf` }],
+    ["a path that climbs back in", { path: `${uploads}/${otherId}/../${reportId}/report.pdf` }],
+    ["another upload's path", { path: join(uploads, otherId, "report.pdf") }],
+    ["another file's path", { path: join(uploads, reportId, "other.pdf") }],
+    ["a deeper path", { path: join(uploads, reportId, "deep", "report.pdf") }],
+    ["an alias of the home", { path: join(tmpdir(), "alias", "uploads", reportId, "report.pdf") }],
+    ["an id that climbs out", { id: "..", path: join(home, "report.pdf") }],
+    ["an id of no upload", { id: "other", path: join(uploads, "other", "report.pdf") }],
+    ["an id of another form", { id: "upload_1", path: join(uploads, "upload_1", "report.pdf") }],
+    [
+      "a name that climbs out",
+      { fileName: "../../secret", path: join(uploads, reportId, "../../secret") },
+    ],
+    ["a parent name", { fileName: "..", path: join(uploads, reportId, "..") }],
+    [
+      "a Windows name that climbs out",
+      { fileName: "..\\secret", path: join(uploads, reportId, "..\\secret") },
+    ],
+  ])("leaves out %s and still gives it to the provider", async (_case, change) => {
+    const attachment = { ...report, ...change };
+    const resolved = await resolveAgentPrompt({
+      paseoHome: home,
+      text: "Read this",
+      attachments: [attachment, report],
+    });
+
+    expect(resolved.sentFiles).toEqual({ files: [report] });
+    expect(resolved.prompt).toEqual([{ type: "text", text: "Read this" }, attachment, report]);
+  });
+
+  it("leaves out line numbers a row cannot carry", async () => {
+    const resolved = await resolveAgentPrompt({
+      text: "Read these",
+      attachments: [
+        workspaceFile("src/a.ts", "\nLines: 0-4"),
+        workspaceFile("src/b.ts", "\nLines: 9-4"),
+        workspaceFile("src/c.ts", "\nLines: 1-99999999999999999999"),
+        workspaceFile("src/d.ts", "\nLines: 4-4"),
+      ],
+    });
+    expect(resolved.sentFiles).toEqual({
+      workspaceFiles: [{ path: "src/d.ts", startLine: 4, endLine: 4 }],
+    });
+  });
+
+  it("keeps at most 100 files of up to 4096 path characters and warns once", async () => {
+    const lines: string[] = [];
+    const logger = pino({ level: "warn" }, { write: (line: string) => lines.push(line) });
+    const longest = "a".repeat(4096);
+    const many = Array.from({ length: 100 }, (_, index) => workspaceFile(`src/${index}.ts`));
+
+    const resolved = await resolveAgentPrompt({
+      text: "Read these",
+      attachments: [workspaceFile(`${longest}a`), workspaceFile(longest), ...many],
+      logger,
+    });
+
+    expect(resolved.sentFiles?.workspaceFiles?.map((file) => file.path)).toEqual([
+      longest,
+      ...many.slice(0, 99).map((_, index) => `src/${index}.ts`),
+    ]);
+    expect(resolved.prompt).toHaveLength(103);
+    expect(lines.map((line) => JSON.parse(line))).toMatchObject([{ level: 40, leftOut: 2 }]);
+  });
+
+  it("keeps at most 128 KiB of paths and file names and warns once", async () => {
+    const lines: string[] = [];
+    const logger = pino({ level: "warn" }, { write: (line: string) => lines.push(line) });
+    const reportLength = report.path.length + report.fileName.length;
+    const longPaths = Array.from({ length: 31 }, (_, index) =>
+      String(index).padStart(2, "0").padEnd(4096, "a"),
+    );
+    const lastThatFits = "b".repeat(4096 - reportLength);
+
+    const resolved = await resolveAgentPrompt({
+      paseoHome: home,
+      text: "Read these",
+      attachments: [
+        report,
+        ...longPaths.map((path) => workspaceFile(path)),
+        workspaceFile(`${lastThatFits}b`),
+        workspaceFile(lastThatFits),
+        workspaceFile("c"),
+      ],
+      logger,
+    });
+
+    expect(resolved.sentFiles).toEqual({
+      files: [report],
+      workspaceFiles: [...longPaths, lastThatFits].map((path) => ({ path })),
+    });
+    expect(resolved.prompt).toHaveLength(36);
+    expect(lines.map((line) => JSON.parse(line))).toMatchObject([{ level: 40, leftOut: 2 }]);
+  });
+
+  it("leaves out an upload whose MIME type is over 255 characters and warns once", async () => {
+    const lines: string[] = [];
+    const logger = pino({ level: "warn" }, { write: (line: string) => lines.push(line) });
+    const longestType = { ...report, mimeType: `text/${"x".repeat(250)}` };
+    const overLongType = { ...report, mimeType: `text/${"x".repeat(251)}` };
+
+    const resolved = await resolveAgentPrompt({
+      paseoHome: home,
+      text: "Read these",
+      attachments: [overLongType, longestType],
+      logger,
+    });
+
+    expect(resolved.sentFiles).toEqual({ files: [longestType] });
+    expect(resolved.prompt).toEqual([
+      { type: "text", text: "Read these" },
+      overLongType,
+      longestType,
+    ]);
+    expect(lines.map((line) => JSON.parse(line))).toMatchObject([{ level: 40, leftOut: 1 }]);
   });
 });

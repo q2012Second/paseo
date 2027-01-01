@@ -6,6 +6,8 @@ import type {
   AgentOptionSelectControlSchema,
   AgentOptionToggleControlSchema,
   UserMessageAuthorSchema,
+  UploadedFileAttachment,
+  WorkspaceFileReference,
 } from "./messages.js";
 import type { ProviderInstanceSettingsSnapshot } from "./provider-config.js";
 import type { z } from "zod";
@@ -468,8 +470,14 @@ export interface UploadedImage {
 
 export type UserMessageAuthor = z.infer<typeof UserMessageAuthorSchema>;
 
+/** The files a message was sent with, other than its images. */
+export interface SentFiles {
+  files?: UploadedFileAttachment[];
+  workspaceFiles?: WorkspaceFileReference[];
+}
+
 export type AgentTimelineItem =
-  | {
+  | ({
       type: "user_message";
       text: string;
       messageId?: string;
@@ -477,7 +485,7 @@ export type AgentTimelineItem =
       images?: UploadedImage[];
       /** The account that sent it, stamped by the daemon and never taken from a client. */
       author?: UserMessageAuthor;
-    }
+    } & SentFiles)
   | { type: "assistant_message"; text: string; messageId?: string }
   | { type: "reasoning"; text: string }
   | ToolCallTimelineItem

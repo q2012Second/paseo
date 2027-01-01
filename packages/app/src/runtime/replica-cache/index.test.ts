@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import type { WorkspaceDescriptorPayload } from "@getpaseo/protocol/messages";
+import type { AgentAttachment, WorkspaceDescriptorPayload } from "@getpaseo/protocol/messages";
+import {
+  createWorkspaceFileAttachment,
+  workspaceFileAttachmentToAgentAttachment,
+} from "@/attachments/workspace-file";
 import {
   normalizeProjectDescriptor,
   normalizeWorkspaceDescriptor,
@@ -1123,6 +1127,65 @@ describe("ReplicaCache", () => {
     expect(await createCache(storage).readTimeline(SERVER_ID, "agent-1")).toBeUndefined();
   });
 
+  it("keeps a message's files and the cached range, and only the message for other attachments", async () => {
+    const sentWith = (attachments: AgentAttachment[]) => ({
+      ...timeline(),
+      items: [
+        {
+          kind: "user_message" as const,
+          id: "client-1",
+          clientMessageId: "client-1",
+          text: "Read these",
+          timestamp: new Date("2026-07-18T08:01:00.000Z"),
+          timelineCursor: { epoch: "epoch-1", seq: 11, anchorSeq: 11 },
+          attachments,
+        },
+        timelineItem(),
+      ],
+    });
+    const cacheAndRead = async (value: ReturnType<typeof sentWith>) => {
+      const storage = new MemoryStorage();
+      const writer = createCache(storage);
+      writer.commitTimeline(SERVER_ID, "agent-1", value);
+      await writer.flush();
+      return createCache(storage).readTimeline(SERVER_ID, "agent-1");
+    };
+    const files: AgentAttachment[] = [
+      {
+        type: "uploaded_file",
+        id: "upload_1",
+        fileName: "report.pdf",
+        mimeType: "application/pdf",
+        size: 12,
+        path: "/home/user/.paseo/uploads/upload_1/report.pdf",
+      },
+      workspaceFileAttachmentToAgentAttachment(
+        createWorkspaceFileAttachment({
+          path: "src/app.ts",
+          selection: { kind: "line_range", startLine: 3, endLine: 9 },
+        }),
+      ),
+      workspaceFileAttachmentToAgentAttachment(
+        createWorkspaceFileAttachment({ path: "src/app.ts" }),
+      ),
+    ];
+
+    const withFiles = sentWith(files);
+    expect(await cacheAndRead(withFiles)).toEqual(withFiles);
+
+    const issue: AgentAttachment = {
+      type: "forge_issue",
+      mimeType: "application/paseo-forge-issue",
+      forge: "github",
+      number: 1,
+      title: "Issue",
+      url: "https://example.com/1",
+    };
+    const withIssue = await cacheAndRead(sentWith([...files, issue]));
+    expect(withIssue).toMatchObject({ range: null, hasOlder: true });
+    expect(withIssue?.items[0]).not.toHaveProperty("attachments");
+  });
+
   it("keeps where each cached row started, and refetches a timeline cached without it", async () => {
     const storage = new MemoryStorage();
     const writer = createCache(storage);
@@ -1165,7 +1228,10 @@ describe("ReplicaCache", () => {
     expect(await createCache(storage).readTimeline(SERVER_ID, "agent-1")).toBeUndefined();
   });
 
-  it("forgets a chat saved before saved chats had a version, and nothing else", async () => {
+  it.each([
+    { saved: "before saved chats had a version", version: undefined },
+    { saved: "without the files of its messages", version: 1 },
+  ])("forgets a chat saved $saved, and nothing else", async ({ version: oldVersion }) => {
     const storage = new MemoryStorage();
     const writer = createCache(storage);
     commitDirectory(writer, SERVER_ID, directory());
@@ -1174,7 +1240,7 @@ describe("ReplicaCache", () => {
     const row = requireTimelineRow(storage);
     const { version, ...unversioned } = JSON.parse(row.payload) as Record<string, unknown>;
     expect(version).toBeDefined();
-    storage.replace({ ...row, payload: JSON.stringify(unversioned) });
+    storage.replace({ ...row, payload: JSON.stringify({ ...unversioned, version: oldVersion }) });
     const otherRows = () => [...storage.rows.values()].filter(({ kind }) => kind !== "timeline");
     const before = otherRows();
 

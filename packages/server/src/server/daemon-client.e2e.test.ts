@@ -13,6 +13,7 @@ import {
   DaemonClient,
 } from "./test-utils/index.js";
 import { createTestPaseoDaemon } from "./test-utils/paseo-daemon.js";
+import { renderPromptAttachmentAsText } from "./agent/prompt-attachments.js";
 import { resolveDaemonVersion } from "./daemon-version.js";
 import { createTestAgentClients } from "./test-utils/fake-agent-client.js";
 import { getFullAccessConfig, getAskModeConfig } from "./daemon-e2e/agent-configs.js";
@@ -590,6 +591,234 @@ test("live turn settlement emits the same lastSettledTurnId across agent_update,
     rmSync(cwd, { recursive: true, force: true });
   }
 }, 30_000);
+
+/** The text and files each message a person sent has on its own timeline row. */
+async function fetchSentMessages(client: DaemonClient, agentId: string) {
+  const timeline = await client.fetchAgentTimeline(agentId, { projection: "canonical" });
+  return timeline.entries.flatMap(({ item }) =>
+    item.type === "user_message"
+      ? [
+          {
+            id: item.clientMessageId,
+            text: item.text,
+            files: item.files,
+            workspaceFiles: item.workspaceFiles,
+          },
+        ]
+      : [],
+  );
+}
+
+function createDaemonClient(port: number): DaemonClient {
+  return new DaemonClient({ url: `ws://127.0.0.1:${port}/ws` });
+}
+
+async function uploadPdf(client: DaemonClient, fileName: string) {
+  const { file } = await client.uploadFile({
+    fileName,
+    mimeType: "application/pdf",
+    bytes: new TextEncoder().encode(fileName),
+  });
+  if (!file) throw new Error(`${fileName} was not uploaded`);
+  return file;
+}
+
+const sentWorkspaceFile = {
+  type: "text" as const,
+  mimeType: "text/plain" as const,
+  title: "app.ts",
+  text: "Workspace file: src/app.ts\nLines: 3-9",
+};
+const workspaceFileOnRow = { path: "src/app.ts", startLine: 3, endLine: 9 };
+
+test("a sent file stays on its message for another client and after a daemon restart", async () => {
+  const root = mkdtempSync(path.join(tmpdir(), "paseo-sent-files-"));
+  const start = () =>
+    createTestPaseoDaemon({
+      agentClients: createTestAgentClients(),
+      paseoHomeRoot: root,
+      cleanup: false,
+    });
+  let daemon = await start();
+  const clients: DaemonClient[] = [];
+  const connect = async () => {
+    const client = createDaemonClient(daemon.port);
+    clients.push(client);
+    await client.connect();
+    return client;
+  };
+
+  try {
+    const sender = await connect();
+    const agent = await sender.createAgent({ provider: "claude", cwd: tmpCwd(), title: "Files" });
+    const report = await uploadPdf(sender, "report.pdf");
+    await sender.sendAgentMessage(agent.id, "Read these", {
+      messageId: "msg-files",
+      attachments: [report, sentWorkspaceFile],
+    });
+    await sender.waitForFinish(agent.id, 10_000);
+    const expected = [
+      {
+        id: "msg-files",
+        text: "Read these",
+        files: [report],
+        workspaceFiles: [workspaceFileOnRow],
+      },
+    ];
+
+    expect(await fetchSentMessages(await connect(), agent.id)).toEqual(expected);
+
+    await Promise.all(clients.splice(0).map((client) => client.close()));
+    await daemon.close();
+    daemon = await start();
+    expect(await fetchSentMessages(await connect(), agent.id)).toEqual(expected);
+  } finally {
+    await Promise.all(clients.map((client) => client.close()));
+    await daemon.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+}, 60_000);
+
+test("a message queued with files keeps them when the daemon restarts before it is sent", async () => {
+  const root = mkdtempSync(path.join(tmpdir(), "paseo-queued-files-"));
+  let endTurn!: () => void;
+  const openTurn = new Promise<void>((resolve) => {
+    endTurn = resolve;
+  });
+  const start = (beforeTurnComplete?: () => Promise<void>) =>
+    createTestPaseoDaemon({
+      agentClients: createTestAgentClients({ beforeTurnComplete }),
+      paseoHomeRoot: root,
+      cleanup: false,
+    });
+  let daemon = await start(() => openTurn);
+  let client = createDaemonClient(daemon.port);
+
+  try {
+    await client.connect();
+    const report = await uploadPdf(client, "report.pdf");
+    const agent = await client.createAgent({
+      provider: "claude",
+      cwd: tmpCwd(),
+      title: "Files",
+      initialPrompt: "Keep working",
+      clientMessageId: "msg-created",
+    });
+    await client.sendAgentMessage(agent.id, "Read these next", {
+      messageId: "msg-queued",
+      activeTurnBehavior: "queue",
+      attachments: [report, sentWorkspaceFile],
+    });
+    expect((await fetchSentMessages(client, agent.id)).map(({ id }) => id)).toEqual([
+      "msg-created",
+    ]);
+
+    await client.close();
+    await daemon.close();
+    daemon = await start();
+    client = createDaemonClient(daemon.port);
+    await client.connect();
+
+    await expect
+      .poll(() => fetchSentMessages(client, agent.id), { timeout: 10_000 })
+      .toEqual([
+        { id: "msg-created", text: "Keep working" },
+        {
+          id: "msg-queued",
+          text: "Read these next",
+          files: [report],
+          workspaceFiles: [workspaceFileOnRow],
+        },
+      ]);
+  } finally {
+    endTurn();
+    await client.close();
+    await daemon.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+}, 60_000);
+
+test("the first message, a steer and each message of a queued batch keep their own files", async () => {
+  let endFirstTurn!: () => void;
+  const firstTurn = new Promise<void>((resolve) => {
+    endFirstTurn = resolve;
+  });
+  const prompts: unknown[] = [];
+  const steers: unknown[] = [];
+  const daemon = await createTestPaseoDaemon({
+    agentClients: createTestAgentClients({
+      onStartTurn: (prompt) => prompts.push(prompt),
+      beforeTurnComplete: () => firstTurn,
+      steerActiveTurn: async (prompt) => {
+        steers.push(prompt);
+        return { status: "accepted" };
+      },
+    }),
+  });
+  const client = createDaemonClient(daemon.port);
+
+  try {
+    await client.connect();
+    const [created, steered, first, second] = await Promise.all(
+      ["created.pdf", "steered.pdf", "first.pdf", "second.pdf"].map((name) =>
+        uploadPdf(client, name),
+      ),
+    );
+    const agent = await client.createAgent({
+      provider: "claude",
+      cwd: tmpCwd(),
+      title: "Files",
+      initialPrompt: "Start with this",
+      clientMessageId: "msg-created",
+      attachments: [created],
+    });
+    await client.sendAgentMessage(agent.id, "Use this too", {
+      messageId: "msg-steered",
+      activeTurnBehavior: "steer",
+      attachments: [steered],
+    });
+    expect(steers).toHaveLength(1);
+    await client.sendAgentMessage(agent.id, "Then this", {
+      messageId: "msg-first",
+      activeTurnBehavior: "queue",
+      attachments: [first],
+    });
+    await client.sendAgentMessage(agent.id, "And this", {
+      messageId: "msg-second",
+      activeTurnBehavior: "queue",
+      attachments: [sentWorkspaceFile, second],
+    });
+
+    endFirstTurn();
+    // Generating the title is a turn of its own, so the batch is known by what it names.
+    await expect
+      .poll(() => prompts.map((prompt) => JSON.stringify(prompt)), { timeout: 10_000 })
+      .toContainEqual(
+        expect.stringMatching(/first\.pdf.*Workspace file: src\/app\.ts.*second\.pdf/),
+      );
+    await client.waitForFinish(agent.id, 10_000);
+
+    expect(await fetchSentMessages(client, agent.id)).toEqual([
+      { id: "msg-created", text: "Start with this", files: [created] },
+      { id: "msg-steered", text: "Use this too", files: [steered] },
+      {
+        id: "msg-first",
+        text: `Then this\n\n${renderPromptAttachmentAsText(first)}`,
+        files: [first],
+      },
+      {
+        id: "msg-second",
+        text: `And this\n\n${sentWorkspaceFile.text}\n\n${renderPromptAttachmentAsText(second)}`,
+        files: [second],
+        workspaceFiles: [workspaceFileOnRow],
+      },
+    ]);
+  } finally {
+    endFirstTurn();
+    await client.close();
+    await daemon.close();
+  }
+}, 60_000);
 
 test("agent.config.apply sets an option that has no control and the next snapshot reports it", async () => {
   const clients = createTestAgentClients();

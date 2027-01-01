@@ -561,4 +561,59 @@ describe("shared messages attachments", () => {
       text: "Plain text",
     });
   });
+
+  it("carries the files of a user_message row, and an older peer reads the same row without them", () => {
+    const oldRow = {
+      type: "user_message",
+      text: "Look",
+      messageId: "msg-1",
+      clientMessageId: "client-1",
+      images: [
+        {
+          id: "upload_abc",
+          fileName: "photo.jpg",
+          mimeType: "image/jpeg",
+          size: 4096,
+          path: "/home/user/.paseo/uploads/upload_abc/photo.jpg",
+        },
+      ],
+    };
+    const newRow = {
+      ...oldRow,
+      files: [
+        {
+          type: "uploaded_file",
+          id: "upload_def",
+          fileName: "report.pdf",
+          mimeType: "application/pdf",
+          size: 12,
+          path: "/home/user/.paseo/uploads/upload_def/report.pdf",
+        },
+      ],
+      workspaceFiles: [{ path: "src/app.ts" }, { path: "src/app.ts", startLine: 3, endLine: 9 }],
+    };
+
+    expect(AgentTimelineItemPayloadSchema.parse(newRow)).toEqual(newRow);
+    expect(AgentTimelineItemPayloadSchema.parse(oldRow)).toEqual(oldRow);
+
+    // The user_message row as released before it could name files.
+    const legacyUserMessageSchema = z.object({
+      type: z.literal("user_message"),
+      text: z.string(),
+      messageId: z.string().optional(),
+      clientMessageId: z.string().optional(),
+      images: z
+        .array(
+          z.object({
+            id: z.string(),
+            fileName: z.string(),
+            mimeType: z.string(),
+            size: z.number().int().nonnegative(),
+            path: z.string(),
+          }),
+        )
+        .optional(),
+    });
+    expect(legacyUserMessageSchema.parse(newRow)).toEqual(oldRow);
+  });
 });

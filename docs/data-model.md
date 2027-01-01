@@ -25,6 +25,7 @@ Un-encodable persistence, downgrade, caching, and priority-lane invariants acros
 - **Legacy migration and copy scripts:** Older daemons cannot read records moved into `paseo.db`. Restoring `agents.migrated/` or `workspaces*.json.migrated` is the only rollback. Tools copying `$PASEO_HOME` metadata must use `scripts/copy-stored-agents.mjs` and `scripts/copy-stored-workspaces.mjs`.
 - **Access control downgrade:** Downgrading to `v0.22.4` keeps host passwords enforced, but drops access control and invite-only relay enforcement until re-upgrade (data stays intact on disk).
 - **Receipts retention:** Finished receipts expire after 14 days. In-flight creations and `pending` messages are never deleted because their outcome is unknown.
+- **Sent files:** A `user_message` row keeps the paths of its files, never their bytes. Nothing checks that a file still exists when the row is read.
 
 ### Agent message queues
 

@@ -66,6 +66,10 @@ import {
   createAgentMessageDelivery,
   createMemoryAgentMessageQueueStore,
 } from "./agent-messages/index.js";
+import { envelopeMessage } from "./agent-messages/envelope.js";
+import { buildAgentPrompt, renderPromptAttachmentAsText } from "./prompt-attachments.js";
+import { writeWorkspaceFileAttachment } from "@getpaseo/protocol/workspace-file-attachment";
+import type { AgentAttachment } from "@getpaseo/protocol/messages";
 import {
   AgentModeUnavailableError,
   AgentTurnBusyError,
@@ -86,6 +90,7 @@ import type {
   AgentOptionControl,
   AgentLaunchContext,
   AgentMetric,
+  AgentPromptContentBlock,
   AgentPromptInput,
   AgentProvider,
   AgentProviderNotice,
@@ -21343,6 +21348,203 @@ test("streamAgent broadcasts canonical user_message before turn_started and isol
   } finally {
     unsubscribe();
     await manager.closeAgent(agent.id);
+    rmSync(workdir, { recursive: true, force: true });
+  }
+});
+
+test("a message with only an image is stored without any file field", async () => {
+  const session = new SteeringTestSession({ provider: "codex", cwd: process.cwd() });
+  const { manager, agentId, workdir } = await startAndSteerThroughManager(session);
+  const image = {
+    id: "upload_2",
+    fileName: "shot.png",
+    mimeType: "image/png",
+    size: 42,
+    path: "/tmp/uploads/upload_2/shot.png",
+  };
+  try {
+    await manager.steerAgentRun(agentId, "Look", {
+      clientMessageId: "with-image",
+      uploadedImages: [image],
+    });
+    const rows = await readAllAgentTimelineItems(manager, agentId);
+    const row = rows.find(
+      (item) => item.type === "user_message" && item.clientMessageId === "with-image",
+    );
+    expect(JSON.stringify(row)).toBe(
+      JSON.stringify({
+        type: "user_message",
+        text: "Look",
+        clientMessageId: "with-image",
+        images: [image],
+        messageId: "with-image",
+      }),
+    );
+  } finally {
+    await manager.closeAgent(agentId).catch(() => undefined);
+    rmSync(workdir, { recursive: true, force: true });
+  }
+});
+
+test("sent files go on the rows that own them and never reach the provider", async () => {
+  const providerCalls: unknown[] = [];
+  class RecordingSession extends SteeringTestSession {
+    override async startTurn(
+      prompt: AgentPromptInput,
+      options?: AgentRunOptions,
+    ): Promise<{ turnId: string }> {
+      providerCalls.push({ prompt, options });
+      return super.startTurn(prompt);
+    }
+    override async steerActiveTurn(
+      prompt: AgentPromptInput,
+      options: import("./agent-sdk-types.js").SteerActiveTurnOptions,
+    ): Promise<import("./agent-sdk-types.js").SteerResult> {
+      providerCalls.push({ prompt, options });
+      this.steerCount += 1;
+      return { status: "accepted" };
+    }
+  }
+  const session = new RecordingSession({ provider: "codex", cwd: process.cwd() });
+  const { manager, agentId, workdir } = await startAndSteerThroughManager(session);
+  const report = {
+    type: "uploaded_file" as const,
+    id: "upload_1",
+    fileName: "report.pdf",
+    mimeType: "application/pdf",
+    size: 42,
+    path: "/tmp/uploads/upload_1/report.pdf",
+  };
+  const batch = [
+    formatAgentMessage({ id: "batch-1", source: null, text: "With a file" }),
+    formatAgentMessage({ id: "batch-2", source: null, text: "With another" }),
+  ].join("\n\n");
+  const sentFilesByMessageId = new Map([
+    ["batch-1", { files: [report] }],
+    ["batch-2", { workspaceFiles: [{ path: "src/app.ts" }] }],
+  ]);
+
+  try {
+    providerCalls.length = 0;
+    await manager.steerAgentRun(agentId, "Use this", {
+      clientMessageId: "steered",
+      sentFiles: { files: [report] },
+    });
+    expect(providerCalls).toEqual([
+      {
+        prompt: "Use this",
+        options: { clientMessageId: "steered", expectedTurnId: "active-turn-1" },
+      },
+    ]);
+
+    providerCalls.length = 0;
+    await startAgentRun(manager, agentId, batch, logger, {
+      replaceRunning: true,
+      runOptions: { clientMessageId: "batch-1" },
+      sentFilesByMessageId,
+    });
+    await manager.waitForAgentRunStart(agentId);
+    expect(providerCalls).toEqual([{ prompt: batch, options: { clientMessageId: "batch-1" } }]);
+
+    session.startTurn = async () => {
+      throw new Error("provider refused");
+    };
+    const rejected = manager.replaceAgentRun(agentId, "Refused", {
+      clientMessageId: "refused",
+      sentFiles: { files: [report] },
+    });
+    await expect(rejected.then((run) => run.next())).rejects.toThrow("provider refused");
+
+    const rows = (await readAllAgentTimelineItems(manager, agentId)).filter(
+      (item) => item.type === "user_message",
+    );
+    const row = (id: string) => rows.find((item) => item.clientMessageId === id);
+    expect(row("steered")).toMatchObject({ files: [report] });
+    expect(row("batch-1")).toEqual({
+      type: "user_message",
+      text: "With a file",
+      clientMessageId: "batch-1",
+      messageId: "batch-1",
+      files: [report],
+    });
+    expect(row("batch-2")).toEqual({
+      type: "user_message",
+      text: "With another",
+      clientMessageId: "batch-2",
+      messageId: "batch-2",
+      workspaceFiles: [{ path: "src/app.ts" }],
+    });
+    expect(row("refused")).toMatchObject({ files: [report] });
+  } finally {
+    await manager.closeAgent(agentId).catch(() => undefined);
+    rmSync(workdir, { recursive: true, force: true });
+  }
+});
+
+test("a marked message's row keeps the text of its attachments beside its files", async () => {
+  const session = new SteeringTestSession({ provider: "codex", cwd: process.cwd() });
+  const { manager, agentId, workdir } = await startAndSteerThroughManager(session);
+  const report = {
+    type: "uploaded_file" as const,
+    id: "upload_1",
+    fileName: "report.pdf",
+    mimeType: "application/pdf",
+    size: 42,
+    path: "/tmp/uploads/upload_1/report.pdf",
+  };
+  const issue = {
+    type: "forge_issue" as const,
+    forge: "github",
+    mimeType: "application/paseo-forge-issue" as const,
+    number: 7,
+    title: "Broken",
+    url: "https://example.com/issues/7",
+  };
+  const workspaceFile = writeWorkspaceFileAttachment({ path: "src/app.ts" });
+  const mixedFiles = { files: [report], workspaceFiles: [{ path: "src/app.ts" }] };
+  const reportOnly = { files: [report] };
+  const mark = (id: string, text: string, attachments: AgentAttachment[]) =>
+    envelopeMessage(buildAgentPrompt(text, undefined, attachments), null, id)
+      .prompt as AgentPromptContentBlock[];
+
+  try {
+    await startAgentRun(
+      manager,
+      agentId,
+      [
+        ...mark("mixed", "Read these", [report, issue, workspaceFile]),
+        ...mark("only-file", "", [report]),
+      ],
+      logger,
+      {
+        replaceRunning: true,
+        runOptions: { clientMessageId: "mixed" },
+        sentFilesByMessageId: new Map([
+          ["mixed", mixedFiles],
+          ["only-file", reportOnly],
+        ]),
+      },
+    );
+    await manager.waitForAgentRunStart(agentId);
+    await manager.steerAgentRun(agentId, mark("single", "Alone", [report]), {
+      clientMessageId: "single",
+      sentFiles: reportOnly,
+    });
+
+    const rows = (await readAllAgentTimelineItems(manager, agentId)).filter(
+      (item) => item.type === "user_message",
+    );
+    const row = (id: string) => rows.find((item) => item.clientMessageId === id);
+    const reportText = renderPromptAttachmentAsText(report);
+    const issueText = renderPromptAttachmentAsText(issue);
+    expect(row("mixed")).toMatchObject({
+      text: `Read these\n\n${reportText}\n\n${issueText}\n\n${workspaceFile.text}`,
+      ...mixedFiles,
+    });
+    expect(row("only-file")).toMatchObject({ text: reportText, ...reportOnly });
+    expect(row("single")).toMatchObject({ text: `Alone\n\n${reportText}`, ...reportOnly });
+  } finally {
+    await manager.closeAgent(agentId).catch(() => undefined);
     rmSync(workdir, { recursive: true, force: true });
   }
 });

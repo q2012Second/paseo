@@ -963,6 +963,23 @@ export const UserMessageAuthorSchema = z.object({
   avatarRevision: z.string().nullable().optional(),
 });
 
+export const UploadedFileAttachmentSchema = z.object({
+  type: z.literal("uploaded_file"),
+  id: z.string(),
+  fileName: z.string(),
+  mimeType: z.string(),
+  size: z.number().int().nonnegative(),
+  path: z.string(),
+  role: z.literal("image").optional(),
+});
+
+/** A file of the workspace, or the lines `startLine` to `endLine` of it. */
+export const WorkspaceFileReferenceSchema = z.object({
+  path: z.string(),
+  startLine: z.number().int().positive().optional(),
+  endLine: z.number().int().positive().optional(),
+});
+
 // zod-aot 0.20.4 miscompiles this as a nested discriminated union by omitting
 // the inner tool_call branch from the generated outer dispatch.
 export const AgentTimelineItemPayloadSchema: z.ZodType<AgentTimelineItem, unknown> = z.union([
@@ -973,6 +990,8 @@ export const AgentTimelineItemPayloadSchema: z.ZodType<AgentTimelineItem, unknow
     clientMessageId: z.string().optional(),
     images: z.array(UploadedImageSchema).optional(),
     author: UserMessageAuthorSchema.optional(),
+    files: z.array(UploadedFileAttachmentSchema).optional(),
+    workspaceFiles: z.array(WorkspaceFileReferenceSchema).optional(),
   }),
   z.object({
     type: z.literal("assistant_message"),
@@ -1609,16 +1628,6 @@ export const ReviewAttachmentSchema = z.object({
   mode: z.enum(["uncommitted", "base", "all"]),
   baseRef: z.string().nullable().optional(),
   comments: z.array(ReviewAttachmentCommentSchema),
-});
-
-export const UploadedFileAttachmentSchema = z.object({
-  type: z.literal("uploaded_file"),
-  id: z.string(),
-  fileName: z.string(),
-  mimeType: z.string(),
-  size: z.number().int().nonnegative(),
-  path: z.string(),
-  role: z.literal("image").optional(),
 });
 
 export const AgentAttachmentSchema = z.discriminatedUnion("type", [
@@ -9696,6 +9705,7 @@ export type ForgeChangeRequestAttachment = z.infer<typeof ForgeChangeRequestAtta
 export type ForgeIssueAttachment = z.infer<typeof ForgeIssueAttachmentSchema>;
 export type UploadedFileAttachment = z.infer<typeof UploadedFileAttachmentSchema>;
 export type UploadedImage = z.infer<typeof UploadedImageSchema>;
+export type WorkspaceFileReference = z.infer<typeof WorkspaceFileReferenceSchema>;
 export type FirstAgentContext = z.infer<typeof FirstAgentContextSchema>;
 export type ReviewAttachment = z.infer<typeof ReviewAttachmentSchema>;
 export type ListProviderModelsRequestMessage = z.infer<

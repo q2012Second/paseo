@@ -1224,6 +1224,7 @@ export class VoiceAssistantWebSocketServer {
               ? { authorsByMessageId: request.authorsByMessageId }
               : {}),
             caller: request.caller,
+            sentFilesByMessageId: request.sentFilesByMessageId,
           },
           onAccepted,
         ),
@@ -1261,6 +1262,7 @@ export class VoiceAssistantWebSocketServer {
             ? { authorsByMessageId: batch.authorsByMessageId }
             : {}),
           caller: batch.caller,
+          sentFilesByMessageId: batch.sentFilesByMessageId,
           activeTurnBehavior: batch.activeTurnBehavior,
           idleOnly: batch.idleOnly,
           admit: batch.admit,

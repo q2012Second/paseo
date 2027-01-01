@@ -1057,6 +1057,56 @@ describe("Provider switching with the daemon message queue", () => {
     await vi.waitFor(async () => expect(await queuedIds()).toEqual([]));
   });
 
+  it("keeps the files of a message that switches, at once, from the queue and after the chat moved", async () => {
+    const chat = await startClaudeChat();
+    const { client, agentId, codex, promptsOn } = chat;
+    const file = (name: string) => ({
+      type: "text" as const,
+      mimeType: "text/plain" as const,
+      title: name,
+      text: `Workspace file: src/${name}`,
+    });
+    await client.switchAgentProviderAndSendLegacy(agentId, {
+      provider: "codex",
+      text: "Switch now",
+      messageId: "msg-now",
+      attachments: [file("now.ts")],
+    });
+    await vi.waitFor(() => expect(daemon?.daemon.agentManager.hasInFlightRun(agentId)).toBe(false));
+    const turn = deferred();
+    codex.turnCompletionGate = turn.promise;
+    await client.sendMessage(agentId, "Long turn", { messageId: "msg-codex-long" });
+    codex.turnCompletionGate = null;
+    await client.sendMessage(agentId, "Switch back", {
+      messageId: "msg-back",
+      activeTurnBehavior: "queue",
+      attachments: [file("back.ts")],
+      providerSwitch: { provider: "claude" },
+    });
+    await client.sendMessage(agentId, "Already there", {
+      messageId: "msg-there",
+      activeTurnBehavior: "queue",
+      attachments: [file("there.ts")],
+      providerSwitch: { provider: "claude" },
+    });
+    turn.resolve();
+    await vi.waitFor(() => expect(promptsOn(chat.claude).join("\n")).toContain("Already there"), {
+      timeout: 10_000,
+    });
+
+    const timeline = await client.fetchAgentTimeline(agentId, { projection: "canonical" });
+    const sent = timeline.entries.flatMap(({ item }) =>
+      item.type === "user_message" && item.workspaceFiles
+        ? [{ id: item.clientMessageId, workspaceFiles: item.workspaceFiles }]
+        : [],
+    );
+    expect(sent).toEqual([
+      { id: "msg-now", workspaceFiles: [{ path: "src/now.ts" }] },
+      { id: "msg-back", workspaceFiles: [{ path: "src/back.ts" }] },
+      { id: "msg-there", workspaceFiles: [{ path: "src/there.ts" }] },
+    ]);
+  });
+
   it("holds a queued switch whose target fails to open, and keeps the chat on its provider", async () => {
     const chat = await startClaudeChat();
     const { client, agentId, codex, queuedIds } = chat;

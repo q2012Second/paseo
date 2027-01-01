@@ -1,4 +1,8 @@
 import type { AgentAttachment } from "@getpaseo/protocol/messages";
+import {
+  readWorkspaceFileAttachment,
+  writeWorkspaceFileAttachment,
+} from "@getpaseo/protocol/workspace-file-attachment";
 import type {
   UserComposerAttachment,
   WorkspaceFileComposerAttachment,
@@ -83,42 +87,31 @@ export function appendWorkspaceFileAttachment(
 export function workspaceFileAttachmentToAgentAttachment(
   attachment: WorkspaceFileComposerAttachment,
 ): Extract<AgentAttachment, { type: "text" }> {
-  const fileName = attachment.path.split("/").pop() ?? attachment.path;
-  const lines =
-    attachment.selection.kind === "line_range"
-      ? `\nLines: ${attachment.selection.startLine}-${attachment.selection.endLine}`
-      : "";
-  return {
-    type: "text",
-    mimeType: "text/plain",
-    title: fileName,
-    text: `Workspace file: ${attachment.path}${lines}`,
-  };
+  const { path, selection } = attachment;
+  return writeWorkspaceFileAttachment(
+    selection.kind === "line_range"
+      ? { path, startLine: selection.startLine, endLine: selection.endLine }
+      : { path },
+  );
 }
 
 /**
- * The workspace file a sent text attachment names. Null for any other text attachment.
- *
- * The wire has no kind for a workspace file: it is a plain `text` attachment, which browser
- * elements, pull request context, chat history and plugin resources are too. So this reads back
- * only the exact shape `workspaceFileAttachmentToAgentAttachment` writes, with the file's name as
- * the title and nothing marking it as another kind of text. Any sender can write that shape, so
- * its path is not to be trusted: `getSentFile` decides whether it may be opened.
+ * The workspace file a sent text attachment names. Null for any other text attachment. Its path is
+ * not to be trusted: `getSentFile` decides whether it may be opened.
  */
 export function readSentWorkspaceFile(
   attachment: Extract<AgentAttachment, { type: "text" }>,
 ): WorkspaceFileComposerAttachment | null {
-  if (attachment.externalResource || attachment.contextKind) return null;
-  const match = /^Workspace file: (.+?)(?:\nLines: (\d+)-(\d+))?$/.exec(attachment.text);
-  if (!match) return null;
-  const [, path, startLine, endLine] = match;
-  if (attachment.title !== path.split("/").pop()) return null;
+  const file = readWorkspaceFileAttachment(attachment);
+  if (!file) return null;
+  const { path, startLine, endLine } = file;
   return {
     kind: "workspace_file",
     path,
-    selection: startLine
-      ? { kind: "line_range", startLine: Number(startLine), endLine: Number(endLine) }
-      : { kind: "whole_file" },
+    selection:
+      startLine !== undefined && endLine !== undefined
+        ? { kind: "line_range", startLine, endLine }
+        : { kind: "whole_file" },
   };
 }
 

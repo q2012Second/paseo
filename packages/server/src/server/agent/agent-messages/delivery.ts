@@ -16,7 +16,7 @@ import {
   type DaemonCaller,
 } from "../../authorization/index.js";
 import { randomUUID } from "node:crypto";
-import type { UploadedImage, UserMessageAuthor } from "@getpaseo/protocol/agent-types";
+import type { SentFiles, UploadedImage, UserMessageAuthor } from "@getpaseo/protocol/agent-types";
 import type { AgentAttachment, QueuedProviderSwitch } from "@getpaseo/protocol/messages";
 import type { AgentPromptContentBlock, AgentPromptInput } from "../agent-sdk-types.js";
 import type { DeliveryEvidence, DeliveryKeys } from "../timeline/index.js";
@@ -207,6 +207,8 @@ interface DispatchRequest {
   authorsByMessageId: ReadonlyMap<string, UserMessageAuthor>;
   /** Resolved live caller for the batch (single sender or system with intersected permissions). */
   caller: DaemonCaller;
+  /** The files of each message. A message without files has no entry. */
+  sentFilesByMessageId: ReadonlyMap<string, SentFiles>;
   activeTurnBehavior: "steer" | "interrupt";
   idleOnly: boolean;
   /** True when this batch may interrupt/replace an active turn if steering is unavailable. */
@@ -480,6 +482,14 @@ const authorsByMessageIdOf = (batch: Ready[]): ReadonlyMap<string, UserMessageAu
       return author ? [[message.id, author] as const] : [];
     }),
   );
+
+function sentFilesByMessageIdOf(batch: Ready[]): ReadonlyMap<string, SentFiles> {
+  const byMessageId = new Map<string, SentFiles>();
+  for (const { message, resolved } of batch) {
+    if (resolved.sentFiles) byMessageId.set(message.id, resolved.sentFiles);
+  }
+  return byMessageId;
+}
 const messagesOf = (batch: Ready[]): Admitted[] => batch.map(({ message }) => message);
 const idsOf = (messages: Admitted[]): string[] => messages.map((message) => message.id);
 
@@ -731,6 +741,7 @@ export function createAgentMessageDelivery(dependencies: Dependencies): AgentMes
       uploadedImagesByMessageId: uploadedImagesByMessageIdOf(batch),
       authorsByMessageId: authorsByMessageIdOf(batch),
       caller: resolveBatchCaller(messages.map((message) => message.author)),
+      sentFilesByMessageId: sentFilesByMessageIdOf(batch),
       // A batch that waited for the turn to end is dispatched idle-only, so it never steers.
       activeTurnBehavior: resolvedBehavior,
       replaceRunning: !idleOnly && (resolvedBehavior === "interrupt" || allowReplace),

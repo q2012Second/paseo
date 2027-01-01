@@ -9,10 +9,15 @@ import type { DaemonCaller } from "../authorization/index.js";
 import type { DirectSendResult } from "./agent-messages/delivery.js";
 import type { Logger } from "pino";
 
-import type { UploadedImage, UserMessageAuthor } from "@getpaseo/protocol/agent-types";
+import type { SentFiles, UploadedImage, UserMessageAuthor } from "@getpaseo/protocol/agent-types";
 import type { ActiveTurnBehavior, AgentMessageDisposition } from "@getpaseo/protocol/messages";
 import type { AgentPromptInput, AgentRunOptions } from "./agent-sdk-types.js";
-import type { AgentManager, AgentPromptSubmissionOptions, ManagedAgent } from "./agent-manager.js";
+import type {
+  AgentManager,
+  AgentPromptSubmissionOptions,
+  ManagedAgent,
+  SubmittedPromptFiles,
+} from "./agent-manager.js";
 import { ForegroundPromptStart } from "./agent-run-state.js";
 import type { AgentStorage } from "./agent-storage.js";
 import { ensureAgentLoaded } from "./agent-loading.js";
@@ -44,7 +49,7 @@ export class AgentModeUnavailableError extends Error {}
 /** The provider took a queued prompt and then refused to start a turn with it. */
 export class AgentTurnStartRejectedError extends Error {}
 
-export interface StartAgentRunOptions {
+export interface StartAgentRunOptions extends SubmittedPromptFiles {
   idleOnly?: boolean;
   /** Also refuse an out-of-band command while a turn runs. */
   refuseBusy?: boolean;
@@ -54,23 +59,9 @@ export interface StartAgentRunOptions {
   replaceRunning?: boolean;
   activeTurnBehavior?: ActiveTurnBehavior;
   runOptions?: AgentRunOptions;
-  /** Daemon timeline metadata for uploaded image attachments; never forwarded to providers. */
-  uploadedImages?: readonly UploadedImage[];
-  /** Per-message uploaded images for multi-row queued batches so images never leak across rows. */
-  uploadedImagesByMessageId?: ReadonlyMap<string, readonly UploadedImage[]>;
-  /** The account behind each person's message, keyed by message id; recorded on its timeline row. */
-  authorsByMessageId?: ReadonlyMap<string, UserMessageAuthor>;
-  /** Initiating caller context for lifecycle hooks; never forwarded to providers. */
-  caller?: DaemonCaller;
   /** Ask the provider to deny permissions blocking this steer. */
   clearPendingPermissions?: boolean;
 }
-
-/** What the daemon records about a prompt's rows in the timeline; never forwarded to providers. */
-type TimelineMetadataOptions = Pick<
-  StartAgentRunOptions,
-  "uploadedImages" | "uploadedImagesByMessageId" | "authorsByMessageId" | "caller"
->;
 
 function toSubmissionOptions(
   runOptions: AgentRunOptions | undefined,
@@ -79,23 +70,19 @@ function toSubmissionOptions(
     uploadedImagesByMessageId,
     authorsByMessageId,
     caller,
-  }: TimelineMetadataOptions,
+    sentFiles,
+    sentFilesByMessageId,
+  }: SubmittedPromptFiles,
 ): AgentPromptSubmissionOptions | undefined {
-  const hasImages = Boolean(uploadedImages && uploadedImages.length > 0);
-  const hasPerMessageImages = Boolean(
-    uploadedImagesByMessageId && uploadedImagesByMessageId.size > 0,
-  );
-  const hasAuthors = Boolean(authorsByMessageId && authorsByMessageId.size > 0);
-  if (!hasImages && !hasPerMessageImages && !hasAuthors && !caller) {
-    return runOptions;
-  }
-  return {
-    ...runOptions,
-    ...(hasImages ? { uploadedImages } : {}),
-    ...(hasPerMessageImages ? { uploadedImagesByMessageId } : {}),
-    ...(hasAuthors ? { authorsByMessageId } : {}),
+  const present: SubmittedPromptFiles = {
+    ...(uploadedImages?.length ? { uploadedImages } : {}),
+    ...(uploadedImagesByMessageId?.size ? { uploadedImagesByMessageId } : {}),
+    ...(authorsByMessageId?.size ? { authorsByMessageId } : {}),
     ...(caller ? { caller } : {}),
+    ...(sentFiles ? { sentFiles } : {}),
+    ...(sentFilesByMessageId?.size ? { sentFilesByMessageId } : {}),
   };
+  return Object.keys(present).length > 0 ? { ...runOptions, ...present } : runOptions;
 }
 
 export type PromptDispatchDisposition = AgentMessageDisposition;
@@ -402,7 +389,7 @@ export async function unarchiveAgentState(
   return true;
 }
 
-export interface SendPromptToAgentParams {
+export interface SendPromptToAgentParams extends SubmittedPromptFiles {
   idleOnly?: boolean;
   /** Start a turn now or throw `AgentTurnBusyError`. Implies `idleOnly`. */
   refuseBusy?: boolean;
@@ -415,14 +402,6 @@ export interface SendPromptToAgentParams {
   agentId: string;
   /** Prompt to dispatch to the provider (may include image blocks or wrapped text). */
   prompt: AgentPromptInput;
-  /** Daemon timeline metadata for uploaded image attachments; never forwarded to providers. */
-  uploadedImages?: readonly UploadedImage[];
-  /** Per-message uploaded images for multi-row queued batches so images never leak across rows. */
-  uploadedImagesByMessageId?: ReadonlyMap<string, readonly UploadedImage[]>;
-  /** The account behind each person's message, keyed by message id; recorded on its timeline row. */
-  authorsByMessageId?: ReadonlyMap<string, UserMessageAuthor>;
-  /** Initiating caller context for lifecycle hooks; never forwarded to providers. */
-  caller?: DaemonCaller;
   source?: AgentPromptSource;
   messageId?: string;
   activeTurnBehavior?: ActiveTurnBehavior;
@@ -462,6 +441,7 @@ export interface StartCreatedAgentInitialPromptParams {
   snapshot?: ManagedAgent;
   prompt: AgentPromptInput | null;
   uploadedImages?: readonly UploadedImage[];
+  sentFiles?: SentFiles;
   source?: AgentPromptSource;
   /** The account that sent the initial prompt. Leave unset for agents and the daemon itself. */
   author?: UserMessageAuthor;
@@ -681,6 +661,8 @@ export async function sendPreparedPromptToAgent(
     uploadedImagesByMessageId: params.uploadedImagesByMessageId,
     authorsByMessageId: params.authorsByMessageId,
     caller: params.caller,
+    sentFiles: params.sentFiles,
+    sentFilesByMessageId: params.sentFilesByMessageId,
   });
 }
 
@@ -712,6 +694,7 @@ export async function startCreatedAgentInitialPrompt(
       uploadedImages: params.uploadedImages,
       authorsByMessageId: delivery.authorsByMessageId,
       caller: params.caller,
+      sentFiles: params.sentFiles,
     },
   );
 

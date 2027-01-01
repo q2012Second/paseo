@@ -1,12 +1,15 @@
+import type { SentFiles } from "@getpaseo/protocol/agent-types";
 import type {
   AgentAttachment,
   FirstAgentContext,
   UploadedFileAttachment,
   UploadedImage,
+  WorkspaceFileReference,
 } from "@getpaseo/protocol/messages";
 import { renderPromptAttachmentAsText } from "@getpaseo/protocol/prompt-attachment-text";
+import { readWorkspaceFileAttachment } from "@getpaseo/protocol/workspace-file-attachment";
 import type { Logger } from "pino";
-import { readUploadedImageFile, writeUploadedImage } from "../file-upload/index.js";
+import { isStoredUpload, readUploadedImageFile, writeUploadedImage } from "../file-upload/index.js";
 import type { AgentPromptContentBlock, AgentPromptInput } from "./agent-sdk-types.js";
 import { sniffRasterMimeType } from "./image-dimensions.js";
 import { preprocessImages } from "./preprocess-image.js";
@@ -18,6 +21,7 @@ export interface ResolvedAgentPrompt {
   uploadedImages: UploadedImage[];
   /** The uploaded images the client sent, without the files just saved from inline images. */
   clientUploadedImages: UploadedImage[];
+  sentFiles: SentFiles | undefined;
   /** What a queued message saves: inline images as uploaded files, then the sent attachments. */
   attachments: AgentAttachment[];
 }
@@ -63,6 +67,62 @@ function isUploadedImageAttachment(
   attachment: AgentAttachment,
 ): attachment is UploadedFileAttachment & { role: "image" } {
   return attachment.type === "uploaded_file" && attachment.role === "image";
+}
+
+const MAX_SENT_FILES = 100;
+const MAX_SENT_FILE_PATH_LENGTH = 4096;
+const MAX_SENT_FILE_MIME_TYPE_LENGTH = 255;
+/** Paths and file names of one message, in characters. */
+const MAX_SENT_FILES_NAME_LENGTH = 128 * 1024;
+
+/**
+ * The uploads and workspace files a message names on its timeline row. An upload counts only where
+ * this daemon stores it; the provider still gets every attachment.
+ */
+function collectSentFiles(input: {
+  paseoHome: string | undefined;
+  attachments: readonly AgentAttachment[];
+  logger: Logger | undefined;
+}): SentFiles | undefined {
+  const { paseoHome, attachments, logger } = input;
+  const files: UploadedFileAttachment[] = [];
+  const workspaceFiles: WorkspaceFileReference[] = [];
+  let leftOut = 0;
+  let nameLength = 0;
+  const add = <T extends { path: string; fileName?: string; mimeType?: string }>(
+    list: T[],
+    file: T,
+  ) => {
+    const { path, fileName = "", mimeType = "" } = file;
+    const nextNameLength = nameLength + path.length + fileName.length;
+    if (
+      files.length + workspaceFiles.length >= MAX_SENT_FILES ||
+      path.length > MAX_SENT_FILE_PATH_LENGTH ||
+      mimeType.length > MAX_SENT_FILE_MIME_TYPE_LENGTH ||
+      nextNameLength > MAX_SENT_FILES_NAME_LENGTH
+    ) {
+      leftOut += 1;
+      return;
+    }
+    nameLength = nextNameLength;
+    list.push(file);
+  };
+  for (const attachment of attachments) {
+    if (attachment.type === "uploaded_file") {
+      if (paseoHome && isStoredUpload({ paseoHome, file: attachment })) add(files, attachment);
+    } else if (attachment.type === "text") {
+      const workspaceFile = readWorkspaceFileAttachment(attachment);
+      if (workspaceFile) add(workspaceFiles, workspaceFile);
+    }
+  }
+  if (leftOut > 0) {
+    logger?.warn({ leftOut }, "Left files of a message off its timeline row: over the limits");
+  }
+  if (files.length === 0 && workspaceFiles.length === 0) return undefined;
+  return {
+    ...(files.length > 0 ? { files } : {}),
+    ...(workspaceFiles.length > 0 ? { workspaceFiles } : {}),
+  };
 }
 
 /**
@@ -137,6 +197,11 @@ export async function resolveAgentPrompt(input: {
     prompt: buildAgentPrompt(input.text, processedImages, remainingAttachments),
     uploadedImages,
     clientUploadedImages: uploadedImages.filter((image) => !savedInlineImageIds.has(image.id)),
+    sentFiles: collectSentFiles({
+      paseoHome: input.paseoHome,
+      attachments: remainingAttachments,
+      logger: input.logger,
+    }),
     attachments,
   };
 }

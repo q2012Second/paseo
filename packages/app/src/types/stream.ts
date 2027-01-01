@@ -5,6 +5,7 @@ import type {
   AgentTimelineItem,
   JsonValue,
   ProviderSwitchContextSummary,
+  SentFiles,
   ToolCallDetail,
   UploadedImage,
   UserMessageAuthor,
@@ -13,6 +14,8 @@ import type {
 import { timelineItemIdentity } from "@getpaseo/protocol/timeline-identity";
 import { continuesAssistantReply } from "@getpaseo/protocol/timeline-turn";
 import type { AgentAttachment, AgentStreamEventPayload } from "@getpaseo/protocol/messages";
+import { renderPromptAttachmentAsText } from "@getpaseo/protocol/prompt-attachment-text";
+import { writeWorkspaceFileAttachment } from "@getpaseo/protocol/workspace-file-attachment";
 import type { AttachmentMetadata } from "@/attachments/types";
 import type { OverviewSummary } from "@/tool-calls/detail-level/overview/model";
 import { stampCompletedTurnMetrics } from "@/timeline/turn-metrics";
@@ -175,6 +178,34 @@ export interface ResolvedAuthor {
   accountId: string;
   label: string;
   avatarRevision: string | null;
+}
+
+/** The attachments a row's files were sent as. */
+export function sentFilesToAttachments({
+  files = [],
+  workspaceFiles = [],
+}: SentFiles): AgentAttachment[] | undefined {
+  const attachments = [...files, ...workspaceFiles.map(writeWorkspaceFileAttachment)];
+  return attachments.length > 0 ? attachments : undefined;
+}
+
+/**
+ * A row's files as attachments, and its text without them: the daemon renders a batched message's
+ * attachments into the text too. They follow the typed text, so the last match is the file.
+ */
+function readSentMessage(item: Extract<AgentTimelineItem, { type: "user_message" }>): {
+  text: string;
+  attachments: AgentAttachment[] | undefined;
+} {
+  const attachments = sentFilesToAttachments(item);
+  if (!attachments) return { text: item.text, attachments };
+  let text = `\n\n${item.text}\n\n`;
+  for (const attachment of attachments) {
+    const block = `\n\n${renderPromptAttachmentAsText(attachment)}`;
+    const start = text.lastIndexOf(`${block}\n\n`);
+    if (start >= 0) text = text.slice(0, start) + text.slice(start + block.length);
+  }
+  return { text: text.slice(2, -2), attachments };
 }
 
 export interface UserMessageItem {
@@ -390,10 +421,14 @@ function produceUserMessage(
   }
   const presentation = presentationPolicy === "incoming" ? incoming : existing;
   const fallback = presentationPolicy === "incoming" ? existing : incoming;
+  // A row cached before it knew its files still has them in its text.
+  const textOwner = !presentation.attachments && fallback.attachments ? fallback : presentation;
   const merged = createUserMessage({
     ...presentation,
+    text: textOwner.text,
     images: presentation.images ?? fallback.images,
     author: presentation.author ?? fallback.author,
+    attachments: textOwner.attachments,
     clientMessageId: incoming.clientMessageId ?? existing.clientMessageId,
     messageId: incoming.messageId ?? existing.messageId,
     turnId: incoming.turnId ?? existing.turnId,
@@ -845,9 +880,11 @@ function reconcileReplacementHeadAgainstTail(
   };
 }
 
-/** Whether a prompt has text or images to show on its own. */
-export function hasUserMessageContent(item: Pick<UserMessageItem, "text" | "images">): boolean {
-  return Boolean(item.text || item.images?.length);
+/** Whether a prompt has text, images or files to show on its own. */
+export function hasUserMessageContent(
+  item: Pick<UserMessageItem, "text" | "images" | "attachments">,
+): boolean {
+  return Boolean(item.text || item.images?.length || item.attachments?.length);
 }
 
 /** Insertion index for a committed provider switch: directly above trailing unacknowledged prompts. */
@@ -1365,10 +1402,11 @@ function appendUserMessage(
   turnId?: string,
   images?: UserMessageImageAttachment[],
   author?: UserMessageAuthor,
+  attachments?: AgentAttachment[],
 ): StreamItem[] {
   const { chunk, hasContent } = normalizeChunk(text);
   const hasImages = Boolean(images && images.length > 0);
-  if (!hasContent && !hasImages && !(keepEmpty && clientMessageId)) {
+  if (!hasContent && !hasImages && !attachments && !(keepEmpty && clientMessageId)) {
     return state;
   }
 
@@ -1382,6 +1420,7 @@ function appendUserMessage(
     text: chunk,
     images,
     author,
+    attachments,
     timestamp,
   });
   return upsertUserMessage(state, nextItem);
@@ -2204,10 +2243,11 @@ function reduceTimelineEvent(
   const item = event.item;
   const { source = "live", timelineCursor, contiguousFromSeq } = options;
   switch (item.type) {
-    case "user_message":
+    case "user_message": {
+      const { text, attachments } = readSentMessage(item);
       return appendUserMessage(
         state,
-        item.text,
+        text,
         timestamp,
         // A page row without content still says that the host recorded the submission.
         source === "canonical",
@@ -2217,7 +2257,9 @@ function reduceTimelineEvent(
         event.turnId,
         toDaemonUploadedImageAttachments(item.images),
         item.author,
+        attachments,
       );
+    }
     case "assistant_message":
       if (index) index.ids ??= new Set(state.map((row) => row.id));
       return appendAssistantMessage(
@@ -2614,9 +2656,10 @@ function buildCanonicalUserMessage(params: {
   timelineCursor?: TimelinePosition;
 }): { canonical: UserMessageItem; hasContent: boolean } {
   const { tail, head, item, turnId, timestamp, timelineCursor } = params;
-  const normalized = normalizeChunk(item.text);
+  const { text, attachments } = readSentMessage(item);
+  const normalized = normalizeChunk(text);
   const images = toDaemonUploadedImageAttachments(item.images);
-  const hasContent = normalized.hasContent || Boolean(images?.length);
+  const hasContent = normalized.hasContent || Boolean(images?.length) || Boolean(attachments);
   const fallbackKey = normalized.chunk.trim() || images?.[0]?.id || "image";
   const canonical = createUserMessage({
     id:
@@ -2630,6 +2673,7 @@ function buildCanonicalUserMessage(params: {
     text: normalized.chunk,
     images,
     author: item.author,
+    attachments,
     timestamp,
   });
   return { canonical, hasContent };

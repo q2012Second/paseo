@@ -4344,6 +4344,117 @@ test("multi-message batches carry per-message uploadedImagesByMessageId without 
   await delivery.close();
 });
 
+test("a batch names the files of each of its messages", async () => {
+  const clock = createClock();
+  let running = true;
+  let wake!: (recipientId: string) => void;
+  const requests: Array<{ sentFilesByMessageId: ReadonlyMap<string, unknown> }> = [];
+  const delivery = createAgentMessageDelivery({
+    store: createMemoryAgentMessageQueueStore(),
+    schedule: clock.schedule,
+    isRunning: () => running,
+    subscribe: (listener) => {
+      wake = listener;
+      return () => {};
+    },
+    dispatch: async (request) => {
+      requests.push(request);
+      return "turn_started";
+    },
+    onError: (error) => {
+      throw error;
+    },
+  });
+  const enqueue = (messageId: string, path?: string) =>
+    delivery.enqueue({
+      recipientId: "parent",
+      messageId,
+      text: "Read this",
+      attachments: path
+        ? [
+            {
+              type: "text",
+              mimeType: "text/plain",
+              title: path,
+              text: `Workspace file: ${path}`,
+            },
+          ]
+        : [],
+      activeTurnBehavior: "queue",
+    });
+  const queued = [await enqueue("a", "a.ts"), await enqueue("none"), await enqueue("b", "b.ts")];
+
+  running = false;
+  wake("parent");
+  await Promise.all(queued.map(({ dispatched }) => dispatched));
+
+  expect(requests.map((request) => request.sentFilesByMessageId)).toEqual([
+    new Map([
+      ["a", { workspaceFiles: [{ path: "a.ts" }] }],
+      ["b", { workspaceFiles: [{ path: "b.ts" }] }],
+    ]),
+  ]);
+  await delivery.close();
+});
+
+test("a promoted message keeps its files, and the message that waits keeps its own", async () => {
+  const requests: Array<{
+    messageIds: readonly string[];
+    sentFilesByMessageId: ReadonlyMap<string, unknown>;
+  }> = [];
+  let running = true;
+  let wake!: (recipientId: string) => void;
+  const delivery = createAgentMessageDelivery({
+    store: createMemoryAgentMessageQueueStore(),
+    isRunning: () => running,
+    subscribe: (listener) => {
+      wake = listener;
+      return () => {};
+    },
+    dispatch: async (request) => {
+      requests.push(request);
+      return "steered";
+    },
+    onError: (error) => {
+      throw error;
+    },
+  });
+  const enqueue = (messageId: string, path: string) =>
+    delivery.enqueue({
+      recipientId: "parent",
+      messageId,
+      text: "Read this",
+      attachments: [
+        { type: "text", mimeType: "text/plain", title: path, text: `Workspace file: ${path}` },
+      ],
+      activeTurnBehavior: "queue",
+    });
+  const promoted = await enqueue("promoted", "promoted.ts");
+  const waits = await enqueue("waits", "waits.ts");
+
+  await expect(delivery.promote("parent", "promoted", "steer")).resolves.toMatchObject({
+    status: "promoted",
+  });
+  await promoted.dispatched;
+  running = false;
+  wake("parent");
+  await waits.dispatched;
+
+  expect(
+    requests.map(({ messageIds, sentFilesByMessageId }) => ({ messageIds, sentFilesByMessageId })),
+  ).toEqual([
+    {
+      messageIds: ["promoted"],
+      sentFilesByMessageId: new Map([["promoted", { workspaceFiles: [{ path: "promoted.ts" }] }]]),
+    },
+    {
+      messageIds: ["waits"],
+      sentFilesByMessageId: new Map([["waits", { workspaceFiles: [{ path: "waits.ts" }] }]]),
+    },
+  ]);
+  await delivery.close();
+});
+
 test("hasReadyFollowUp ignores collecting notifications, notifyTurnEnded preserves the 2s quiet window, and onFollowUpCleared fires on withdrawPending and clearRecipient", async () => {
   const clock = createClock();
   let running = true;

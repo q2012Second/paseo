@@ -3414,6 +3414,38 @@ describe("processTimelineResponse", () => {
     expect(result.older).toBe("none");
   });
 
+  it("keeps an older message that holds only files", () => {
+    const report = {
+      type: "uploaded_file" as const,
+      id: "upload_2",
+      fileName: "report.pdf",
+      mimeType: "application/pdf",
+      size: 12,
+      path: "/home/user/.paseo/uploads/upload_2/report.pdf",
+    };
+    const result = processTimelineResponse({
+      ...baseTimelineInput,
+      currentTail: [makeAssistantItem("current")],
+      currentCursor: { epoch: "epoch-1", startSeq: 2, endSeq: 2 },
+      payload: {
+        ...baseTimelineInput.payload,
+        direction: "before",
+        epoch: "epoch-1",
+        startCursor: { seq: 1 },
+        endCursor: { seq: 1 },
+        entries: [
+          {
+            ...makeTimelineEntry(1, "", "user_message"),
+            item: { type: "user_message", text: "", files: [report] },
+          },
+        ],
+      },
+    });
+
+    expect(result.tail[0]).toMatchObject({ kind: "user_message", attachments: [report] });
+    expect(result.tail).toHaveLength(2);
+  });
+
   it("keeps only projected entries anchored in an older response page", () => {
     const currentTail: StreamItem[] = [
       {

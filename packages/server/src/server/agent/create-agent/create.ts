@@ -29,6 +29,7 @@ import {
 } from "./intent.js";
 import type {
   ProviderOptions,
+  SentFiles,
   UploadedImage,
   UserMessageAuthor,
 } from "@getpaseo/protocol/agent-types";
@@ -174,6 +175,7 @@ interface ResolvedCreateAgent {
   createOptions: CreateAgentOptions;
   prompt?: AgentPromptInput;
   uploadedImages?: readonly UploadedImage[];
+  sentFiles?: SentFiles;
   source?: AgentPromptSource;
   author?: UserMessageAuthor;
   caller?: DaemonCaller;
@@ -261,7 +263,7 @@ async function resolveSessionCreateAgent(
     modeId: resolvedCreateConfig.modeId,
     providerOptions: resolvedCreateConfig.providerOptions,
   };
-  const { prompt, uploadedImages } =
+  const { prompt, uploadedImages, sentFiles } =
     input.resolvedPrompt ??
     (await resolveAgentPrompt({
       paseoHome: dependencies.paseoHome,
@@ -298,6 +300,7 @@ async function resolveSessionCreateAgent(
     },
     prompt: hasPromptContent ? prompt : undefined,
     ...(uploadedImages.length > 0 ? { uploadedImages } : {}),
+    sentFiles,
     source: input.source,
     ...(input.author ? { author: input.author } : {}),
     caller: input.caller,
@@ -488,6 +491,7 @@ async function sendInitialPrompt(
       snapshot,
       prompt,
       ...(resolved.uploadedImages ? { uploadedImages: resolved.uploadedImages } : {}),
+      sentFiles: resolved.sentFiles,
       source: resolved.source,
       author: resolved.author,
       caller: resolved.caller,
