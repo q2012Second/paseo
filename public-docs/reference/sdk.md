@@ -390,6 +390,7 @@ Workspace handles expose:
 | `scripts`                                | `PaseoWorkspaceScriptsHandle`           | Scripts and services from `paseo.json`. See [Workspace scripts](#workspace-scripts).                   |
 | `inspectRecovery(options?)`              | `Promise<PaseoWorkspaceRecoveryState>`  | Says whether an archived workspace can be restored.                                                    |
 | `restore(options?)`                      | `Promise<void>`                         | Restores an archived workspace. Waits without a deadline unless `timeoutMs` is set.                    |
+| `undoArchive(options?)`                  | `Promise<void>`                         | Like `restore`, and also stops an archive that still runs.                                             |
 
 ### Workspace archive {#workspace-archive}
 

@@ -490,6 +490,8 @@ export interface PaseoWorkspaceHandle {
   // COMPAT(workspaceArchiveWarnings): added in v0.22.0, remove after 2027-06-15.
   /** @deprecated Pass `{ requestId }` instead. */
   archive(requestId: string | undefined): Promise<PaseoWorkspaceArchiveResult>;
+  /** Also stops an archive that still runs, which `restore` does not. */
+  undoArchive(options?: PaseoRequestOptions): Promise<void>;
   /**
    * Subscribes to already-emitted daemon workspace_update events for this id.
    * This returns a local unsubscribe function; it does not own app cache state or
@@ -1715,6 +1717,17 @@ function createWorkspaceHandleFactory(
           current = { ...current, archivingAt: result.archivedAt };
         }
         return result;
+      },
+      undoArchive: async (options) => {
+        // COMPAT(workspaceArchiveUndo): added in v0.15.3, remove gate after 2027-05-06.
+        requireHostFeature(
+          daemonClient,
+          "workspaceArchiveUndo",
+          "Update the host to undo a workspace archive.",
+        );
+        const { requestId, timeout } = toRequestOptions(options);
+        await daemonClient.undoWorkspaceArchive(id, requestId, timeout);
+        if (current) current = { ...current, archivingAt: null };
       },
       subscribe: (handler) =>
         listen((update) => {

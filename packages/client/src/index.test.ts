@@ -3509,6 +3509,10 @@ const requestOptionCalls: Record<string, RequestCall> = {
     feature: "workspaceRecovery",
     call: (c, o) => c.workspaces.ref("w").restore(o),
   },
+  "workspace.undoArchive": {
+    feature: "workspaceArchiveUndo",
+    call: (c, o) => c.workspaces.ref("w").undoArchive(o),
+  },
   "workspace.scripts.list": {
     feature: "workspaceScriptManagement",
     call: (c, o) => c.workspaces.ref("w").scripts.list(o),
@@ -3990,6 +3994,7 @@ const WORKSPACE_FEATURES = {
   workspaceLabels: true,
   workspaceMarkUnread: true,
   workspaceRecovery: true,
+  workspaceArchiveUndo: true,
   workspaceArchiveList: true,
   archiveHeads: true,
   workspaceScriptManagement: true,
@@ -4098,6 +4103,36 @@ test("workspace handle inspects recovery and restores an archived workspace", as
     error: null,
   });
   await expect(restored).resolves.toBeUndefined();
+  expect(workspace.current()?.archivingAt).toBeNull();
+  await client.close();
+});
+
+test("workspace handle undoes its archive", async () => {
+  const { client, ws } = await connectClient(WORKSPACE_FEATURES);
+  const archivingAt = "2026-05-16T00:00:00.000Z";
+  const workspace = client.workspaces.ref(createWorkspace({ archivingAt }));
+
+  const refused = workspace.undoArchive();
+  answer(ws, "workspace.archive.undo.response", {
+    workspaceId: workspace.id,
+    accepted: false,
+    error: "Workspace not found",
+  });
+  await expect(refused).rejects.toThrow("Workspace not found");
+  expect(workspace.current()?.archivingAt).toBe(archivingAt);
+
+  const undone = workspace.undoArchive({ requestId: "undo-1" });
+  expect(lastSent(ws)).toEqual({
+    type: "workspace.archive.undo.request",
+    workspaceId: workspace.id,
+    requestId: "undo-1",
+  });
+  answer(ws, "workspace.archive.undo.response", {
+    workspaceId: workspace.id,
+    accepted: true,
+    error: null,
+  });
+  await expect(undone).resolves.toBeUndefined();
   expect(workspace.current()?.archivingAt).toBeNull();
   await client.close();
 });

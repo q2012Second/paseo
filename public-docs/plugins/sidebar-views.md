@@ -243,6 +243,7 @@ changes and reconnects, and releases when its last plugin subscriber leaves.
 ```tsx
 const paseo = usePaseo();
 await paseo.workspaces.ref(workspaceRef).setPinned(true);
+await paseo.workspaces.ref(workspaceRef).clearAttention();
 await paseo.workspaces.ref(workspaceRef).setLabel("Later", { assigned: true });
 await paseo.workspaces.ref(workspaceRef).setLabel("Inbox", { assigned: false });
 await paseo.workspaces

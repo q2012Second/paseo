@@ -4994,7 +4994,11 @@ export class DaemonClientCore {
   }
 
   /** Rejects when the host could not put the workspace back; an old host has no such RPC. */
-  async undoWorkspaceArchive(workspaceId: string, requestId?: string): Promise<void> {
+  async undoWorkspaceArchive(
+    workspaceId: string,
+    requestId?: string,
+    timeout?: number,
+  ): Promise<void> {
     const payload =
       await this.sendNamespacedCorrelatedSessionRequest<"workspace.archive.undo.response">({
         requestId,
@@ -5004,7 +5008,7 @@ export class DaemonClientCore {
         },
         // Undo may wait for an in-flight archive to settle and then recreate the worktree;
         // wait for the terminal response or transport disconnect.
-        timeout: 0,
+        timeout: timeout ?? 0,
       });
     if (!payload.accepted) {
       throw new Error(payload.error ?? "The host could not undo the workspace archive");

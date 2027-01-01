@@ -388,6 +388,7 @@ if (result.status === "blocked") {
 | `scripts`                                | `PaseoWorkspaceScriptsHandle`           | `paseo.json` 中的脚本和服务。见[工作区脚本](#workspace-scripts)。      |
 | `inspectRecovery(options?)`              | `Promise<PaseoWorkspaceRecoveryState>`  | 说明已归档的工作区能否恢复。                                           |
 | `restore(options?)`                      | `Promise<void>`                         | 恢复已归档的工作区。未设置 `timeoutMs` 时一直等待。                    |
+| `undoArchive(options?)`                  | `Promise<void>`                         | 与 `restore` 相同，并会停止仍在进行的归档。                            |
 
 ### 工作区归档 {#workspace-archive}
 
