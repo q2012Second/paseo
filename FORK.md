@@ -118,6 +118,7 @@ Kind: **generic** = useful to all Paseo users, a pull request candidate. **custo
 | `fix(app): keep a touch drag from scrolling the list`                        | generic | not opened yet; no branch yet, see below   | On a phone browser, a row that you hold and move keeps moving. Before, the list scrolled and the row went back.     | Upstream fixes the touch drag of a list row.             |
 | `feat(server): remove uploads when no chat needs them`                       | generic | not opened yet; no branch yet, see below   | The host removes uploads of deleted chats, and of chats archived for over 365 days.                                 | Upstream cleans up its uploads.                          |
 | `test: create no real GitHub repository without an opt-in`                   | generic | not opened yet; no branch yet, see below   | A test run on your Mac makes no repository with your GitHub login, unless you allow it.                             | Upstream asks before its tests write to GitHub.          |
+| `feat(app): go back from a plugin screen with a swipe`                       | generic | not opened yet; no branch yet, see below   | In the Mac app, a two-finger swipe to the right goes back from a plugin's full screen, or closes its window.        | Upstream ships a back swipe for plugin screens.          |
 
 - Stock Paseo since [#3585](https://github.com/getpaseo/paseo/pull/3585): a message sent at an open permission request denies that request.
   The custom fix keeps the request open instead. Upstream chose the stock behavior, so this fix waits for an opt-in setting.
@@ -218,6 +219,11 @@ Kind: **generic** = useful to all Paseo users, a pull request candidate. **custo
   Uploads from before this patch, and uploads that were never sent, stay: nothing records who uses them.
 - The GitHub tests: only on `local` so far. Tests only. `PASEO_TEST_GITHUB_WRITES=1` allows the tests that create a real, private repository.
   Without it the browser tests are skipped, and the daemon tests stop with an error before they create anything.
+- The back swipe: only on `local` so far. App only. It does the same as the close button, so you return to the chat you came from.
+  The direction holds with natural scrolling, the macOS default. With natural scrolling off, swipe to the left.
+  A part that scrolls sideways keeps the swipe. A swipe over an embedded page (`iframe`) does nothing. In a browser, the browser's own back swipe works as before.
+  On phones, a swipe to the right on a plugin screen no longer opens the sidebar, as on a Settings page. This leaves the swipe to the system's own back gesture.
+  The phone part is not tested on a device. The store phone app does not have this patch.
 
 ## Check
 
