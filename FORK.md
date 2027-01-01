@@ -37,7 +37,7 @@ Chats in the sidebar:
 | `chat-tags`        | Shows the tags of each chat in Paseo's chat list, and has a second list grouped by tag. Suggests a tag from the chat name. | stock Paseo; our settings file (not public) for suggestions by a model |
 | `archive-list`     | Lists the chats that are safe to archive, each with the reason. One tap archives a chat.                                   | our questions list (not public)                                        |
 | `archived-history` | Shows the earlier chats above a coordinator chat that took over from them, read-only.                                      | coordinator chats; our hand-over message (not public)                  |
-| `squad-lanes`      | Shows worker runs outside Paseo and the transcript of each run, view-only.                                                 | our worker run tool (not public)                                       |
+| `running`          | Lists all work that runs in Paseo now, and what a restart does to it. Starts a Paseo update that is ready, after a tap.    | stock Paseo; our build tool (not public) for the updates               |
 
 Actions, files and dictation:
 
