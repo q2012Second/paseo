@@ -113,6 +113,10 @@ Kind: **generic** = useful to all Paseo users, a pull request candidate. **custo
 | `feat(app): open files attached to sent messages`                            | generic | not opened yet; no branch yet, see below   | A press on a file attached to a sent message opens it in a file tab.                                                | Upstream opens sent files.                               |
 | `feat(files): save files up to 8 MiB`                                        | generic | not opened yet; no branch yet, see below   | The host saves files up to 8 MiB. Before, a file over 1 MiB was view only.                                          | Upstream raises the limit, or saves in pieces.           |
 | `feat(plugins): let a sidebar view draw Paseo's own rows`                    | generic | not opened yet; no branch yet, see below   | A plugin's sidebar view can show the chat rows and project headers of the normal list, with their menus.            | Upstream lets a plugin view draw its rows.               |
+| `feat(server,app): keep sent files on the message`                           | generic | not opened yet; no branch yet, see below   | A sent file shows in its message after a reload and on each device.                                                 | Upstream keeps sent files on the message.                |
+| `fix(app): send waits for attachments that are still being added`            | generic | not opened yet; no branch yet, see below   | Send waits until each pasted, dropped or picked file is ready. A failed one is named.                               | Upstream waits for images that are still saving.         |
+| `fix(app): keep a touch drag from scrolling the list`                        | generic | not opened yet; no branch yet, see below   | On a phone browser, a row that you hold and move keeps moving. Before, the list scrolled and the row went back.     | Upstream fixes the touch drag of a list row.             |
+| `feat(server): remove uploads when no chat needs them`                       | generic | not opened yet; no branch yet, see below   | The host removes uploads of deleted chats, and of chats archived for over 365 days.                                 | Upstream cleans up its uploads.                          |
 
 - Stock Paseo since [#3585](https://github.com/getpaseo/paseo/pull/3585): a message sent at an open permission request denies that request.
   The custom fix keeps the request open instead. Upstream chose the stock behavior, so this fix waits for an opt-in setting.
@@ -191,7 +195,6 @@ Kind: **generic** = useful to all Paseo users, a pull request candidate. **custo
   A login that may see only some projects gets links only for files of those projects.
   Second commit: `fix(app): translate the error of the file name check`.
 - The sent files: only on `local` so far. App only. The file opens in the panel for its type, a plugin panel too. A workspace file opens at the attached lines.
-  The app shows the files of a sent message only until it reloads, and only on the device that sent it: the host does not keep them.
   The daemon still decides which files the app may read. A file on a network share does not open. The store phone app does not have this patch.
 - The larger saves: only on `local` so far. A plugin reads the limit as `file.maxWriteBytes`; our `office-viewer` plugin uses it.
   The Source panel still opens files over 1 MiB view only, because it sends the whole file on each autosave. A larger limit needs a save in pieces.
@@ -200,6 +203,18 @@ Kind: **generic** = useful to all Paseo users, a pull request candidate. **custo
   They draw what the list's project, label and background filters hide. A host that the host filter leaves out has no rows.
   Second commit, in the SDK: `feat(client): undo the archive of a workspace`. It adds `undoArchive` to a workspace
   handle. The base tag has that request and the calls to mark a workspace as read or unread.
+- The kept files: only on `local` so far. App and daemon; both fields are optional, so an old app or host works as before.
+  The app reads each chat that it saved before this patch from the host once more.
+  Upstream has an open branch for uploads, `diagnose-12483-file-attachments-timeline`, with the same field name `files`.
+  Files of the workspace are our addition. Messages from before this patch, issues, pull requests and reviews keep no chip after a reload.
+- The waiting send: only on `local` so far. App only. It changes the same code as the pasted files patch, so move both together.
+  Upstream holds Send back for a picked image, a photo and an upload. A pasted or dropped image still goes missing there.
+  An edit of the text, a change of chat or a failed file drops the waiting send. The text and the other files stay.
+  While the image picker or the camera is open, Send is off, as upstream.
+- The touch drag: only on `local` so far. Web app only. Since 0.23 a held row is drawn again, which removes the element under the finger.
+  Its touch moves then did not reach the window, so the browser scrolled and canceled the drag. The phone app does not use this code.
+- The upload cleanup: only on `local` so far. Daemon only. Files are in `$PASEO_HOME/uploads/`, and the table `upload_owners` says which chat got which.
+  Uploads from before this patch, and uploads that were never sent, stay: nothing records who uses them.
 
 ## Check
 
