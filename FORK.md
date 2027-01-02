@@ -120,6 +120,14 @@ Kind: **generic** = useful to all Paseo users, a pull request candidate. **custo
 | `test: create no real GitHub repository without an opt-in`                   | generic | not opened yet; no branch yet, see below   | A test run on your Mac makes no repository with your GitHub login, unless you allow it.                             | Upstream asks before its tests write to GitHub.          |
 | `feat(app): go back from a plugin screen with a swipe`                       | generic | not opened yet; no branch yet, see below   | In the Mac app, a two-finger swipe to the right goes back from a plugin's full screen, or closes its window.        | Upstream ships a back swipe for plugin screens.          |
 
+<!-- generated: patches -->
+
+Also on `local`, not described yet:
+
+- `docs: say how to check a screen change`
+
+<!-- /generated -->
+
 - Stock Paseo since [#3585](https://github.com/getpaseo/paseo/pull/3585): a message sent at an open permission request denies that request.
   The custom fix keeps the request open instead. Upstream chose the stock behavior, so this fix waits for an opt-in setting.
 - The plugin hooks: `addProjectHeaderItem`, `addWorkspaceRowFilter`, and `SidebarStatusIndicator` in the UI kit.
